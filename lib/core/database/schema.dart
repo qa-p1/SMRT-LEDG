@@ -5,7 +5,24 @@ import '../constants/accounting_constants.dart';
 import '../models/money.dart';
 import '../utils/date_helpers.dart';
 
-const int kLedgerSchemaVersion = 2;
+/// Version history:
+/// - 1: v0.1 (`REAL` money, `ledger_entries`)
+/// - 2: integer paise, double-entry `journal_lines`
+/// - 3: split-payment tender on journal lines, month-end anchor for recurring rules, attachments go to
+///   the Recycle Bin, bill numbers unique per series (two suppliers may use the same number)
+///
+/// Any change to the tables needs a new number here, a step in [LedgerSchema.prepareForUse] and a
+/// test that opens a real file from the previous version (`test/older_files_test.dart`).
+const int kLedgerSchemaVersion = 3;
+
+/// Thrown when a file was last saved by a newer app. Opening it here could drop data, so it is refused.
+class NewerSchemaException implements Exception {
+  final int fileVersion;
+  const NewerSchemaException(this.fileVersion);
+  @override
+  String toString() =>
+      'This file was last saved by a newer version of SMRT Ledger. Update the app on this device to open it. The file has not been changed.';
+}
 
 class VaultMigrationException implements Exception {
   final String message;
@@ -41,9 +58,176 @@ class LedgerSchema {
     return 0;
   }
 
-  /// Creates all Schema v2 tables (strict INTEGER paise/milli-units/bps,
+  /// Bill numbers are kept unique per series by [_createInvoiceNumberGuard], not by a column
+  /// constraint: two suppliers may both send a bill numbered "101".
+  static String _invoicesDdl(String table) => '''
+      CREATE TABLE IF NOT EXISTS $table (
+        id TEXT PRIMARY KEY,
+        invoice_no TEXT NOT NULL,
+        doc_type TEXT NOT NULL DEFAULT 'sale_invoice',
+        status TEXT NOT NULL DEFAULT 'sent',
+        source_doc_id TEXT REFERENCES invoices(id) ON DELETE RESTRICT,
+        party_id TEXT NOT NULL REFERENCES parties(id) ON DELETE RESTRICT,
+        invoice_date TEXT NOT NULL,
+        due_date TEXT,
+        fy_label TEXT NOT NULL DEFAULT '',
+        place_of_supply_code TEXT NOT NULL DEFAULT '',
+        gst_applied INTEGER NOT NULL DEFAULT 0,
+        is_interstate INTEGER NOT NULL DEFAULT 0,
+        is_union_territory INTEGER NOT NULL DEFAULT 0,
+        is_reverse_charge INTEGER NOT NULL DEFAULT 0,
+        is_composition INTEGER NOT NULL DEFAULT 0,
+        is_export_lut INTEGER NOT NULL DEFAULT 0,
+        is_tax_inclusive INTEGER NOT NULL DEFAULT 0,
+        subtotal_paise INTEGER NOT NULL DEFAULT 0,
+        discount_paise INTEGER NOT NULL DEFAULT 0,
+        extra_charges_paise INTEGER NOT NULL DEFAULT 0,
+        extra_charges_tax_paise INTEGER NOT NULL DEFAULT 0,
+        taxable_paise INTEGER NOT NULL DEFAULT 0,
+        cgst_paise INTEGER NOT NULL DEFAULT 0,
+        sgst_paise INTEGER NOT NULL DEFAULT 0,
+        igst_paise INTEGER NOT NULL DEFAULT 0,
+        cess_paise INTEGER NOT NULL DEFAULT 0,
+        round_off_paise INTEGER NOT NULL DEFAULT 0,
+        grand_total_paise INTEGER NOT NULL DEFAULT 0,
+        paid_paise INTEGER NOT NULL DEFAULT 0,
+        payment_mode TEXT NOT NULL DEFAULT 'credit',
+        account_id TEXT REFERENCES accounts(id) ON DELETE RESTRICT,
+        irn TEXT NOT NULL DEFAULT '',
+        ack_no TEXT NOT NULL DEFAULT '',
+        eway_bill_no TEXT NOT NULL DEFAULT '',
+        einvoice_qr TEXT NOT NULL DEFAULT '',
+        vehicle_no TEXT NOT NULL DEFAULT '',
+        lr_no TEXT NOT NULL DEFAULT '',
+        transporter_name TEXT NOT NULL DEFAULT '',
+        tds_paise INTEGER NOT NULL DEFAULT 0,
+        tcs_paise INTEGER NOT NULL DEFAULT 0,
+        notes TEXT NOT NULL DEFAULT '',
+        ledger_entry_id TEXT,
+        version INTEGER NOT NULL DEFAULT 1,
+        deleted_at TEXT,
+        deleted_by TEXT,
+        delete_reason TEXT,
+        cancel_reason TEXT,
+        branch_id TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    ''';
+
+  static void _createInvoiceNumberGuard(CommonDatabase db) {
+    db.execute('DROP TRIGGER IF EXISTS trg_invoice_no_unique;');
+    db.execute('''
+      CREATE TRIGGER trg_invoice_no_unique BEFORE INSERT ON invoices
+      WHEN EXISTS (
+        SELECT 1 FROM invoices i
+        WHERE i.doc_type = NEW.doc_type AND i.invoice_no = NEW.invoice_no
+          AND (NEW.doc_type != 'purchase_bill' OR (i.party_id = NEW.party_id AND i.fy_label = NEW.fy_label))
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'This bill number is already used.');
+      END;
+    ''');
+  }
+
+  /// Makes any opened database ready for this version of the app: creates, migrates or refuses it.
+  static void prepareForUse(CommonDatabase db) {
+    final version = detectSchemaVersion(db);
+    if (version > kLedgerSchemaVersion) throw NewerSchemaException(version);
+    if (version == 1) {
+      migrateV1ToLatest(db);
+      return;
+    }
+    if (version == 2) _migrateV2ToV3(db);
+    createLatest(db);
+  }
+
+  static void _migrateV2ToV3(CommonDatabase db) {
+    (int, int, int) totals() {
+      final r = db.select(
+        'SELECT COUNT(*) AS c, COALESCE(SUM(debit_paise), 0) AS d, COALESCE(SUM(credit_paise), 0) AS k FROM journal_lines;',
+      ).first;
+      return ((r['c'] as num).toInt(), (r['d'] as num).toInt(), (r['k'] as num).toInt());
+    }
+
+    final before = totals();
+    db.execute('PRAGMA foreign_keys = OFF;');
+    db.execute('BEGIN IMMEDIATE;');
+    try {
+      ensureColumn(db, 'invoices', 'branch_id', 'TEXT');
+      final cols = db
+          .select('PRAGMA table_info(invoices);')
+          .map((r) => r['name'] as String)
+          .join(', ');
+      db.execute(_invoicesDdl('invoices_v3'));
+      db.execute('INSERT INTO invoices_v3 ($cols) SELECT $cols FROM invoices;');
+      db.execute('DROP TABLE invoices;');
+      db.execute('ALTER TABLE invoices_v3 RENAME TO invoices;');
+
+      _addV3Columns(db);
+      db.execute(
+        "UPDATE recurring_khata SET anchor_day = CAST(substr(next_run_date, 9, 2) AS INTEGER) WHERE anchor_day IS NULL;",
+      );
+      // Split legs used to be described only in the line text, e.g. "UPI leg (UTR9)".
+      for (final mode in PaymentMode.values) {
+        db.execute(
+          'UPDATE journal_lines SET payment_mode = ? WHERE payment_mode IS NULL AND party_id IS NULL AND narration LIKE ?;',
+          [mode.value, '${mode.label} leg%'],
+        );
+      }
+      db.execute('''
+        UPDATE journal_lines
+        SET reference_no = substr(narration, instr(narration, ' leg (') + 6, length(narration) - instr(narration, ' leg (') - 6)
+        WHERE payment_mode IS NOT NULL AND instr(narration, ' leg (') > 0;
+      ''');
+      // The posted opening vouchers are the truth. Merges used to leave the stored figure behind.
+      db.execute('''
+        UPDATE parties SET
+          opening_balance_paise = COALESCE((
+            SELECT SUM(v.debit_paise - v.credit_paise) FROM vouchers v
+            WHERE v.party_id = parties.id AND v.voucher_type = 'opening' AND v.deleted_at IS NULL AND v.status != 'cancelled'
+          ), 0),
+          opening_balance_date = (
+            SELECT v.entry_date FROM vouchers v
+            WHERE v.party_id = parties.id AND v.voucher_type = 'opening' AND v.deleted_at IS NULL AND v.status != 'cancelled'
+            ORDER BY v.entry_seq ASC LIMIT 1
+          );
+      ''');
+      if (db.select('PRAGMA foreign_key_check;').isNotEmpty || totals() != before) {
+        throw const VaultMigrationException(
+          'The file could not be upgraded because its records do not line up. It has not been changed.',
+        );
+      }
+      db.execute(
+        "INSERT OR REPLACE INTO vault_meta(key, value) VALUES ('schema_version', '3');",
+      );
+      db.execute('COMMIT;');
+    } catch (e) {
+      try {
+        db.execute('ROLLBACK;');
+      } catch (_) {}
+      if (e is VaultMigrationException) rethrow;
+      throw VaultMigrationException('The file could not be upgraded: $e. It has not been changed.');
+    } finally {
+      db.execute('PRAGMA foreign_keys = ON;');
+    }
+  }
+
+  static void _addV3Columns(CommonDatabase db) {
+    ensureColumn(db, 'journal_lines', 'payment_mode', 'TEXT');
+    ensureColumn(db, 'journal_lines', 'reference_no', "TEXT NOT NULL DEFAULT ''");
+    ensureColumn(db, 'recurring_khata', 'anchor_day', 'INTEGER');
+    ensureColumn(db, 'recurring_khata', 'end_date', 'TEXT');
+    ensureColumn(db, 'recurring_khata', 'payment_mode', "TEXT NOT NULL DEFAULT 'credit'");
+    ensureColumn(db, 'recurring_khata', 'account_id', 'TEXT');
+    ensureColumn(db, 'entry_attachments', 'deleted_at', 'TEXT');
+    ensureColumn(db, 'entry_attachments', 'deleted_by', 'TEXT');
+    ensureColumn(db, 'parties', 'merged_into_id', 'TEXT');
+  }
+
+  /// Creates all tables of the current schema (strict INTEGER paise/milli-units/bps,
   /// ON DELETE RESTRICT everywhere on financial data, real double-entry `journal_lines`).
-  static void initializeV2(CommonDatabase db) {
+  static void createLatest(CommonDatabase db) {
     db.execute('PRAGMA foreign_keys = ON;');
 
     db.execute('''
@@ -189,59 +373,7 @@ class LedgerSchema {
       );
     ''');
 
-    db.execute('''
-      CREATE TABLE IF NOT EXISTS invoices (
-        id TEXT PRIMARY KEY,
-        invoice_no TEXT NOT NULL UNIQUE,
-        doc_type TEXT NOT NULL DEFAULT 'sale_invoice',
-        status TEXT NOT NULL DEFAULT 'sent',
-        source_doc_id TEXT REFERENCES invoices(id) ON DELETE RESTRICT,
-        party_id TEXT NOT NULL REFERENCES parties(id) ON DELETE RESTRICT,
-        invoice_date TEXT NOT NULL,
-        due_date TEXT,
-        fy_label TEXT NOT NULL DEFAULT '',
-        place_of_supply_code TEXT NOT NULL DEFAULT '',
-        gst_applied INTEGER NOT NULL DEFAULT 0,
-        is_interstate INTEGER NOT NULL DEFAULT 0,
-        is_union_territory INTEGER NOT NULL DEFAULT 0,
-        is_reverse_charge INTEGER NOT NULL DEFAULT 0,
-        is_composition INTEGER NOT NULL DEFAULT 0,
-        is_export_lut INTEGER NOT NULL DEFAULT 0,
-        is_tax_inclusive INTEGER NOT NULL DEFAULT 0,
-        subtotal_paise INTEGER NOT NULL DEFAULT 0,
-        discount_paise INTEGER NOT NULL DEFAULT 0,
-        extra_charges_paise INTEGER NOT NULL DEFAULT 0,
-        extra_charges_tax_paise INTEGER NOT NULL DEFAULT 0,
-        taxable_paise INTEGER NOT NULL DEFAULT 0,
-        cgst_paise INTEGER NOT NULL DEFAULT 0,
-        sgst_paise INTEGER NOT NULL DEFAULT 0,
-        igst_paise INTEGER NOT NULL DEFAULT 0,
-        cess_paise INTEGER NOT NULL DEFAULT 0,
-        round_off_paise INTEGER NOT NULL DEFAULT 0,
-        grand_total_paise INTEGER NOT NULL DEFAULT 0,
-        paid_paise INTEGER NOT NULL DEFAULT 0,
-        payment_mode TEXT NOT NULL DEFAULT 'credit',
-        account_id TEXT REFERENCES accounts(id) ON DELETE RESTRICT,
-        irn TEXT NOT NULL DEFAULT '',
-        ack_no TEXT NOT NULL DEFAULT '',
-        eway_bill_no TEXT NOT NULL DEFAULT '',
-        einvoice_qr TEXT NOT NULL DEFAULT '',
-        vehicle_no TEXT NOT NULL DEFAULT '',
-        lr_no TEXT NOT NULL DEFAULT '',
-        transporter_name TEXT NOT NULL DEFAULT '',
-        tds_paise INTEGER NOT NULL DEFAULT 0,
-        tcs_paise INTEGER NOT NULL DEFAULT 0,
-        notes TEXT NOT NULL DEFAULT '',
-        ledger_entry_id TEXT,
-        version INTEGER NOT NULL DEFAULT 1,
-        deleted_at TEXT,
-        deleted_by TEXT,
-        delete_reason TEXT,
-        cancel_reason TEXT,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      );
-    ''');
+    db.execute(_invoicesDdl('invoices'));
 
     db.execute('''
       CREATE TABLE IF NOT EXISTS invoice_items (
@@ -428,7 +560,8 @@ class LedgerSchema {
     ensureColumn(db, 'vouchers', 'qty_milli', 'INTEGER');
     ensureColumn(db, 'vouchers', 'unit', "TEXT NOT NULL DEFAULT ''");
     ensureColumn(db, 'vouchers', 'rate_paise', 'INTEGER');
-    ensureColumn(db, 'invoices', 'branch_id', 'TEXT');
+    _addV3Columns(db);
+    _createInvoiceNumberGuard(db);
 
     // Performance indexes (tuned for 100k+ vouchers & 5k+ parties §5 #15)
     db.execute(
@@ -553,17 +686,43 @@ class LedgerSchema {
     }
   }
 
+  /// Carries v0.1 numbering over, so the next number follows the last one used in each series.
+  static void _continueV1Numbering(CommonDatabase db, Map<String, Object?> v1Profile) {
+    final next = <(String type, String fy), (int seq, String prefix)>{};
+    void atLeast(String type, String fy, String prefix, int seq) {
+      final cur = next[(type, fy)];
+      if (cur == null || seq > cur.$1) next[(type, fy)] = (seq, prefix);
+    }
+
+    final numbered = RegExp(r'^([^/]+)/(\d{2})-(\d{2})/(\d+)$');
+    for (final v in db.select("SELECT voucher_no, voucher_type FROM vouchers WHERE voucher_type != 'opening';")) {
+      final m = numbered.firstMatch((v['voucher_no'] as String?) ?? '');
+      if (m == null) continue;
+      atLeast(v['voucher_type'] as String, '20${m[2]}-${m[3]}', m[1]!, int.parse(m[4]!) + 1);
+    }
+    // The stored counters also cover numbers whose entry was deleted in v0.1.
+    final fy = v1Profile['financial_year'] as String?;
+    if (fy != null) {
+      final inv = (v1Profile['next_invoice_seq'] as num?)?.toInt() ?? 1;
+      final pur = (v1Profile['next_purchase_seq'] as num?)?.toInt() ?? 1;
+      if (inv > 1) atLeast('sale_invoice', fy, (v1Profile['invoice_prefix'] as String?) ?? 'INV', inv);
+      if (pur > 1) atLeast('purchase_bill', fy, (v1Profile['purchase_prefix'] as String?) ?? 'PUR', pur);
+    }
+    for (final e in next.entries) {
+      db.execute(
+        'INSERT OR REPLACE INTO voucher_series (id, voucher_type, fy_label, prefix, next_seq) VALUES (?, ?, ?, ?, ?);',
+        [_uuid.v4(), e.key.$1, e.key.$2, e.value.$2, e.value.$1],
+      );
+    }
+  }
+
   /// Migrates a legacy v1 SQLite database (`REAL` money, `ledger_entries`) to Schema v2
   /// (`INTEGER` paise, double-entry `journal_lines`), verifying total Debits, Credits,
   /// Party net balances, and Account balances match before & after to the exact paisa (§3.1).
   ///
   /// Throws [VaultMigrationException] and rolls back completely on ANY discrepancy.
-  static void migrateV1ToV2(CommonDatabase db) {
+  static void migrateV1ToLatest(CommonDatabase db) {
     final version = detectSchemaVersion(db);
-    if (version >= 2) {
-      initializeV2(db);
-      return;
-    }
     if (version != 1) {
       throw VaultMigrationException('Cannot migrate unsupported schema version $version.');
     }
@@ -600,6 +759,30 @@ class LedgerSchema {
         }
       }
 
+      final expectedAccountPaise = <String, int>{
+        for (final a in preAccounts)
+          a['id'] as String:
+              Money.fromLegacyDouble(((a['opening_balance'] as num?) ?? 0).toDouble()).paise,
+      };
+      void bump(Object? accountId, int paise) {
+        if (accountId is String && expectedAccountPaise.containsKey(accountId)) {
+          expectedAccountPaise[accountId] = expectedAccountPaise[accountId]! + paise;
+        }
+      }
+
+      for (final e in preEntries) {
+        final amt = Money.fromLegacyDouble(((e['amount'] as num?) ?? 0).toDouble()).paise;
+        switch (e['voucher_type']) {
+          case 'you_got' || 'cash_in':
+            bump(e['account_id'], amt);
+          case 'you_gave' || 'cash_out':
+            bump(e['account_id'], -amt);
+          case 'contra':
+            bump(e['account_id'], -amt);
+            bump(e['to_account_id'], amt);
+        }
+      }
+
       // 2. Rename legacy tables out of the way
       for (final t in [
         'business_profile',
@@ -613,8 +796,10 @@ class LedgerSchema {
         db.execute('ALTER TABLE $t RENAME TO _v1_$t;');
       }
 
-      // 3. Create fresh Schema v2 tables + default Chart of Accounts
-      initializeV2(db);
+      // 3. Create the current tables + default Chart of Accounts. v0.1 did not stop two bills from
+      // sharing a number, so the number guard goes on only after the old bills are in.
+      createLatest(db);
+      db.execute('DROP TRIGGER IF EXISTS trg_invoice_no_unique;');
       final now = DateTime.now().toIso8601String();
       seedDefaultChartOfAccounts(db, nowIso: now);
 
@@ -687,7 +872,6 @@ class LedgerSchema {
       var seq = 0;
       var acctCodeNum = 1010;
       final openEqId = sysAcctId(SystemAccountCodes.openingBalanceEquity);
-      String? fallbackCashId;
       for (final a in preAccounts) {
         final aid = a['id'] as String;
         final openPaise = Money.fromLegacyDouble(((a['opening_balance'] as num?) ?? 0).toDouble()).paise;
@@ -715,7 +899,6 @@ class LedgerSchema {
             a['created_at'] ?? now,
           ],
         );
-        fallbackCashId ??= aid;
 
         if (openPaise != 0) {
           final vid = _uuid.v4();
@@ -930,7 +1113,8 @@ class LedgerSchema {
         final igst = Money.fromLegacyDouble(((e['igst_amount'] as num?) ?? 0).toDouble()).paise;
         final cess = Money.fromLegacyDouble(((e['cess_amount'] as num?) ?? 0).toDouble()).paise;
         final pid = e['party_id'] as String?;
-        final aid = (e['account_id'] as String?) ?? fallbackCashId ?? suspenseId;
+        // v0.1 never counted an entry without an account in any cash balance, so it must not land in cash.
+        final aid = (e['account_id'] as String?) ?? suspenseId;
         final toAid = e['to_account_id'] as String?;
         final d = DateTime.tryParse((e['entry_date'] as String?) ?? '') ?? DateTime.now();
         final vFy = DateHelpers.financialYearForDate(d);
@@ -1011,6 +1195,12 @@ class LedgerSchema {
           case VoucherType.contra:
             post(toAid ?? aid, amt, 0);
             post(aid, 0, amt);
+          case VoucherType.debitNote:
+            post(partyCtrlAcct, amt, 0, pId: pid);
+            post(sysAcctId(SystemAccountCodes.purchaseReturn), 0, amt);
+          case VoucherType.creditNote:
+            post(sysAcctId(SystemAccountCodes.salesReturn), amt, 0);
+            post(partyCtrlAcct, 0, amt, pId: pid);
           default:
             if (dr > 0) {
               post(pid != null ? partyCtrlAcct : opExpId, dr, 0, pId: pid);
@@ -1037,6 +1227,13 @@ class LedgerSchema {
         "INSERT OR REPLACE INTO vault_meta(key, value) VALUES ('next_entry_seq', ?);",
         ['${seq + 1}'],
       );
+      _continueV1Numbering(db, preProfileRows.isEmpty ? const {} : preProfileRows.first);
+      _createInvoiceNumberGuard(db);
+      db.execute('''
+        UPDATE parties SET opening_balance_date = (
+          SELECT v.entry_date FROM vouchers v WHERE v.party_id = parties.id AND v.voucher_type = 'opening' LIMIT 1
+        );
+      ''');
 
       // 10. STRICT VERIFICATION (§3.1): Refuse migration if ANY total or party balance differs!
       final postDr = ((db.select(
@@ -1075,6 +1272,19 @@ class LedgerSchema {
         }
       }
 
+      // v0.1 had one more truth to keep: each cash/bank balance.
+      for (final entry in expectedAccountPaise.entries) {
+        final actual = ((db.select(
+          'SELECT COALESCE(SUM(debit_paise - credit_paise), 0) AS net FROM journal_lines WHERE account_id = ?;',
+          [entry.key],
+        ).first['net'] as num)).toInt();
+        if (actual != entry.value) {
+          throw VaultMigrationException(
+            'Migration verification failed for account ${entry.key}: expected ${entry.value} paise, got $actual paise.',
+          );
+        }
+      }
+
       // 11. Drop temporary renamed v1 tables & record migration audit event
       for (final t in [
         'audit_logs',
@@ -1091,7 +1301,7 @@ class LedgerSchema {
       db.execute(
         '''
         INSERT INTO audit_logs (id, event_type, summary, profile_id, profile_name, created_at)
-        VALUES (?, 'SCHEMA_MIGRATED', 'Migrated vault database from v1 (REAL) to v2 (integer paise + double-entry); all totals verified.', ?, ?, ?);
+        VALUES (?, 'SCHEMA_MIGRATED', 'Migrated vault database from v1 (REAL) to v$kLedgerSchemaVersion (integer paise + double-entry); all totals verified.', ?, ?, ?);
         ''',
         [_uuid.v4(), ownerId, ownerName, now],
       );

@@ -368,11 +368,11 @@ class LedgerController extends ChangeNotifier {
       if (decrypted.needsFormatUpgrade || detectedSchema == 1) {
         // Migrate in RAM first with strict pre/post total verification (§3.1)
         // Hold original v1 bytes until user explicitly approves upgrade & keeps .v1.bak (§3.3)!
-        LedgerSchema.migrateV1ToV2(session.db);
+        LedgerSchema.prepareForUse(session.db);
         _pendingLegacyV1Bytes = rawFileBytes;
         _pendingLegacyPassword = passwordOrRecoveryKey;
       } else {
-        LedgerSchema.initializeV2(session.db);
+        LedgerSchema.prepareForUse(session.db);
         _pendingLegacyV1Bytes = null;
         _pendingLegacyPassword = null;
       }
@@ -470,9 +470,9 @@ class LedgerController extends ChangeNotifier {
       final detectedSchema = LedgerSchema.detectSchemaVersion(session.db);
       final isV1 = decrypted.needsFormatUpgrade || detectedSchema == 1;
       if (isV1) {
-        LedgerSchema.migrateV1ToV2(session.db);
+        LedgerSchema.prepareForUse(session.db);
       } else {
-        LedgerSchema.initializeV2(session.db);
+        LedgerSchema.prepareForUse(session.db);
       }
       final ledger = LedgerDatabase(session.db);
       final displayName = ledger.getBusinessProfile().businessName;
@@ -952,12 +952,13 @@ class LedgerController extends ChangeNotifier {
     String? id,
     required String name,
     required AccountType accountType,
-    String accountNumber = '',
-    String ifscCode = '',
-    String upiId = '',
-    Money overdraftLimit = Money.zero,
-    Money openingBalance = Money.zero,
-    bool isDefault = false,
+    String? accountNumber,
+    String? ifscCode,
+    String? upiId,
+    Money? overdraftLimit,
+    Money? openingBalance,
+    DateTime? openingBalanceDate,
+    bool? isDefault,
   }) async {
     late String acctId;
     await _commitMutation((db) {
@@ -970,6 +971,7 @@ class LedgerController extends ChangeNotifier {
         upiId: upiId,
         overdraftLimit: overdraftLimit,
         openingBalance: openingBalance,
+        openingBalanceDate: openingBalanceDate,
         isDefault: isDefault,
       );
     });
@@ -981,8 +983,9 @@ class LedgerController extends ChangeNotifier {
     required String code,
     required String name,
     required AccountGroup group,
-    String subGroup = '',
-    Money openingBalance = Money.zero,
+    String? subGroup,
+    Money? openingBalance,
+    DateTime? openingBalanceDate,
   }) async {
     late String acctId;
     await _commitMutation((db) {
@@ -993,6 +996,7 @@ class LedgerController extends ChangeNotifier {
         group: group,
         subGroup: subGroup,
         openingBalance: openingBalance,
+        openingBalanceDate: openingBalanceDate,
       );
     });
     return acctId;
@@ -1012,31 +1016,31 @@ class LedgerController extends ChangeNotifier {
   Future<String> saveParty({
     String? id,
     required String name,
-    PartyType partyType = PartyType.customer,
-    String phone = '',
-    String secondaryPhones = '',
-    String email = '',
-    String address = '',
-    String shippingAddress = '',
-    String city = '',
-    String stateCode = '',
-    String gstin = '',
-    String pan = '',
-    String udyamNo = '',
-    bool isMsme = false,
-    Money openingBalance = Money.zero,
+    PartyType? partyType,
+    String? phone,
+    String? secondaryPhones,
+    String? email,
+    String? address,
+    String? shippingAddress,
+    String? city,
+    String? stateCode,
+    String? gstin,
+    String? pan,
+    String? udyamNo,
+    bool? isMsme,
+    Money? openingBalance,
     DateTime? openingBalanceDate,
-    Money creditLimit = Money.zero,
-    String creditLimitAction = 'warn',
-    int creditDays = 30,
-    RateBps discountRate = RateBps.zero,
-    String partyGroup = '',
-    String tags = '',
-    String areaRoute = '',
-    String category = 'General',
-    String notes = '',
-    String photoBase64 = '',
-    bool doNotRemind = false,
+    Money? creditLimit,
+    String? creditLimitAction,
+    int? creditDays,
+    RateBps? discountRate,
+    String? partyGroup,
+    String? tags,
+    String? areaRoute,
+    String? category,
+    String? notes,
+    String? photoBase64,
+    bool? doNotRemind,
   }) async {
     late String savedId;
     await _commitMutation((db) {
@@ -1486,10 +1490,19 @@ class LedgerController extends ChangeNotifier {
     required DateTime entryDate,
     DateTime? dueDate,
     String? accountId,
+    String? toAccountId,
     required PaymentMode paymentMode,
     required String referenceNo,
     required String category,
     required String narration,
+    bool? gstApplied,
+    RateBps? gstRate,
+    bool? isInterstate,
+    bool amountIncludesTax = true,
+    QtyMilli? quantity,
+    String? unit,
+    Money? unitRate,
+    List<SplitPaymentPart>? splitParts,
     String reason = 'Edited entry',
   }) async {
     await _commitMutation((db) {
@@ -1500,10 +1513,19 @@ class LedgerController extends ChangeNotifier {
         entryDate: entryDate,
         dueDate: dueDate,
         accountId: accountId,
+        toAccountId: toAccountId,
         paymentMode: paymentMode,
         referenceNo: referenceNo,
         category: category,
         narration: narration,
+        gstApplied: gstApplied,
+        gstRate: gstRate,
+        isInterstate: isInterstate,
+        amountIncludesTax: amountIncludesTax,
+        quantity: quantity,
+        unit: unit,
+        unitRate: unitRate,
+        splitParts: splitParts,
         reason: reason,
       );
     });

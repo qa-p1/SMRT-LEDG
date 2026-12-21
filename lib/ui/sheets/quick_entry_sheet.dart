@@ -191,6 +191,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
           entryDate: _entryDate,
           dueDate: _dueDate,
           accountId: _paymentMode == PaymentMode.credit ? null : _accountId,
+          toAccountId: _isContra ? _toAccountId : null,
           paymentMode: _paymentMode,
           referenceNo: _refCtrl.text.trim(),
           category: _category,

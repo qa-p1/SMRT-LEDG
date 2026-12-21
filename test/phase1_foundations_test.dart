@@ -401,8 +401,8 @@ void main() {
         // 3. Open in memory & run verified v1 -> v2 schema migration
         final migratedSession =
             await SmrtSqliteEngine.openFromBytes(decryptedV1.sqliteBytes);
-        LedgerSchema.migrateV1ToV2(migratedSession.db);
-        expect(LedgerSchema.detectSchemaVersion(migratedSession.db), 2);
+        LedgerSchema.prepareForUse(migratedSession.db);
+        expect(LedgerSchema.detectSchemaVersion(migratedSession.db), kLedgerSchemaVersion);
 
         final ledger = LedgerDatabase(migratedSession.db);
         // p1: opening 1200.50 + 450.30 Dr - 200.10 Cr = 1450.70 Dr (145070 paise)

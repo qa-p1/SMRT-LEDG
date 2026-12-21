@@ -95,7 +95,7 @@ class LedgerDatabase {
     Money openingBankBalance = Money.zero,
     String? ownerPin,
   }) {
-    LedgerSchema.initializeV2(db);
+    LedgerSchema.createLatest(db);
     final now = DateTime.now();
     final nowIso = now.toIso8601String();
     final fy = DateHelpers.currentFinancialYear(now: now, startMonth: fyStartMonth);
@@ -251,10 +251,15 @@ class LedgerDatabase {
   }
 
   /// Enforces ΣDebit == ΣCredit to the exact paisa before committing any journal posting (§3.7).
+  ///
+  /// [tenders] (same length as [lines]) records how each cash/bank leg of a split payment was paid,
+  /// so the split can be shown and edited later.
   void _postBalancedJournalLines(
     String voucherId,
-    List<({String accountId, String? partyId, int debitPaise, int creditPaise, String narration})> lines,
-  ) {
+    List<({String accountId, String? partyId, int debitPaise, int creditPaise, String narration})> lines, {
+    List<({PaymentMode mode, String referenceNo})?>? tenders,
+  }) {
+    assert(tenders == null || tenders.length == lines.length);
     final nonZero = lines.where((l) => l.debitPaise > 0 || l.creditPaise > 0).toList();
     if (nonZero.isEmpty) {
       throw StateError('Cannot post voucher $voucherId with zero journal lines.');
@@ -278,12 +283,18 @@ class LedgerDatabase {
     }
 
     for (final l in nonZero) {
+      final tender = tenders?[lines.indexOf(l)];
       db.execute(
         '''
-        INSERT INTO journal_lines (id, voucher_id, account_id, party_id, debit_paise, credit_paise, narration)
-        VALUES (?, ?, ?, ?, ?, ?, ?);
+        INSERT INTO journal_lines (
+          id, voucher_id, account_id, party_id, debit_paise, credit_paise, narration,
+          payment_mode, reference_no
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
         ''',
-        [_uuid.v4(), voucherId, l.accountId, l.partyId, l.debitPaise, l.creditPaise, l.narration],
+        [
+          _uuid.v4(), voucherId, l.accountId, l.partyId, l.debitPaise, l.creditPaise, l.narration,
+          tender?.mode.value, tender?.referenceNo ?? '',
+        ],
       );
     }
   }
@@ -319,36 +330,48 @@ class LedgerDatabase {
       'SELECT id, next_seq FROM voucher_series WHERE voucher_type = ? AND fy_label = ?;',
       [type.value, seriesKeyFy],
     );
-    int seq;
+    var seq = rows.isEmpty ? 1 : (rows.first['next_seq'] as num).toInt();
+
+    // A number typed by hand, or carried over from another file, may already hold the next slot.
+    String number;
+    while (true) {
+      number = _formatVoucherNumber(prefix, fyTag, seq);
+      final taken = db.select(
+        'SELECT 1 FROM vouchers WHERE voucher_type = ?1 AND voucher_no = ?2 '
+        'UNION ALL SELECT 1 FROM invoices WHERE doc_type = ?1 AND invoice_no = ?2 LIMIT 1;',
+        [type.value, number],
+      );
+      if (taken.isEmpty) break;
+      seq++;
+    }
+
     if (rows.isEmpty) {
-      seq = 1;
       db.execute(
         '''
         INSERT INTO voucher_series (id, voucher_type, fy_label, prefix, next_seq)
-        VALUES (?, ?, ?, ?, 2);
+        VALUES (?, ?, ?, ?, ?);
         ''',
-        [_uuid.v4(), type.value, seriesKeyFy, prefix],
+        [_uuid.v4(), type.value, seriesKeyFy, prefix, seq + 1],
       );
     } else {
-      seq = ((rows.first['next_seq'] as num)).toInt();
       db.execute(
         'UPDATE voucher_series SET next_seq = ? WHERE id = ?;',
         [seq + 1, rows.first['id']],
       );
     }
+    return number;
+  }
 
-    // Build <= 16-char GST compliant number: e.g. INV/26-27/0001 (14 chars)
+  /// Builds a number of at most 16 characters (GST rule), e.g. INV/26-27/0001.
+  static String _formatVoucherNumber(String prefix, String fyTag, int seq) {
     final seqStr = seq.toString().padLeft(4, '0');
     final safePrefix = prefix.length > 4 ? prefix.substring(0, 4) : prefix;
-    var candidate = '$safePrefix/$fyTag/$seqStr';
-    if (candidate.length > kMaxGstVoucherNoLength) {
-      final compactFy = fyTag.replaceAll('-', '');
-      candidate = '$safePrefix/$compactFy/$seqStr';
-      if (candidate.length > kMaxGstVoucherNoLength) {
-        candidate = candidate.substring(0, kMaxGstVoucherNoLength);
-      }
-    }
-    return candidate;
+    final full = '$safePrefix/$fyTag/$seqStr';
+    if (full.length <= kMaxGstVoucherNoLength) return full;
+    final compact = '$safePrefix/${fyTag.replaceAll('-', '')}/$seqStr';
+    if (compact.length <= kMaxGstVoucherNoLength) return compact;
+    // Drop the prefix before ever cutting digits off the number itself.
+    return '${fyTag.replaceAll('-', '')}/$seqStr';
   }
 
   String _prefixForVoucherType(BusinessProfile p, VoucherType type) {
@@ -705,23 +728,30 @@ class LedgerDatabase {
         .toList();
   }
 
+  /// Creates an account, or edits one when [id] is given. On an edit, any argument left out keeps
+  /// its stored value. [openingBalance] is in the account's own normal side (a loan's opening
+  /// balance is positive when you owe it).
   String saveLedgerAccount({
     String? id,
     required String code,
     required String name,
     required AccountGroup group,
-    String subGroup = '',
+    String? subGroup,
     AccountType? paymentAccountType,
-    String accountNumber = '',
-    String ifscCode = '',
-    String upiId = '',
-    Money overdraftLimit = Money.zero,
-    Money openingBalance = Money.zero,
-    bool isDefault = false,
+    String? accountNumber,
+    String? ifscCode,
+    String? upiId,
+    Money? overdraftLimit,
+    Money? openingBalance,
+    DateTime? openingBalanceDate,
+    bool? isDefault,
   }) {
     final now = DateTime.now().toIso8601String();
+    final opening = openingBalance ?? Money.zero;
+    final resolvedSubGroup =
+        (subGroup ?? '').trim().isEmpty ? group.label : subGroup!.trim();
     return _runInTransaction(() {
-      if (isDefault && paymentAccountType != null) {
+      if (isDefault == true && paymentAccountType != null) {
         db.execute('UPDATE accounts SET is_default = 0 WHERE payment_account_type IS NOT NULL;');
       }
       if (id == null) {
@@ -739,21 +769,26 @@ class LedgerDatabase {
             code.trim(),
             name.trim(),
             group.label,
-            subGroup.trim().isEmpty ? group.label : subGroup.trim(),
+            resolvedSubGroup,
             group.normalSide,
             paymentAccountType?.value,
-            accountNumber.trim(),
-            ifscCode.trim().toUpperCase(),
-            upiId.trim(),
-            overdraftLimit.paise,
-            openingBalance.paise,
-            isDefault ? 1 : 0,
+            (accountNumber ?? '').trim(),
+            (ifscCode ?? '').trim().toUpperCase(),
+            (upiId ?? '').trim(),
+            (overdraftLimit ?? Money.zero).paise,
+            opening.paise,
+            isDefault == true ? 1 : 0,
             now,
           ],
         );
-        if (!openingBalance.isZero) {
-          _postOpeningBalanceForAccount(newId, openingBalance, group.normalSide);
-        }
+        _syncOpeningVoucher(
+          accountId: newId,
+          postingAccountId: newId,
+          signedPaise: group.normalSide == 'debit' ? opening.paise : -opening.paise,
+          newDate: openingBalanceDate,
+          reason: 'Opening balance',
+        );
+        _recordRowVersion('account', 'accounts', newId, 'Account added');
         recordAuditEvent(
           eventType: 'ACCOUNT_ADDED',
           summary: 'Added account ${name.trim()} (${group.label})',
@@ -762,29 +797,57 @@ class LedgerDatabase {
         );
         return newId;
       } else {
+        final before = _requireRow('accounts', id, 'account');
+        _ensureBaselineRowVersion('account', 'accounts', id);
+        final isSystem = ((before['is_system'] as num?) ?? 0) == 1;
+        // The posting engine relies on where its own accounts sit, so their group never changes.
+        final groupLabel = isSystem ? before['account_group'] as String : group.label;
+        final normalSide = isSystem ? before['normal_side'] as String : group.normalSide;
         db.execute(
           '''
           UPDATE accounts SET
-            name = ?, account_group = ?, sub_group = ?, payment_account_type = ?,
-            account_number = ?, ifsc_code = ?, upi_id = ?, overdraft_limit_paise = ?,
-            opening_balance_paise = ?, is_default = ?
+            name = ?, account_group = ?, normal_side = ?, sub_group = COALESCE(?, sub_group),
+            payment_account_type = COALESCE(?, payment_account_type),
+            account_number = COALESCE(?, account_number), ifsc_code = COALESCE(?, ifsc_code),
+            upi_id = COALESCE(?, upi_id),
+            overdraft_limit_paise = COALESCE(?, overdraft_limit_paise),
+            opening_balance_paise = COALESCE(?, opening_balance_paise),
+            is_default = COALESCE(?, is_default)
           WHERE id = ?;
           ''',
           [
             name.trim(),
-            group.label,
-            subGroup.trim().isEmpty ? group.label : subGroup.trim(),
+            groupLabel,
+            normalSide,
+            subGroup == null ? null : resolvedSubGroup,
             paymentAccountType?.value,
-            accountNumber.trim(),
-            ifscCode.trim().toUpperCase(),
-            upiId.trim(),
-            overdraftLimit.paise,
-            openingBalance.paise,
-            isDefault ? 1 : 0,
+            accountNumber?.trim(),
+            ifscCode?.trim().toUpperCase(),
+            upiId?.trim(),
+            overdraftLimit?.paise,
+            openingBalance?.paise,
+            isDefault == null ? null : (isDefault ? 1 : 0),
             id,
           ],
         );
-        _upsertOpeningBalanceForAccount(id, openingBalance, group.normalSide);
+        if (openingBalance != null || openingBalanceDate != null || normalSide != before['normal_side']) {
+          final stored = ((_requireRow('accounts', id, 'account')['opening_balance_paise'] as num?) ?? 0).toInt();
+          _syncOpeningVoucher(
+            accountId: id,
+            postingAccountId: id,
+            signedPaise: normalSide == 'debit' ? stored : -stored,
+            newDate: openingBalanceDate,
+            reason: 'Opening balance changed',
+          );
+        }
+        _recordRowChange(
+          entityType: 'account',
+          table: 'accounts',
+          id: id,
+          before: before,
+          eventType: 'ACCOUNT_UPDATED',
+          summary: 'Updated account ${name.trim()}',
+        );
         return id;
       }
     });
@@ -794,12 +857,13 @@ class LedgerDatabase {
     String? id,
     required String name,
     required AccountType accountType,
-    String accountNumber = '',
-    String ifscCode = '',
-    String upiId = '',
-    Money overdraftLimit = Money.zero,
-    Money openingBalance = Money.zero,
-    bool isDefault = false,
+    String? accountNumber,
+    String? ifscCode,
+    String? upiId,
+    Money? overdraftLimit,
+    Money? openingBalance,
+    DateTime? openingBalanceDate,
+    bool? isDefault,
     String? fixedCode,
   }) {
     String code = fixedCode ?? '';
@@ -827,60 +891,132 @@ class LedgerDatabase {
       upiId: upiId,
       overdraftLimit: overdraftLimit,
       openingBalance: openingBalance,
+      openingBalanceDate: openingBalanceDate,
       isDefault: isDefault,
     );
   }
 
-  void _postOpeningBalanceForAccount(
-    String accountId,
-    Money opening,
-    String normalSide,
-  ) {
-    final now = DateTime.now();
-    final nowIso = now.toIso8601String();
-    final fy = getBusinessProfile().financialYear;
-    final vid = _uuid.v4();
-    final seq = _nextEntrySeq();
-    final absP = opening.paise.abs();
-    final isDr = normalSide == 'debit' ? opening.isPositive : opening.isNegative;
+  /// Makes the posted opening vouchers of one party or one account add up to [signedPaise]
+  /// (positive = debit side) and nothing more.
+  ///
+  /// - Nothing is touched when the amount is unchanged and no new date is given, so editing a
+  ///   phone number can never move or rewrite an opening balance.
+  /// - A real change updates the first opening voucher in place as a new version. Any extra
+  ///   opening vouchers (left by a merge) are marked cancelled, never deleted.
+  /// - Every voucher that would change, and the new date, must be outside the locked period.
+  void _syncOpeningVoucher({
+    String? partyId,
+    String? accountId,
+    required String postingAccountId,
+    required int signedPaise,
+    required DateTime? newDate,
+    required String reason,
+  }) {
+    assert((partyId == null) != (accountId == null));
+    final existing = db
+        .select(
+          "SELECT * FROM vouchers WHERE voucher_type = 'opening' AND deleted_at IS NULL "
+          "AND status != 'cancelled' AND ${partyId != null ? 'party_id = ?' : 'party_id IS NULL AND account_id = ?'} "
+          'ORDER BY entry_seq ASC;',
+          [partyId ?? accountId],
+        )
+        .map(LedgerEntry.fromRow)
+        .toList();
+    final current =
+        existing.fold<int>(0, (s, v) => s + v.debitAmount.paise - v.creditAmount.paise);
+    if (current == signedPaise && (newDate == null || existing.isEmpty)) return;
 
-    db.execute(
-      '''
-      INSERT INTO vouchers (
-        id, entry_seq, voucher_no, voucher_type, fy_label, entry_date,
-        account_id, debit_paise, credit_paise, amount_paise,
-        narration, created_by_profile_id, created_at, updated_at
-      ) VALUES (?, ?, ?, 'opening', ?, ?, ?, ?, ?, ?, 'Opening balance', ?, ?, ?);
-      ''',
-      [
-        vid, seq, 'OPN/A/$seq', fy, nowIso, accountId,
-        isDr ? absP : 0, isDr ? 0 : absP, absP,
-        _activeProfileId, nowIso, nowIso,
-      ],
+    for (final v in existing) {
+      _assertDateNotLocked(v.entryDate);
+    }
+
+    if (signedPaise == 0) {
+      for (final v in existing) {
+        _cancelVoucher(v, reason: reason);
+      }
+      return;
+    }
+
+    final asOf = newDate ?? (existing.isNotEmpty ? existing.first.entryDate : DateTime.now());
+    _assertDateNotLocked(asOf);
+    final nowIso = DateTime.now().toIso8601String();
+    final fy = DateHelpers.financialYearForDate(
+      asOf,
+      startMonth: getBusinessProfile().fyStartMonth,
     );
-    final openEq = _systemAccountId(SystemAccountCodes.openingBalanceEquity);
+    final dr = signedPaise > 0 ? signedPaise : 0;
+    final cr = signedPaise < 0 ? -signedPaise : 0;
+    final String vid;
+    final int version;
+    if (existing.isEmpty) {
+      vid = _uuid.v4();
+      version = 1;
+      final seq = _nextEntrySeq();
+      db.execute(
+        '''
+        INSERT INTO vouchers (
+          id, entry_seq, voucher_no, voucher_type, fy_label, entry_date,
+          party_id, account_id, debit_paise, credit_paise, amount_paise,
+          narration, created_by_profile_id, created_at, updated_at
+        ) VALUES (?, ?, ?, 'opening', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+        ''',
+        [
+          vid, seq, partyId != null ? 'OPN/P/$seq' : 'OPN/A/$seq', fy, asOf.toIso8601String(),
+          partyId, accountId, dr, cr, dr + cr,
+          partyId != null ? 'Opening balance b/f' : 'Opening balance',
+          _activeProfileId, nowIso, nowIso,
+        ],
+      );
+    } else {
+      final primary = existing.first;
+      for (final extra in existing.skip(1)) {
+        _cancelVoucher(extra, reason: 'Combined into ${primary.voucherNo}');
+      }
+      _ensureBaselineVoucherVersion(primary);
+      vid = primary.id;
+      version = primary.version + 1;
+      db.execute(
+        '''
+        UPDATE vouchers SET entry_date = ?, fy_label = ?, debit_paise = ?, credit_paise = ?,
+          amount_paise = ?, version = ?, updated_at = ?
+        WHERE id = ?;
+        ''',
+        [asOf.toIso8601String(), fy, dr, cr, dr + cr, version, nowIso, vid],
+      );
+      db.execute('DELETE FROM journal_lines WHERE voucher_id = ?;', [vid]);
+      recordAuditEvent(
+        eventType: 'OPENING_BALANCE_CHANGED',
+        summary:
+            'Opening balance ${primary.voucherNo}: ${Money.paise(current).format()} → ${Money.paise(signedPaise).format()}',
+        entityType: 'voucher',
+        entityId: vid,
+        oldValues: {'signedPaise': current, 'date': primary.entryDate.toIso8601String()},
+        newValues: {'signedPaise': signedPaise, 'date': asOf.toIso8601String()},
+      );
+    }
     _postBalancedJournalLines(vid, [
-      (accountId: accountId, partyId: null, debitPaise: isDr ? absP : 0, creditPaise: isDr ? 0 : absP, narration: 'Opening balance'),
-      (accountId: openEq, partyId: null, debitPaise: isDr ? 0 : absP, creditPaise: isDr ? absP : 0, narration: 'Opening balance equity'),
+      (accountId: postingAccountId, partyId: partyId, debitPaise: dr, creditPaise: cr, narration: 'Opening balance'),
+      (accountId: _systemAccountId(SystemAccountCodes.openingBalanceEquity), partyId: null, debitPaise: cr, creditPaise: dr, narration: 'Opening balance equity'),
     ]);
+    _recordVoucherVersion(vid, version, reason);
   }
 
-  void _upsertOpeningBalanceForAccount(
-    String accountId,
-    Money opening,
-    String normalSide,
-  ) {
-    final existing = db.select(
-      "SELECT id FROM vouchers WHERE voucher_type = 'opening' AND account_id = ? AND party_id IS NULL AND deleted_at IS NULL;",
-      [accountId],
+  /// Takes a voucher out of every balance while keeping its row, lines, number and history.
+  void _cancelVoucher(LedgerEntry v, {required String reason}) {
+    _ensureBaselineVoucherVersion(v);
+    db.execute(
+      "UPDATE vouchers SET status = 'cancelled', version = ?, updated_at = ? WHERE id = ?;",
+      [v.version + 1, DateTime.now().toIso8601String(), v.id],
     );
-    for (final r in existing) {
-      db.execute('DELETE FROM journal_lines WHERE voucher_id = ?;', [r['id']]);
-      db.execute('DELETE FROM vouchers WHERE id = ?;', [r['id']]);
-    }
-    if (!opening.isZero) {
-      _postOpeningBalanceForAccount(accountId, opening, normalSide);
-    }
+    _recordVoucherVersion(v.id, v.version + 1, reason);
+    recordAuditEvent(
+      eventType: 'ENTRY_CANCELLED',
+      summary: 'Cancelled ${v.voucherNo} (${v.amount.format()}): $reason',
+      entityType: 'voucher',
+      entityId: v.id,
+      oldValues: {'status': v.status, 'amountPaise': v.amount.paise},
+      newValues: {'status': 'cancelled'},
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -949,43 +1085,49 @@ class LedgerDatabase {
     return null;
   }
 
+  /// Creates a party, or edits one when [id] is given.
+  ///
+  /// On an edit, any argument left out (null) keeps its stored value. Pass an empty string or
+  /// [Money.zero] to clear a field.
   String saveParty({
     String? id,
     required String name,
-    PartyType partyType = PartyType.customer,
-    String phone = '',
-    String secondaryPhones = '',
-    String email = '',
-    String address = '',
-    String shippingAddress = '',
-    String city = '',
-    String stateCode = '',
-    String gstin = '',
-    String pan = '',
-    String udyamNo = '',
-    bool isMsme = false,
-    Money openingBalance = Money.zero,
+    PartyType? partyType,
+    String? phone,
+    String? secondaryPhones,
+    String? email,
+    String? address,
+    String? shippingAddress,
+    String? city,
+    String? stateCode,
+    String? gstin,
+    String? pan,
+    String? udyamNo,
+    bool? isMsme,
+    Money? openingBalance,
     DateTime? openingBalanceDate,
-    Money creditLimit = Money.zero,
-    String creditLimitAction = 'warn',
-    int creditDays = 30,
-    RateBps discountRate = RateBps.zero,
-    String partyGroup = '',
-    String tags = '',
-    String areaRoute = '',
-    String category = 'General',
-    String notes = '',
-    String photoBase64 = '',
-    bool doNotRemind = false,
+    Money? creditLimit,
+    String? creditLimitAction,
+    int? creditDays,
+    RateBps? discountRate,
+    String? partyGroup,
+    String? tags,
+    String? areaRoute,
+    String? category,
+    String? notes,
+    String? photoBase64,
+    bool? doNotRemind,
   }) {
+    if (name.trim().isEmpty) {
+      throw ArgumentError('Party name is required.');
+    }
     final now = DateTime.now().toIso8601String();
-    final resolvedState = stateCode.trim().isNotEmpty
-        ? stateCode.trim()
-        : getBusinessProfile().stateCode;
-
     return _runInTransaction(() {
       if (id == null) {
         final newId = _uuid.v4();
+        final type = partyType ?? PartyType.customer;
+        final opening = openingBalance ?? Money.zero;
+        final openingDate = openingBalanceDate ?? DateTime.now();
         db.execute(
           '''
           INSERT INTO parties (
@@ -1000,58 +1142,71 @@ class LedgerDatabase {
           [
             newId,
             name.trim(),
-            partyType.value,
-            phone.trim(),
-            secondaryPhones.trim(),
-            email.trim(),
-            address.trim(),
-            shippingAddress.trim(),
-            city.trim(),
-            resolvedState,
-            gstin.trim().toUpperCase(),
-            pan.trim().toUpperCase(),
-            udyamNo.trim().toUpperCase(),
-            isMsme || udyamNo.trim().isNotEmpty ? 1 : 0,
-            openingBalance.paise,
-            openingBalanceDate?.toIso8601String(),
-            creditLimit.paise,
-            creditLimitAction,
-            creditDays,
-            discountRate.bps,
-            partyGroup.trim(),
-            tags.trim(),
-            areaRoute.trim(),
-            category.trim().isEmpty ? 'General' : category.trim(),
-            notes.trim(),
-            photoBase64,
-            doNotRemind ? 1 : 0,
+            type.value,
+            (phone ?? '').trim(),
+            (secondaryPhones ?? '').trim(),
+            (email ?? '').trim(),
+            (address ?? '').trim(),
+            (shippingAddress ?? '').trim(),
+            (city ?? '').trim(),
+            (stateCode ?? '').trim().isNotEmpty ? stateCode!.trim() : getBusinessProfile().stateCode,
+            (gstin ?? '').trim().toUpperCase(),
+            (pan ?? '').trim().toUpperCase(),
+            (udyamNo ?? '').trim().toUpperCase(),
+            (isMsme ?? false) || (udyamNo ?? '').trim().isNotEmpty ? 1 : 0,
+            opening.paise,
+            opening.isZero ? null : openingDate.toIso8601String(),
+            (creditLimit ?? Money.zero).paise,
+            creditLimitAction ?? 'warn',
+            creditDays ?? 30,
+            (discountRate ?? RateBps.zero).bps,
+            (partyGroup ?? '').trim(),
+            (tags ?? '').trim(),
+            (areaRoute ?? '').trim(),
+            (category ?? '').trim().isEmpty ? 'General' : category!.trim(),
+            (notes ?? '').trim(),
+            photoBase64 ?? '',
+            doNotRemind == true ? 1 : 0,
             now,
             now,
           ],
         );
-        if (!openingBalance.isZero) {
-          _upsertPartyOpeningVoucher(
+        if (!opening.isZero) {
+          _syncOpeningVoucher(
             partyId: newId,
-            partyType: partyType,
-            openingBalance: openingBalance,
-            asOfDate: openingBalanceDate ?? DateTime.now(),
+            postingAccountId: _partyControlAccountId(newId),
+            signedPaise: opening.paise,
+            newDate: openingDate,
+            reason: 'Opening balance',
           );
         }
+        _recordRowVersion('party', 'parties', newId, 'Party added');
         recordAuditEvent(
           eventType: 'PARTY_ADDED',
-          summary: 'Added ${partyType.label}: ${name.trim()}',
+          summary: 'Added ${type.label}: ${name.trim()}',
           entityType: 'party',
           entityId: newId,
         );
         return newId;
       } else {
+        final before = _requireRow('parties', id, 'party');
+        final old = Party.fromRow(before);
+        _ensureBaselineRowVersion('party', 'parties', id);
+
+        final type = partyType ?? old.partyType;
+        final opening = openingBalance ?? old.openingBalance;
+        final storedDate = old.openingBalanceDate;
+        final dateChanged = openingBalanceDate != null &&
+            (storedDate == null || !DateHelpers.isSameDay(openingBalanceDate, storedDate));
+        final udyam = (udyamNo ?? old.udyamNo).trim().toUpperCase();
+        final resolvedState = (stateCode ?? old.stateCode).trim();
+
         db.execute(
           '''
           UPDATE parties SET
             name = ?, party_type = ?, phone = ?, secondary_phones = ?, email = ?,
             billing_address = ?, shipping_address = ?, city = ?, state_code = ?,
-            gstin = ?, pan = ?, udyam_no = ?, is_msme = ?,
-            opening_balance_paise = ?, opening_balance_date = ?,
+            gstin = ?, pan = ?, udyam_no = ?, is_msme = ?, opening_balance_paise = ?,
             credit_limit_paise = ?, credit_limit_action = ?, credit_days = ?,
             discount_bps = ?, party_group = ?, tags = ?, area_route = ?,
             category = ?, notes = ?, photo_base64 = ?, do_not_remind = ?, updated_at = ?
@@ -1059,102 +1214,145 @@ class LedgerDatabase {
           ''',
           [
             name.trim(),
-            partyType.value,
-            phone.trim(),
-            secondaryPhones.trim(),
-            email.trim(),
-            address.trim(),
-            shippingAddress.trim(),
-            city.trim(),
-            resolvedState,
-            gstin.trim().toUpperCase(),
-            pan.trim().toUpperCase(),
-            udyamNo.trim().toUpperCase(),
-            isMsme || udyamNo.trim().isNotEmpty ? 1 : 0,
-            openingBalance.paise,
-            openingBalanceDate?.toIso8601String(),
-            creditLimit.paise,
-            creditLimitAction,
-            creditDays,
-            discountRate.bps,
-            partyGroup.trim(),
-            tags.trim(),
-            areaRoute.trim(),
-            category.trim().isEmpty ? 'General' : category.trim(),
-            notes.trim(),
-            photoBase64,
-            doNotRemind ? 1 : 0,
+            type.value,
+            (phone ?? old.phone).trim(),
+            (secondaryPhones ?? old.secondaryPhones).trim(),
+            (email ?? old.email).trim(),
+            (address ?? old.address).trim(),
+            (shippingAddress ?? old.shippingAddress).trim(),
+            (city ?? old.city).trim(),
+            resolvedState.isNotEmpty ? resolvedState : getBusinessProfile().stateCode,
+            (gstin ?? old.gstin).trim().toUpperCase(),
+            (pan ?? old.pan).trim().toUpperCase(),
+            udyam,
+            (isMsme ?? old.isMsme) || udyam.isNotEmpty ? 1 : 0,
+            opening.paise,
+            (creditLimit ?? old.creditLimit).paise,
+            creditLimitAction ?? old.creditLimitAction,
+            creditDays ?? old.creditDays,
+            (discountRate ?? old.discountRate).bps,
+            (partyGroup ?? old.partyGroup).trim(),
+            (tags ?? old.tags).trim(),
+            (areaRoute ?? old.areaRoute).trim(),
+            (category ?? old.category).trim().isEmpty ? 'General' : (category ?? old.category).trim(),
+            (notes ?? old.notes).trim(),
+            photoBase64 ?? old.photoBase64,
+            (doNotRemind ?? old.doNotRemind) ? 1 : 0,
             now,
             id,
           ],
         );
-        _upsertPartyOpeningVoucher(
+        _moveToControlAccount(id);
+        _syncOpeningVoucher(
           partyId: id,
-          partyType: partyType,
-          openingBalance: openingBalance,
-          asOfDate: openingBalanceDate ?? DateTime.now(),
+          postingAccountId: _partyControlAccountId(id),
+          signedPaise: opening.paise,
+          newDate: dateChanged ? openingBalanceDate : null,
+          reason: 'Opening balance changed',
         );
-        recordAuditEvent(
+        _syncPartyOpeningDate(id);
+        _recordRowChange(
+          entityType: 'party',
+          table: 'parties',
+          id: id,
+          before: before,
           eventType: 'PARTY_UPDATED',
           summary: 'Updated party details for ${name.trim()}',
-          entityType: 'party',
-          entityId: id,
         );
         return id;
       }
     });
   }
 
-  void _upsertPartyOpeningVoucher({
-    required String partyId,
-    required PartyType partyType,
-    required Money openingBalance,
-    required DateTime asOfDate,
-  }) {
-    final existing = db.select(
-      "SELECT id FROM vouchers WHERE voucher_type = 'opening' AND party_id = ? AND deleted_at IS NULL;",
+  /// Keeps `opening_balance_date` equal to the date the opening balance is really posted on.
+  void _syncPartyOpeningDate(String partyId) {
+    db.execute(
+      """
+      UPDATE parties SET opening_balance_date = (
+        SELECT v.entry_date FROM vouchers v
+        WHERE v.party_id = parties.id AND v.voucher_type = 'opening'
+          AND v.deleted_at IS NULL AND v.status != 'cancelled'
+        ORDER BY v.entry_seq ASC LIMIT 1
+      ) WHERE id = ?;
+      """,
       [partyId],
     );
-    for (final r in existing) {
-      db.execute('DELETE FROM journal_lines WHERE voucher_id = ?;', [r['id']]);
-      db.execute('DELETE FROM vouchers WHERE id = ?;', [r['id']]);
-    }
-    if (openingBalance.isZero) return;
+  }
 
-    final nowIso = DateTime.now().toIso8601String();
-    final fy = DateHelpers.financialYearForDate(
-      asOfDate,
-      startMonth: getBusinessProfile().fyStartMonth,
-    );
-    final vid = _uuid.v4();
-    final seq = _nextEntrySeq();
-    final absP = openingBalance.paise.abs();
-    final isDr = openingBalance.isPositive;
-    final ctrlAcct = _systemAccountId(
-      partyType == PartyType.supplier
-          ? SystemAccountCodes.sundryCreditors
-          : SystemAccountCodes.sundryDebtors,
-    );
-    final openEq = _systemAccountId(SystemAccountCodes.openingBalanceEquity);
-
-    db.execute(
+  /// Rule for a party that changes type (or absorbs a party of another type): a party lives in
+  /// exactly one control account, Sundry Creditors for a supplier and Sundry Debtors otherwise.
+  ///
+  /// - Lines dated outside the locked period are moved to the new control account.
+  /// - Locked lines are left exactly as filed. Their net balance is carried over by one transfer
+  ///   journal dated today, so the party still ends up wholly in the new control account.
+  ///
+  /// The party's own balance never changes, because both sides carry the same party.
+  void _moveToControlAccount(String partyId) {
+    final target = _partyControlAccountId(partyId);
+    final debtors = _systemAccountId(SystemAccountCodes.sundryDebtors);
+    final creditors = _systemAccountId(SystemAccountCodes.sundryCreditors);
+    final source = target == debtors ? creditors : debtors;
+    final lines = db.select(
       '''
-      INSERT INTO vouchers (
-        id, entry_seq, voucher_no, voucher_type, fy_label, entry_date,
-        party_id, debit_paise, credit_paise, amount_paise,
-        narration, created_by_profile_id, created_at, updated_at
-      ) VALUES (?, ?, ?, 'opening', ?, ?, ?, ?, ?, ?, 'Opening balance b/f', ?, ?, ?);
+      SELECT j.id, j.debit_paise - j.credit_paise AS net, v.entry_date,
+             (v.deleted_at IS NULL AND v.status != 'cancelled') AS is_live
+      FROM journal_lines j JOIN vouchers v ON v.id = j.voucher_id
+      WHERE j.party_id = ? AND j.account_id = ?;
       ''',
-      [
-        vid, seq, 'OPN/P/$seq', fy, asOfDate.toIso8601String(),
-        partyId, isDr ? absP : 0, isDr ? 0 : absP, absP,
-        _activeProfileId, nowIso, nowIso,
-      ],
+      [partyId, source],
     );
-    _postBalancedJournalLines(vid, [
-      (accountId: ctrlAcct, partyId: partyId, debitPaise: isDr ? absP : 0, creditPaise: isDr ? 0 : absP, narration: 'Party opening balance'),
-      (accountId: openEq, partyId: null, debitPaise: isDr ? 0 : absP, creditPaise: isDr ? absP : 0, narration: 'Opening balance equity'),
-    ]);
+    if (lines.isEmpty) return;
+
+    final profile = getBusinessProfile();
+    var lockedNet = 0;
+    var moved = 0;
+    for (final l in lines) {
+      final isLive = (l['is_live'] as num) == 1;
+      if (isLive && profile.isDateLocked(DateTime.parse(l['entry_date'] as String))) {
+        lockedNet += (l['net'] as num).toInt();
+        continue;
+      }
+      db.execute('UPDATE journal_lines SET account_id = ? WHERE id = ?;', [target, l['id']]);
+      moved++;
+    }
+
+    if (lockedNet != 0) {
+      final today = DateTime.now();
+      _assertDateNotLocked(today);
+      final vid = _uuid.v4();
+      final nowIso = today.toIso8601String();
+      final note = target == creditors
+          ? 'Balance moved from Sundry Debtors to Sundry Creditors (party type changed)'
+          : 'Balance moved from Sundry Creditors to Sundry Debtors (party type changed)';
+      db.execute(
+        '''
+        INSERT INTO vouchers (
+          id, entry_seq, voucher_no, voucher_type, fy_label, entry_date, party_id,
+          amount_paise, payment_mode, category, narration, created_by_profile_id, created_at, updated_at
+        ) VALUES (?, ?, ?, 'journal', ?, ?, ?, ?, 'credit', 'Transfer', ?, ?, ?, ?);
+        ''',
+        [
+          vid, _nextEntrySeq(), _nextVoucherNumber(VoucherType.journal, today),
+          DateHelpers.financialYearForDate(today, startMonth: profile.fyStartMonth),
+          nowIso, partyId, lockedNet.abs(), note, _activeProfileId, nowIso, nowIso,
+        ],
+      );
+      final dr = lockedNet > 0 ? lockedNet : 0;
+      final cr = lockedNet < 0 ? -lockedNet : 0;
+      _postBalancedJournalLines(vid, [
+        (accountId: target, partyId: partyId, debitPaise: dr, creditPaise: cr, narration: note),
+        (accountId: source, partyId: partyId, debitPaise: cr, creditPaise: dr, narration: note),
+      ]);
+      _recordVoucherVersion(vid, 1, note);
+    }
+    recordAuditEvent(
+      eventType: 'PARTY_CONTROL_ACCOUNT_MOVED',
+      summary:
+          'Moved $moved ledger lines to ${target == creditors ? "Sundry Creditors" : "Sundry Debtors"}'
+          '${lockedNet != 0 ? " and carried ${Money.paise(lockedNet.abs()).format()} from the locked period with a journal dated today" : ""}',
+      entityType: 'party',
+      entityId: partyId,
+    );
   }
 
   /// Archives a party (hides from active lists while keeping 100% of history & reports §3.2).
@@ -1224,58 +1422,74 @@ class LedgerDatabase {
       throw ArgumentError('Cannot merge a party with itself.');
     }
     _runInTransaction(() {
-      final src = db.select(
-        'SELECT name, phone, secondary_phones FROM parties WHERE id = ?;',
-        [sourcePartyId],
-      );
-      final tgt = db.select(
-        'SELECT name, phone, secondary_phones FROM parties WHERE id = ?;',
-        [targetPartyId],
-      );
-      if (src.isEmpty || tgt.isEmpty) {
-        throw ArgumentError('Both source and target parties must exist.');
+      final srcRow = _requireRow('parties', sourcePartyId, 'party');
+      final tgtRow = _requireRow('parties', targetPartyId, 'party');
+      final src = Party.fromRow(srcRow);
+      final tgt = Party.fromRow(tgtRow);
+      if (src.gstin.isNotEmpty && tgt.gstin.isNotEmpty && src.gstin != tgt.gstin) {
+        throw FinancialIntegrityException(
+          'Cannot merge "${src.name}" into "${tgt.name}": they have different GSTINs (${src.gstin} and ${tgt.gstin}), so their bills belong to different registrations.',
+        );
       }
-      final srcName = src.first['name'] as String;
-      final tgtName = tgt.first['name'] as String;
+      _ensureBaselineRowVersion('party', 'parties', sourcePartyId);
+      _ensureBaselineRowVersion('party', 'parties', targetPartyId);
 
-      final srcPhone = ((src.first['phone'] as String?) ?? '').trim();
-      final tgtPhone = ((tgt.first['phone'] as String?) ?? '').trim();
-      final mergedSecondaries = <String>{
-        ...((tgt.first['secondary_phones'] as String?) ?? '')
-            .split(',')
-            .map((s) => s.trim())
-            .where((s) => s.isNotEmpty),
-        ...((src.first['secondary_phones'] as String?) ?? '')
-            .split(',')
-            .map((s) => s.trim())
-            .where((s) => s.isNotEmpty),
-      };
-      if (srcPhone.isNotEmpty && srcPhone != tgtPhone) {
-        mergedSecondaries.add(srcPhone);
-      }
+      List<String> split(String raw) =>
+          raw.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+      final phones = <String>{
+        ...split(tgt.phone),
+        ...split(tgt.secondaryPhones),
+        ...split(src.phone),
+        ...split(src.secondaryPhones),
+      }.toList();
+      final nowIso = DateTime.now().toIso8601String();
       db.execute(
-        'UPDATE parties SET secondary_phones = ?, updated_at = ? WHERE id = ?;',
+        '''
+        UPDATE parties SET phone = ?, secondary_phones = ?, opening_balance_paise = ?,
+          gstin = ?, pan = ?, email = ?, billing_address = ?, updated_at = ?
+        WHERE id = ?;
+        ''',
         [
-          mergedSecondaries.join(', '),
-          DateTime.now().toIso8601String(),
+          phones.isEmpty ? '' : phones.first,
+          phones.skip(1).join(', '),
+          (tgt.openingBalance + src.openingBalance).paise,
+          tgt.gstin.isNotEmpty ? tgt.gstin : src.gstin,
+          tgt.pan.isNotEmpty ? tgt.pan : src.pan,
+          tgt.email.isNotEmpty ? tgt.email : src.email,
+          tgt.address.isNotEmpty ? tgt.address : src.address,
+          nowIso,
           targetPartyId,
         ],
       );
 
-      db.execute('UPDATE vouchers SET party_id = ? WHERE party_id = ?;', [targetPartyId, sourcePartyId]);
-      db.execute('UPDATE invoices SET party_id = ? WHERE party_id = ?;', [targetPartyId, sourcePartyId]);
-      db.execute('UPDATE journal_lines SET party_id = ? WHERE party_id = ?;', [targetPartyId, sourcePartyId]);
-      db.execute('UPDATE party_followups SET party_id = ? WHERE party_id = ?;', [targetPartyId, sourcePartyId]);
-      db.execute('UPDATE recurring_khata SET party_id = ? WHERE party_id = ?;', [targetPartyId, sourcePartyId]);
-      db.execute('UPDATE parties SET is_archived = 1, updated_at = ? WHERE id = ?;', [
-        DateTime.now().toIso8601String(),
-        sourcePartyId,
-      ]);
-      recordAuditEvent(
-        eventType: 'PARTY_MERGED',
-        summary: 'Merged party "$srcName" into "$tgtName" (all history moved & source archived)',
+      for (final table in ['vouchers', 'invoices', 'journal_lines', 'party_followups', 'recurring_khata']) {
+        db.execute(
+          'UPDATE $table SET party_id = ? WHERE party_id = ?;',
+          [targetPartyId, sourcePartyId],
+        );
+      }
+      db.execute(
+        'UPDATE parties SET is_archived = 1, merged_into_id = ?, opening_balance_paise = 0, opening_balance_date = NULL, updated_at = ? WHERE id = ?;',
+        [targetPartyId, nowIso, sourcePartyId],
+      );
+      _moveToControlAccount(targetPartyId);
+      _syncPartyOpeningDate(targetPartyId);
+
+      _recordRowChange(
         entityType: 'party',
-        entityId: targetPartyId,
+        table: 'parties',
+        id: sourcePartyId,
+        before: srcRow,
+        eventType: 'PARTY_MERGED_AWAY',
+        summary: 'Party "${src.name}" merged into "${tgt.name}" and archived',
+      );
+      _recordRowChange(
+        entityType: 'party',
+        table: 'parties',
+        id: targetPartyId,
+        before: tgtRow,
+        eventType: 'PARTY_MERGED',
+        summary: 'Merged party "${src.name}" into "${tgt.name}" (all history moved, source archived)',
       );
     });
   }
@@ -1310,6 +1524,7 @@ class LedgerDatabase {
     String? idempotencyKey,
     bool bypassCreditLimitBlock = false,
     List<({String accountId, String? partyId, Money debit, Money credit, String narration})>? customJournalLines,
+    List<SplitPaymentPart>? splitParts,
   }) {
     final cleanAmt = amount.abs();
     if (!cleanAmt.isPositive) {
@@ -1332,24 +1547,8 @@ class LedgerDatabase {
 
     final isDebit = isDebitOverride ?? voucherType.defaultIsDebitOnParty;
 
-    // Enforce configurable Party Credit Limit block (§4 Phase 2)
-    if (!bypassCreditLimitBlock &&
-        partyId != null &&
-        partyId.isNotEmpty &&
-        isDebit &&
-        (voucherType == VoucherType.youGave ||
-            voucherType == VoucherType.saleInvoice)) {
-      final pSum = getPartySummary(partyId);
-      if (pSum != null &&
-          pSum.party.creditLimit.isPositive &&
-          pSum.party.creditLimitAction == 'block') {
-        final projected = pSum.netBalance + cleanAmt;
-        if (projected > pSum.party.creditLimit) {
-          throw FinancialIntegrityException(
-            'Credit limit exceeded for "${pSum.party.name}" (projected ${projected.format()} > limit ${pSum.party.creditLimit.format()}).',
-          );
-        }
-      }
+    if (!bypassCreditLimitBlock && isDebit) {
+      _assertWithinCreditLimit(partyId, voucherType, cleanAmt);
     }
 
     return _runInTransaction(() {
@@ -1368,58 +1567,15 @@ class LedgerDatabase {
               ? customVoucherNo.trim()
               : _nextVoucherNumber(voucherType, effectiveDate);
 
-      Money taxable = cleanAmt;
-      Money cgst = Money.zero;
-      Money sgst = Money.zero;
-      Money igst = Money.zero;
-      Money gross = cleanAmt;
+      final tax = _computeQuickGst(
+        cleanAmt,
+        rate: gstApplied ? gstRate : RateBps.zero,
+        isInterstate: isInterstate,
+        amountIncludesTax: isTaxInclusive,
+      );
+      final gross = tax.gross;
 
-      if (gstApplied && gstRate.bps > 0) {
-        if (isTaxInclusive) {
-          taxable = cleanAmt.extractTaxableFromInclusive(gstRate.bps);
-          final split = taxable.calculateGst(
-            gstRateBps: gstRate.bps,
-            isInterstate: isInterstate,
-          );
-          cgst = split.cgst;
-          sgst = split.sgst;
-          igst = split.igst;
-          gross = cleanAmt;
-          // Ensure taxable + tax == gross exactly to the paisa
-          taxable = gross - split.totalTax;
-        } else {
-          taxable = cleanAmt;
-          final split = taxable.calculateGst(
-            gstRateBps: gstRate.bps,
-            isInterstate: isInterstate,
-          );
-          cgst = split.cgst;
-          sgst = split.sgst;
-          igst = split.igst;
-          gross = taxable + split.totalTax;
-        }
-      }
-
-      // Resolve payment account for cash/bank moving entries
-      String? resolvedAccountId = accountId;
-      if (resolvedAccountId == null &&
-          paymentMode != PaymentMode.credit &&
-          (voucherType == VoucherType.youGave ||
-              voucherType == VoucherType.youGot ||
-              voucherType == VoucherType.cashIn ||
-              voucherType == VoucherType.cashOut)) {
-        final accts = getPaymentAccounts();
-        if (accts.isNotEmpty) {
-          resolvedAccountId = accts
-              .firstWhere(
-                (a) => paymentMode == PaymentMode.cash
-                    ? a.accountType == AccountType.cash
-                    : a.accountType != AccountType.cash,
-                orElse: () => accts.first,
-              )
-              .id;
-        }
-      }
+      final resolvedAccountId = accountId ?? _defaultPaymentAccountId(voucherType, paymentMode);
 
       final finalDr = isDebit ? gross.paise : 0;
       final finalCr = isDebit ? 0 : gross.paise;
@@ -1442,7 +1598,7 @@ class LedgerDatabase {
           dateIso, dueDate?.toIso8601String(), partyId, resolvedAccountId, toAccountId, branchId,
           quantity?.milli, unit.trim(), unitRate?.paise,
           finalDr, finalCr, gross.paise,
-          taxable.paise, cgst.paise, sgst.paise, igst.paise,
+          tax.taxable.paise, tax.cgst.paise, tax.sgst.paise, tax.igst.paise,
           gstApplied ? gstRate.bps : 0, isInterstate ? 1 : 0, gstApplied ? 1 : 0,
           paymentMode.value, referenceNo.trim(),
           category.trim().isEmpty ? 'General' : category.trim(),
@@ -1451,7 +1607,9 @@ class LedgerDatabase {
       );
 
       // Post balanced double-entry journal_lines!
-      if (customJournalLines != null && customJournalLines.isNotEmpty) {
+      if (splitParts != null) {
+        _postSplitJournal(id, voucherType, partyId!, splitParts, gross);
+      } else if (customJournalLines != null && customJournalLines.isNotEmpty) {
         _postBalancedJournalLines(
           id,
           customJournalLines
@@ -1472,10 +1630,10 @@ class LedgerDatabase {
           accountId: resolvedAccountId,
           toAccountId: toAccountId,
           gross: gross,
-          taxable: taxable,
-          cgst: cgst,
-          sgst: sgst,
-          igst: igst,
+          taxable: tax.taxable,
+          cgst: tax.cgst,
+          sgst: tax.sgst,
+          igst: tax.igst,
           cess: Money.zero,
           roundOff: Money.zero,
           category: category,
@@ -1483,24 +1641,7 @@ class LedgerDatabase {
         );
       }
 
-      // Record initial version 1 snapshot in entity_versions
-      _recordEntityVersion(
-        entityType: 'voucher',
-        entityId: id,
-        version: 1,
-        snapshot: {
-          'voucherNo': voucherNo,
-          'voucherType': voucherType.value,
-          'entryDate': dateIso,
-          'amountPaise': gross.paise,
-          'partyId': partyId,
-          'accountId': resolvedAccountId,
-          'paymentMode': paymentMode.value,
-          'category': category,
-          'narration': narration.trim(),
-        },
-        reason: 'Initial entry',
-      );
+      _recordVoucherVersion(id, 1, 'Initial entry');
 
       recordAuditEvent(
         eventType: 'ENTRY_POSTED',
@@ -1511,6 +1652,143 @@ class LedgerDatabase {
       );
       return id;
     });
+  }
+
+  /// Refuses a debit that would take a party past a credit limit set to "block" (§4 Phase 2).
+  void _assertWithinCreditLimit(String? partyId, VoucherType type, Money extraDebit) {
+    if (partyId == null || partyId.isEmpty || !extraDebit.isPositive) return;
+    if (type != VoucherType.youGave && type != VoucherType.saleInvoice) return;
+    final pSum = getPartySummary(partyId);
+    if (pSum == null ||
+        !pSum.party.creditLimit.isPositive ||
+        pSum.party.creditLimitAction != 'block') {
+      return;
+    }
+    final projected = pSum.netBalance + extraDebit;
+    if (projected > pSum.party.creditLimit) {
+      throw FinancialIntegrityException(
+        'Credit limit exceeded for "${pSum.party.name}" (projected ${projected.format()} > limit ${pSum.party.creditLimit.format()}).',
+      );
+    }
+  }
+
+  /// Splits a quick-entry amount into taxable value and tax. `taxable + tax == gross` to the paisa.
+  ({Money gross, Money taxable, Money cgst, Money sgst, Money igst}) _computeQuickGst(
+    Money amount, {
+    required RateBps rate,
+    required bool isInterstate,
+    required bool amountIncludesTax,
+  }) {
+    if (rate.bps <= 0) {
+      return (gross: amount, taxable: amount, cgst: Money.zero, sgst: Money.zero, igst: Money.zero);
+    }
+    final base = amountIncludesTax ? amount.extractTaxableFromInclusive(rate.bps) : amount;
+    final split = base.calculateGst(gstRateBps: rate.bps, isInterstate: isInterstate);
+    final gross = amountIncludesTax ? amount : amount + split.totalTax;
+    return (
+      gross: gross,
+      taxable: gross - split.totalTax,
+      cgst: split.cgst,
+      sgst: split.sgst,
+      igst: split.igst,
+    );
+  }
+
+  /// The cash or bank account a money-moving entry falls back to when none was chosen.
+  String? _defaultPaymentAccountId(VoucherType type, PaymentMode mode) {
+    if (mode == PaymentMode.credit || !_movesMoney(type)) return null;
+    final accts = getPaymentAccounts();
+    if (accts.isEmpty) return null;
+    return accts
+        .firstWhere(
+          (a) => mode == PaymentMode.cash
+              ? a.accountType == AccountType.cash
+              : a.accountType != AccountType.cash,
+          orElse: () => accts.first,
+        )
+        .id;
+  }
+
+  static bool _movesMoney(VoucherType type) =>
+      type == VoucherType.youGave ||
+      type == VoucherType.youGot ||
+      type == VoucherType.cashIn ||
+      type == VoucherType.cashOut;
+
+  /// Posts one party line against several cash/bank legs that add up to [gross].
+  void _postSplitJournal(
+    String voucherId,
+    VoucherType type,
+    String partyId,
+    List<SplitPaymentPart> parts,
+    Money gross, {
+    String? controlAccountId,
+  }) {
+    if (type != VoucherType.youGave && type != VoucherType.youGot) {
+      throw ArgumentError('Only You Gave and You Got entries can be split.');
+    }
+    if (parts.isEmpty || parts.any((p) => !p.amount.isPositive)) {
+      throw ArgumentError('Every part of a split payment needs an amount greater than zero.');
+    }
+    final total = parts.fold(Money.zero, (s, p) => s + p.amount);
+    if (total != gross) {
+      throw FinancialIntegrityException(
+        'The split adds up to ${total.format()} but the entry is ${gross.format()}.',
+      );
+    }
+    final moneyIn = type == VoucherType.youGot;
+    _postBalancedJournalLines(
+      voucherId,
+      [
+        for (final part in parts)
+          (
+            accountId: part.accountId,
+            partyId: null,
+            debitPaise: moneyIn ? part.amount.paise : 0,
+            creditPaise: moneyIn ? 0 : part.amount.paise,
+            narration: part.referenceNo.trim().isEmpty
+                ? part.mode.label
+                : '${part.mode.label} (${part.referenceNo.trim()})',
+          ),
+        (
+          accountId: controlAccountId ?? _partyControlAccountId(partyId),
+          partyId: partyId,
+          debitPaise: moneyIn ? 0 : gross.paise,
+          creditPaise: moneyIn ? gross.paise : 0,
+          narration: 'Split payment',
+        ),
+      ],
+      tenders: [
+        for (final part in parts) (mode: part.mode, referenceNo: part.referenceNo.trim()),
+        null,
+      ],
+    );
+  }
+
+  /// The cash/bank legs of a You Gave / You Got entry, or an empty list when it was not split.
+  List<SplitPaymentPart> getSplitPaymentParts(String voucherId) {
+    final rows = db.select(
+      '''
+      SELECT j.account_id, j.debit_paise + j.credit_paise AS amount_paise, j.reference_no,
+             COALESCE(j.payment_mode, v.payment_mode) AS mode
+      FROM journal_lines j
+      JOIN accounts a ON a.id = j.account_id
+      JOIN vouchers v ON v.id = j.voucher_id
+      WHERE j.voucher_id = ? AND j.party_id IS NULL AND a.payment_account_type IS NOT NULL
+        AND v.voucher_type IN ('you_gave', 'you_got')
+      ORDER BY j.rowid ASC;
+      ''',
+      [voucherId],
+    );
+    if (rows.length < 2) return const [];
+    return rows
+        .map((r) => SplitPaymentPart(
+              accountId: r['account_id'] as String,
+              amount: Money.paise((r['amount_paise'] as num).toInt()),
+              mode: PaymentMode.fromValue(r['mode'] as String?),
+              referenceNo: (r['reference_no'] as String?) ?? '',
+            ))
+        .toList();
   }
 
   String _partyControlAccountId(String? partyId) {
@@ -1556,10 +1834,11 @@ class LedgerDatabase {
     required Money roundOff,
     required String category,
     required bool isDebit,
+    String? controlAccountId,
   }) {
     final lines = <({String accountId, String? partyId, int debitPaise, int creditPaise, String narration})>[];
     final fallbackAcct = accountId ?? _systemAccountId(SystemAccountCodes.suspense);
-    final partyCtrl = _partyControlAccountId(partyId);
+    final partyCtrl = controlAccountId ?? _partyControlAccountId(partyId);
 
     void add(String acct, int dr, int cr, {String? pId, String note = ''}) {
       if (dr == 0 && cr == 0) return;
@@ -1633,18 +1912,36 @@ class LedgerDatabase {
     _postBalancedJournalLines(voucherId, lines);
   }
 
-  /// Edits a voucher immutably: creates a new version in `entity_versions`, re-posts
-  /// balanced `journal_lines`, and logs old → new values in `audit_logs` (§3.2).
+  /// Edits a voucher: stores a new version in `entity_versions`, re-posts balanced
+  /// `journal_lines`, and logs old and new values in `audit_logs` (§3.2).
+  ///
+  /// [amount] is the new total of the entry, tax included, unless [amountIncludesTax] is false.
+  ///
+  /// - **GST**: the entry's own rate and place-of-supply are kept unless [gstApplied], [gstRate] or
+  ///   [isInterstate] say otherwise. If nothing that affects tax changed, the stored tax is kept to
+  ///   the paisa.
+  /// - **Split payments**: the legs are kept. Changing the total needs new [splitParts]; the app
+  ///   never guesses how the difference was paid. A single part turns it into a normal entry.
+  /// - **Party control account**: an entry stays in the control account it was posted to.
   void updateLedgerEntry({
     required String id,
     required Money amount,
     required DateTime entryDate,
     DateTime? dueDate,
     String? accountId,
+    String? toAccountId,
     required PaymentMode paymentMode,
     required String referenceNo,
     required String category,
     required String narration,
+    bool? gstApplied,
+    RateBps? gstRate,
+    bool? isInterstate,
+    bool amountIncludesTax = true,
+    QtyMilli? quantity,
+    String? unit,
+    Money? unitRate,
+    List<SplitPaymentPart>? splitParts,
     String reason = 'Edited entry',
   }) {
     final cleanAmt = amount.abs();
@@ -1653,33 +1950,126 @@ class LedgerDatabase {
     }
     _runInTransaction(() {
       final rows = db.select('SELECT * FROM vouchers WHERE id = ? AND deleted_at IS NULL;', [id]);
-      if (rows.isEmpty) return;
+      if (rows.isEmpty) {
+        throw const FinancialIntegrityException('This entry no longer exists or is in the Recycle Bin.');
+      }
       final existing = LedgerEntry.fromRow(rows.first);
+      if (existing.isCancelled) {
+        throw FinancialIntegrityException('${existing.voucherNo} is cancelled and cannot be edited.');
+      }
+      if (existing.voucherType == VoucherType.opening) {
+        throw const FinancialIntegrityException(
+          'Change an opening balance from the party or account it belongs to.',
+        );
+      }
+      if (existing.invoiceId != null && existing.invoiceId!.isNotEmpty) {
+        throw FinancialIntegrityException(
+          '${existing.voucherNo} belongs to a bill, so it cannot be edited on its own.',
+        );
+      }
       _assertDateNotLocked(existing.entryDate);
       _assertDateNotLocked(entryDate);
 
+      // Tax
+      final taxOn = gstApplied ?? existing.gstApplied;
+      final rate = taxOn ? (gstRate ?? existing.gstRate) : RateBps.zero;
+      final interstate = isInterstate ?? existing.isInterstate;
+      final taxUnchanged = amountIncludesTax &&
+          cleanAmt == existing.amount &&
+          taxOn == existing.gstApplied &&
+          rate.bps == existing.gstRate.bps &&
+          interstate == existing.isInterstate;
+      final tax = taxUnchanged
+          ? (
+              gross: existing.amount,
+              taxable: existing.taxableAmount,
+              cgst: existing.cgstAmount,
+              sgst: existing.sgstAmount,
+              igst: existing.igstAmount,
+            )
+          : _computeQuickGst(
+              cleanAmt,
+              rate: rate,
+              isInterstate: interstate,
+              amountIncludesTax: amountIncludesTax,
+            );
+      final gross = tax.gross;
+      if (existing.isDebit && gross > existing.amount) {
+        _assertWithinCreditLimit(existing.partyId, existing.voucherType, gross - existing.amount);
+      }
+
+      // How it was paid
+      final oldLines = getJournalLinesForVoucher(id);
+      final oldParts = getSplitPaymentParts(id);
+      final isManualJournal =
+          existing.voucherType == VoucherType.journal && oldLines.length > 2;
+      final keepLines = splitParts == null &&
+          (oldParts.isNotEmpty || isManualJournal);
+      if (keepLines && gross != existing.amount) {
+        throw FinancialIntegrityException(
+          isManualJournal
+              ? '${existing.voucherNo} is a journal with several lines, so its total cannot be changed on its own.'
+              : '${existing.voucherNo} was paid in ${oldParts.length} parts. Enter the new amount for each part.',
+        );
+      }
+      final singlePart = splitParts != null && splitParts.length == 1 ? splitParts.single : null;
+      final newMode = keepLines
+          ? existing.paymentMode
+          : (singlePart?.mode ?? splitParts?.first.mode ?? paymentMode);
+      final resolvedAcct = keepLines
+          ? existing.accountId
+          : (singlePart?.accountId ??
+              splitParts?.first.accountId ??
+              (newMode == PaymentMode.credit
+                  ? null
+                  : accountId ??
+                      existing.accountId ??
+                      _defaultPaymentAccountId(existing.voucherType, newMode)));
+      final resolvedTo = toAccountId ?? existing.toAccountId;
+
+      // Quantity × rate describes the old amount only, so it goes when the amount moves away from it.
+      final amountMoved = gross != existing.amount;
+      final newQty = quantity ?? (amountMoved ? null : existing.quantity);
+      final newUnitRate = unitRate ?? (amountMoved ? null : existing.unitRate);
+
+      _ensureBaselineVoucherVersion(existing);
       final nextVersion = existing.version + 1;
       final nowIso = DateTime.now().toIso8601String();
-      final resolvedAcct = accountId ?? existing.accountId;
-
       db.execute(
         '''
         UPDATE vouchers SET
-          entry_date = ?, due_date = ?, account_id = ?,
+          entry_date = ?, due_date = ?, fy_label = ?, account_id = ?, to_account_id = ?,
           debit_paise = ?, credit_paise = ?, amount_paise = ?,
-          taxable_paise = ?, payment_mode = ?, reference_no = ?,
+          taxable_paise = ?, cgst_paise = ?, sgst_paise = ?, igst_paise = ?,
+          gst_rate_bps = ?, is_interstate = ?, gst_applied = ?,
+          qty_milli = ?, unit = ?, rate_paise = ?,
+          payment_mode = ?, reference_no = ?,
           category = ?, narration = ?, version = ?, updated_at = ?
         WHERE id = ?;
         ''',
         [
           entryDate.toIso8601String(),
           dueDate?.toIso8601String(),
+          DateHelpers.financialYearForDate(
+            entryDate,
+            startMonth: getBusinessProfile().fyStartMonth,
+          ),
           resolvedAcct,
-          existing.isDebit ? cleanAmt.paise : 0,
-          existing.isDebit ? 0 : cleanAmt.paise,
-          cleanAmt.paise,
-          cleanAmt.paise,
-          paymentMode.value,
+          resolvedTo,
+          existing.isDebit ? gross.paise : 0,
+          existing.isCredit ? gross.paise : 0,
+          gross.paise,
+          tax.taxable.paise,
+          tax.cgst.paise,
+          tax.sgst.paise,
+          tax.igst.paise,
+          rate.bps,
+          interstate ? 1 : 0,
+          taxOn ? 1 : 0,
+          newQty?.milli,
+          (unit ?? existing.unit).trim(),
+          newUnitRate?.paise,
+          newMode.value,
           referenceNo.trim(),
           category.trim().isEmpty ? 'General' : category.trim(),
           narration.trim(),
@@ -1689,47 +2079,64 @@ class LedgerDatabase {
         ],
       );
 
-      // Replace journal lines cleanly with new balanced lines
-      db.execute('DELETE FROM journal_lines WHERE voucher_id = ?;', [id]);
-      _postStandardVoucherJournal(
-        voucherId: id,
-        voucherType: existing.voucherType,
-        partyId: existing.partyId,
-        accountId: resolvedAcct,
-        toAccountId: existing.toAccountId,
-        gross: cleanAmt,
-        taxable: cleanAmt,
-        cgst: Money.zero,
-        sgst: Money.zero,
-        igst: Money.zero,
-        cess: Money.zero,
-        roundOff: Money.zero,
-        category: category,
-        isDebit: existing.isDebit,
-      );
+      if (!keepLines) {
+        String? controlAccountId;
+        for (final l in oldLines) {
+          if (l.partyId != null) controlAccountId = l.accountId;
+        }
+        db.execute('DELETE FROM journal_lines WHERE voucher_id = ?;', [id]);
+        if (splitParts != null && splitParts.length > 1) {
+          _postSplitJournal(
+            id,
+            existing.voucherType,
+            existing.partyId!,
+            splitParts,
+            gross,
+            controlAccountId: controlAccountId,
+          );
+        } else {
+          if (singlePart != null && singlePart.amount != gross) {
+            throw FinancialIntegrityException(
+              'The payment is ${singlePart.amount.format()} but the entry is ${gross.format()}.',
+            );
+          }
+          _postStandardVoucherJournal(
+            voucherId: id,
+            voucherType: existing.voucherType,
+            partyId: existing.partyId,
+            accountId: resolvedAcct,
+            toAccountId: resolvedTo,
+            gross: gross,
+            taxable: tax.taxable,
+            cgst: tax.cgst,
+            sgst: tax.sgst,
+            igst: tax.igst,
+            cess: Money.zero,
+            roundOff: Money.zero,
+            category: category,
+            isDebit: existing.isDebit,
+            controlAccountId: controlAccountId,
+          );
+        }
+      }
 
-      _recordEntityVersion(
-        entityType: 'voucher',
-        entityId: id,
-        version: nextVersion,
-        snapshot: {
-          'voucherNo': existing.voucherNo,
-          'entryDate': entryDate.toIso8601String(),
-          'amountPaise': cleanAmt.paise,
-          'paymentMode': paymentMode.value,
-          'category': category,
-          'narration': narration.trim(),
-        },
-        reason: reason,
-      );
-
+      _recordVoucherVersion(id, nextVersion, reason);
       recordAuditEvent(
         eventType: 'ENTRY_UPDATED',
-        summary: 'Edited ${existing.voucherNo} (v$nextVersion): ${existing.amount.format()} → ${cleanAmt.format()}',
+        summary: 'Edited ${existing.voucherNo} (v$nextVersion): ${existing.amount.format()} → ${gross.format()}',
         entityType: 'voucher',
         entityId: id,
-        oldValues: {'amountPaise': existing.amount.paise, 'narration': existing.narration},
-        newValues: {'amountPaise': cleanAmt.paise, 'narration': narration.trim()},
+        oldValues: {
+          'amountPaise': existing.amount.paise,
+          'entryDate': existing.entryDate.toIso8601String(),
+          'narration': existing.narration,
+        },
+        newValues: {
+          'amountPaise': gross.paise,
+          'entryDate': entryDate.toIso8601String(),
+          'narration': narration.trim(),
+          'reason': reason,
+        },
       );
     });
   }
@@ -1884,6 +2291,131 @@ class LedgerDatabase {
       [entityType, entityId],
     );
     return rows.map(EntityVersion.fromRow).toList();
+  }
+
+  /// Stores everything needed to show, or rebuild, the voucher as it stands now, lines included.
+  void _recordVoucherVersion(String id, int version, String reason) {
+    final v = LedgerEntry.fromRow(_requireRow('vouchers', id, 'entry'));
+    _recordEntityVersion(
+      entityType: 'voucher',
+      entityId: id,
+      version: version,
+      reason: reason,
+      snapshot: {
+        'voucherNo': v.voucherNo,
+        'voucherType': v.voucherType.value,
+        'status': v.status,
+        'entryDate': v.entryDate.toIso8601String(),
+        'dueDate': v.dueDate?.toIso8601String(),
+        'amountPaise': v.amount.paise,
+        'debitPaise': v.debitAmount.paise,
+        'creditPaise': v.creditAmount.paise,
+        'taxablePaise': v.taxableAmount.paise,
+        'cgstPaise': v.cgstAmount.paise,
+        'sgstPaise': v.sgstAmount.paise,
+        'igstPaise': v.igstAmount.paise,
+        'cessPaise': v.cessAmount.paise,
+        'gstRateBps': v.gstRate.bps,
+        'gstApplied': v.gstApplied,
+        'isInterstate': v.isInterstate,
+        'partyId': v.partyId,
+        'accountId': v.accountId,
+        'toAccountId': v.toAccountId,
+        'branchId': v.branchId,
+        'qtyMilli': v.quantity?.milli,
+        'unit': v.unit,
+        'ratePaise': v.unitRate?.paise,
+        'paymentMode': v.paymentMode.value,
+        'referenceNo': v.referenceNo,
+        'category': v.category,
+        'narration': v.narration,
+        'lines': [
+          for (final l in getJournalLinesForVoucher(id))
+            {
+              'accountId': l.accountId,
+              'account': l.accountName,
+              'partyId': l.partyId,
+              'debitPaise': l.debit.paise,
+              'creditPaise': l.credit.paise,
+            },
+        ],
+      },
+    );
+  }
+
+  /// Entries that came from an older file have no stored first version. Save the state they are in
+  /// before the first change overwrites it.
+  void _ensureBaselineVoucherVersion(LedgerEntry v) {
+    final has = db.select(
+      "SELECT 1 FROM entity_versions WHERE entity_type = 'voucher' AND entity_id = ? AND version = ? LIMIT 1;",
+      [v.id, v.version],
+    );
+    if (has.isEmpty) _recordVoucherVersion(v.id, v.version, 'Before first tracked change');
+  }
+
+  Map<String, Object?> _requireRow(String table, String id, String what) {
+    final rows = db.select('SELECT * FROM $table WHERE id = ?;', [id]);
+    if (rows.isEmpty) {
+      throw FinancialIntegrityException('That $what no longer exists.');
+    }
+    return Map<String, Object?>.of(rows.first);
+  }
+
+  /// Large pictures are noted, not copied, so history does not grow the file.
+  static Map<String, Object?> _snapshotOfRow(Map<String, Object?> row) => {
+        for (final e in row.entries)
+          e.key: e.key.endsWith('_base64') && ((e.value as String?) ?? '').isNotEmpty
+              ? 'picture:${dart_crypto.sha256.convert(utf8.encode(e.value! as String)).toString().substring(0, 12)}'
+              : e.value,
+      };
+
+  int _latestVersion(String entityType, String id) => ((db.select(
+        'SELECT COALESCE(MAX(version), 0) AS v FROM entity_versions WHERE entity_type = ? AND entity_id = ?;',
+        [entityType, id],
+      ).first['v'] as num))
+          .toInt();
+
+  void _recordRowVersion(String entityType, String table, String id, String reason) {
+    _recordEntityVersion(
+      entityType: entityType,
+      entityId: id,
+      version: _latestVersion(entityType, id) + 1,
+      snapshot: _snapshotOfRow(_requireRow(table, id, entityType)),
+      reason: reason,
+    );
+  }
+
+  void _ensureBaselineRowVersion(String entityType, String table, String id) {
+    if (_latestVersion(entityType, id) == 0) {
+      _recordRowVersion(entityType, table, id, 'Before first tracked change');
+    }
+  }
+
+  /// Records a new version and an audit row holding only the fields that really changed.
+  void _recordRowChange({
+    required String entityType,
+    required String table,
+    required String id,
+    required Map<String, Object?> before,
+    required String eventType,
+    required String summary,
+  }) {
+    final oldSnap = _snapshotOfRow(before);
+    final newSnap = _snapshotOfRow(_requireRow(table, id, entityType));
+    final changed = [
+      for (final k in newSnap.keys)
+        if (k != 'updated_at' && newSnap[k] != oldSnap[k]) k,
+    ];
+    if (changed.isEmpty) return;
+    _recordRowVersion(entityType, table, id, summary);
+    recordAuditEvent(
+      eventType: eventType,
+      summary: summary,
+      entityType: entityType,
+      entityId: id,
+      oldValues: {for (final k in changed) k: oldSnap[k]},
+      newValues: {for (final k in changed) k: newSnap[k]},
+    );
   }
 
   void _recordEntityVersion({

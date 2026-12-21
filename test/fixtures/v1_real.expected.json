@@ -1,0 +1,54 @@
+{
+ "parties": {
+  "Paisa Edge Traders": 114498,
+  "Desai Traders Pune": 1136000,
+  "Sharma Electronics & Home": 4877900,
+  "Mehta Logistics & Transport": 410000,
+  "Patel Hardware & Electricals": 12359900,
+  "Kiran General Store (B2C)": 1827000,
+  "Gupta Wholesale Suppliers": -12981600
+ },
+ "accounts": {
+  "Cash Drawer": 8740000,
+  "Primary Bank / UPI": 57400000,
+  "HDFC Business UPI": 12120000
+ },
+ "voucherNos": [
+  "CTR/26-27/0014",
+  "PMT/26-27/0010",
+  "DN/26-27/0009",
+  "CN/26-27/0013",
+  "RCP/26-27/0006",
+  "CTR/26-27/0012",
+  "CIN/26-27/0011",
+  "RCP/26-27/0005",
+  "INV/26-27/0004",
+  "RCP/26-27/0004",
+  "PMT/26-27/0002",
+  "COUT/26-27/0008",
+  "INV/26-27/0002",
+  "RCP/26-27/0002",
+  "COUT/26-27/0007",
+  "INV/26-27/0003",
+  "RCP/26-27/0003",
+  "PUR/26-27/0001",
+  "PMT/26-27/0001",
+  "INV/26-27/0001",
+  "RCP/26-27/0001",
+  "COUT/26-27/0006",
+  "CIN/26-27/0010",
+  "COUT/26-27/0005",
+  "CIN/26-27/0009",
+  "COUT/26-27/0004",
+  "CIN/26-27/0008",
+  "COUT/26-27/0003",
+  "CIN/26-27/0007"
+ ],
+ "invoiceNos": [
+  "INV/26-27/0004",
+  "INV/26-27/0002",
+  "INV/26-27/0003",
+  "PUR/26-27/0001",
+  "INV/26-27/0001"
+ ]
+}

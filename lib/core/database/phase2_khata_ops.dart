@@ -409,38 +409,9 @@ extension Phase2KhataOps on LedgerDatabase {
     }
 
     final total = validParts.fold(Money.zero, (s, p) => s + p.amount);
-    final isYouGot = voucherType == VoucherType.youGot;
-    final partyCtrl = partyControlAccountId(partyId);
     final summaryNote = validParts
         .map((p) => '${p.mode.label} ${p.amount.format()}')
         .join(' + ');
-    final combinedNarration = narration.trim().isNotEmpty
-        ? '${narration.trim()} [$summaryNote]'
-        : 'Split payment: $summaryNote';
-
-    final customLines = <({
-      String accountId,
-      String? partyId,
-      Money debit,
-      Money credit,
-      String narration,
-    })>[
-      for (final part in validParts)
-        (
-          accountId: part.accountId,
-          partyId: null,
-          debit: isYouGot ? part.amount : Money.zero,
-          credit: isYouGot ? Money.zero : part.amount,
-          narration: '${part.mode.label} leg${part.referenceNo.isNotEmpty ? " (${part.referenceNo})" : ""}',
-        ),
-      (
-        accountId: partyCtrl,
-        partyId: partyId,
-        debit: isYouGot ? Money.zero : total,
-        credit: isYouGot ? total : Money.zero,
-        narration: combinedNarration,
-      ),
-    ];
 
     return addLedgerEntry(
       voucherType: voucherType,
@@ -453,9 +424,9 @@ extension Phase2KhataOps on LedgerDatabase {
       paymentMode: validParts.first.mode,
       referenceNo: validParts.map((p) => p.referenceNo).where((r) => r.isNotEmpty).join(', '),
       category: category,
-      narration: combinedNarration,
+      narration: narration.trim().isNotEmpty ? narration.trim() : 'Split payment: $summaryNote',
       idempotencyKey: idempotencyKey,
-      customJournalLines: customLines,
+      splitParts: validParts,
     );
   }
 
