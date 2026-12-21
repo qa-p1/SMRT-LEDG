@@ -1,7 +1,7 @@
 # SMRT Ledger — Handoff & Continuation Guide (Build Spec v0.2)
 
 **Last Updated:** 2026-12-21  
-**Branch:** `main`  
+**Branch:** `goat/gifted-franklin-c7bvh3` (from `main` at `c7fdb4c`)  
 **Current State:** **Phase 1 (`§3 Foundations`) 100% COMPLETE & TESTED** (`0f9e035`); **Phase 2 Backend / Schema / Services / Controller WIP COMPLETE & COMPILING** (committed as WIP right after Phase 1).
 
 ---
@@ -103,6 +103,7 @@ All Phase 2 data layer, schema additions, business logic, and controller wiring 
 
 ## 3. Environment & Gotchas
 - **Flutter SDK**: `3.50.0` / Dart `3.14.0`. Always run `flutter analyze --no-fatal-infos` (Flutter 3.50 emits a deprecation `info` on `package:flutter/material.dart`; `0 errors, 0 warnings` is clean).
-- **DO NOT push/trigger GitHub Actions** prematurely — the user previously stopped an early CI run; commit locally per phase and push only when requested or ready for final `v0.2.0`.
+- **Commit and push the working branch at every meaningful checkpoint.** Work happens in cloud sessions, so unpushed work can be lost. `.github/workflows/ci.yml` runs analyze and tests on every branch push. Do not merge to `main`, tag, or publish a release without asking the owner.
+- **The build spec is `docs/SPEC.md`.**
 - **Never build §6 server features** — they are tracked in `docs/LATER.md`.
 - **Never leave dead UI buttons**; mark any genuinely platform-blocked extras explicitly as `DEFERRED` with reason in `docs/AUDIT.md`.
