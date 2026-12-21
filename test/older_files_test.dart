@@ -6,6 +6,7 @@ import 'package:smrt_ledger/core/constants/accounting_constants.dart';
 import 'package:smrt_ledger/core/crypto/smrt_vault_codec.dart';
 import 'package:smrt_ledger/core/database/ledger_database.dart';
 import 'package:smrt_ledger/core/database/schema.dart';
+import 'package:smrt_ledger/core/models/bill_draft.dart';
 import 'package:smrt_ledger/core/models/money.dart';
 import 'package:smrt_ledger/core/storage/sqlite_engine.dart';
 
@@ -13,6 +14,8 @@ import 'package:smrt_ledger/core/storage/sqlite_engine.dart';
 /// - `v1_real.smrtledg`: written by v0.1.0 (commit f04de5b), with its balances in the .json next to it
 /// - `v2_schema2.smrtledg`: written at commit c7fdb4c (schema 2), containing a merged party, a split
 ///   payment and a month-end recurring rule
+/// - `v2_schema3.smrtledg`: written at commit 2bc6b57 (schema 3), with paid, unpaid and cancelled bills,
+///   a payment recorded with a bill, two without one, and a payment by cheque
 Future<LedgerDatabase> openFixture(String name) async {
   final decrypted = await SmrtVaultCodec.decrypt(
     fileBytes: File('test/fixtures/$name').readAsBytesSync(),
@@ -88,6 +91,45 @@ void main() {
 
     final rule = ledger.db.select('SELECT anchor_day FROM recurring_khata;').single;
     expect(rule['anchor_day'], 31);
+  });
+
+  test('a schema 3 file keeps its balances, and its bills now show what is really unpaid', () async {
+    final expected = jsonDecode(
+      File('test/fixtures/v2_schema3.expected.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final ledger = await openFixture('v2_schema3.smrtledg');
+    expect(LedgerSchema.detectSchemaVersion(ledger.db), kLedgerSchemaVersion);
+    expect(
+      {for (final s in ledger.getPartySummaries()) s.party.name: s.netBalance.paise},
+      expected['parties'],
+    );
+    expect(
+      {for (final a in ledger.getPaymentAccounts()) a.name: a.currentBalance.paise},
+      expected['accounts'],
+    );
+    final bills = {for (final b in ledger.findBills()) b.invoiceNo: b};
+    expect(
+      {for (final b in bills.values) b.invoiceNo: b.grandTotal.paise},
+      (expected['invoices'] as Map).map((k, v) => MapEntry(k, (v as List).first)),
+    );
+    expect(bills['INV/26-27/0003']!.isCancelled, isTrue);
+    // ₹400 was paid with this bill. ₹950 came in later without naming one, and settles the oldest
+    // first: the ₹780 left here, then ₹170 of the next bill.
+    expect(bills['INV/26-27/0001']!.status, InvoiceStatus.paid);
+    expect(bills['INV/26-27/0002']!.paidAmount, const Money.rupees(170));
+    expect(bills['PUR/26-27/0001']!.paidAmount, const Money.rupees(100));
+    expect(ledger.getBillPayments(bills['INV/26-27/0001']!.id).single.amount, const Money.rupees(400));
+    expect(ledger.getCheques().single.chequeNo, '000123');
+    expect(ledger.getTrialBalance().isBalanced, isTrue);
+
+    // A bill from the old version, with a discount and a charge outside its lines, can be edited.
+    final old = ledger.getInvoiceById(bills['INV/26-27/0002']!.id)!;
+    final draft = BillDraft.of(old);
+    expect(draft.lines.last.isCharge, isTrue);
+    expect(draft.lines.last.rate, const Money.rupees(100));
+    ledger.saveBill(draft, id: old.id);
+    expect(ledger.getInvoiceById(old.id)!.invoiceNo, 'INV/26-27/0002');
+    expect(ledger.getTrialBalance().isBalanced, isTrue);
   });
 
   test('upgrading twice changes nothing', () async {

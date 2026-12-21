@@ -93,7 +93,19 @@ enum VoucherType {
   journal('journal', 'Journal Entry', 'JRN', false),
   opening('opening', 'Opening Balance', 'OPN', true),
   interest('interest', 'Interest Charge', 'INT', true),
-  badDebt('bad_debt', 'Bad Debt Write-off', 'WOF', false);
+  badDebt('bad_debt', 'Bad Debt Write-off', 'WOF', false),
+
+  /// Extra charged to a customer after the bill. Buyers send debit notes too: that is [debitNote].
+  saleDebitNote('sale_debit_note', 'Debit Note to Customer', 'SDN', true),
+
+  /// Money we let go, or were let off, when a bill was paid.
+  discount('discount', 'Discount', 'DSC', false),
+
+  /// Income tax the payer kept back. The bill counts as paid by that much.
+  tds('tds', 'TDS', 'TDS', false),
+
+  /// A cheque that came back. Undoes the entry it was recorded with.
+  chequeReturn('cheque_return', 'Cheque Returned', 'CHR', true);
 
   final String value;
   final String label;
@@ -116,7 +128,25 @@ enum VoucherType {
       this == proforma ||
       this == salesOrder ||
       this == deliveryChallan ||
-      this == purchaseOrder;
+      this == purchaseOrder ||
+      this == creditNote ||
+      this == debitNote ||
+      this == saleDebitNote;
+
+  /// Papers we give to a customer. The others go to, or come from, a supplier.
+  bool get isSalesSide =>
+      this == saleInvoice ||
+      this == estimate ||
+      this == proforma ||
+      this == salesOrder ||
+      this == deliveryChallan ||
+      this == salesReturn ||
+      this == creditNote ||
+      this == saleDebitNote;
+
+  /// Makes an earlier bill smaller.
+  bool get isReturnOrNote =>
+      this == salesReturn || this == creditNote || this == purchaseReturn || this == debitNote;
 
   /// Non-posting documents (estimates, proforma, orders, challans) do not hit accounts until converted.
   bool get isNonPostingDoc =>
@@ -136,7 +166,7 @@ enum VoucherType {
 
 enum InvoiceStatus {
   draft('draft', 'Draft'),
-  sent('sent', 'Sent'),
+  sent('sent', 'Unpaid'),
   partlyPaid('partly_paid', 'Partly Paid'),
   paid('paid', 'Paid'),
   overdue('overdue', 'Overdue'),
@@ -223,6 +253,8 @@ class SystemAccountCodes {
   static const String inputSgst = '1202';
   static const String inputIgst = '1203';
   static const String inputCess = '1204';
+  static const String tdsReceivable = '1205';
+  static const String tcsReceivable = '1206';
   static const String inventoryAsset = '1300';
   static const String fixedAssets = '1500';
   static const String loansGiven = '1600';
@@ -234,6 +266,8 @@ class SystemAccountCodes {
   static const String outputIgst = '2203';
   static const String outputCess = '2204';
   static const String tdsPayable = '2210';
+  static const String tcsPayable = '2211';
+  static const String reverseChargePayable = '2212';
   static const String loansTaken = '2500';
   static const String accruedExpenses = '2600';
 

@@ -385,18 +385,6 @@ extension Phase2KhataOps on LedgerDatabase {
 
   static DateTime _dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
 
-  static DateTime _nextOccurrence(RecurringKhataRule r, DateTime date) {
-    switch (r.frequency) {
-      case 'daily':
-        return DateTime(date.year, date.month, date.day + 1);
-      case 'weekly':
-        return DateTime(date.year, date.month, date.day + 7);
-      default:
-        final lastDay = DateTime(date.year, date.month + 2, 0).day;
-        return DateTime(date.year, date.month + 1, min(r.anchorDay, lastDay));
-    }
-  }
-
   /// Posts every occurrence that is due by [asOfDate], including ones missed while the app was not
   /// opened. Each rule is posted completely or not at all, and each occurrence only once, however
   /// often this is called. Only rules that pass [where] are looked at.
@@ -435,7 +423,7 @@ extension Phase2KhataOps on LedgerDatabase {
                 idempotencyKey: key,
               ));
             }
-            next = _nextOccurrence(r, next);
+            next = DateHelpers.nextOccurrence(next, r.frequency, r.anchorDay);
           }
           db.execute(
             'UPDATE recurring_khata SET next_run_date = ?, is_active = ? WHERE id = ?;',
@@ -731,7 +719,7 @@ extension Phase2KhataOps on LedgerDatabase {
       SELECT v.entry_date, v.due_date, v.invoice_id, v.voucher_type,
         SUM(j.debit_paise - j.credit_paise) AS net
       FROM journal_lines j INNER JOIN vouchers v ON v.id = j.voucher_id
-      WHERE j.party_id = ? AND v.deleted_at IS NULL AND v.status != 'cancelled'
+      WHERE j.party_id = ? AND v.deleted_at IS NULL AND v.status != 'cancelled' AND $kNotUndone
       GROUP BY v.id ORDER BY v.entry_date, v.entry_seq;
       ''',
       [partyId],

@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import '../constants/accounting_constants.dart';
+import 'bill_draft.dart';
 import 'money.dart';
 
 /// Itemized Invoice / Bill line computed with exact integer paise, milli-units, and bps rates (§3.1).
@@ -15,14 +18,21 @@ class InvoiceLineItem {
   final String id;
   final String? itemId;
   final String itemName;
+  final String description;
   final String hsnSac;
   final QtyMilli quantity;
   final String unit;
   final Money unitPrice;
   final RateBps discountRate;
   final Money discountFlat;
+
+  /// This line's part of the discount given on the whole bill.
+  final Money billDiscount;
   final RateBps gstRate;
   final RateBps cessRate;
+  final Money cessPerUnit;
+  final LineTaxKind taxKind;
+  final bool isCharge;
   final Money taxableValue;
   final Money cgstAmount;
   final Money sgstAmount;
@@ -34,14 +44,19 @@ class InvoiceLineItem {
     required this.id,
     this.itemId,
     required this.itemName,
+    this.description = '',
     this.hsnSac = '',
     required this.quantity,
     this.unit = 'PCS',
     required this.unitPrice,
     this.discountRate = RateBps.zero,
     this.discountFlat = Money.zero,
+    this.billDiscount = Money.zero,
     this.gstRate = RateBps.zero,
     this.cessRate = RateBps.zero,
+    this.cessPerUnit = Money.zero,
+    this.taxKind = LineTaxKind.taxable,
+    this.isCharge = false,
     required this.taxableValue,
     required this.cgstAmount,
     required this.sgstAmount,
@@ -124,6 +139,7 @@ class InvoiceLineItem {
       id: row['id'] as String,
       itemId: row['item_id'] as String?,
       itemName: row['item_name'] as String,
+      description: (row['description'] as String?) ?? '',
       hsnSac: (row['hsn_sac'] as String?) ?? '',
       quantity: QtyMilli(((row['quantity_milli'] as num?) ?? 1000).toInt()),
       unit: (row['unit'] as String?) ?? 'PCS',
@@ -133,6 +149,10 @@ class InvoiceLineItem {
           Money.paise(((row['discount_flat_paise'] as num?) ?? 0).toInt()),
       gstRate: RateBps(((row['gst_rate_bps'] as num?) ?? 0).toInt()),
       cessRate: RateBps(((row['cess_rate_bps'] as num?) ?? 0).toInt()),
+      billDiscount: Money.paise((row['bill_discount_paise'] as int?) ?? 0),
+      cessPerUnit: Money.paise((row['cess_per_unit_paise'] as int?) ?? 0),
+      taxKind: LineTaxKind.fromValue(row['tax_kind'] as String?),
+      isCharge: row['is_charge'] == 1,
       taxableValue: Money.paise(((row['taxable_paise'] as num?) ?? 0).toInt()),
       cgstAmount: Money.paise(((row['cgst_paise'] as num?) ?? 0).toInt()),
       sgstAmount: Money.paise(((row['sgst_paise'] as num?) ?? 0).toInt()),
@@ -186,6 +206,27 @@ class Invoice {
   final String transporterName;
   final Money tdsAmount;
   final Money tcsAmount;
+  final RateBps tdsRate;
+  final RateBps tcsRate;
+
+  /// The income-tax section TDS or TCS is under, as the user wrote it.
+  final String taxSection;
+  final SupplyKind supplyKind;
+  final ItcStatus itc;
+  final RateBps discountRate;
+
+  /// For a credit or debit note about a bill that is not in this file.
+  final String againstNo;
+  final DateTime? againstDate;
+  final String reason;
+  final String portCode;
+  final String shippingBillNo;
+  final DateTime? shippingBillDate;
+  final String shippingAddress;
+  final Map<String, String> customFields;
+  final RateBps earlyDiscountRate;
+  final int earlyDiscountDays;
+  final String? branchId;
   final String notes;
   final String? ledgerEntryId;
   final int version;
@@ -237,6 +278,23 @@ class Invoice {
     this.transporterName = '',
     this.tdsAmount = Money.zero,
     this.tcsAmount = Money.zero,
+    this.tdsRate = RateBps.zero,
+    this.tcsRate = RateBps.zero,
+    this.taxSection = '',
+    this.supplyKind = SupplyKind.regular,
+    this.itc = ItcStatus.eligible,
+    this.discountRate = RateBps.zero,
+    this.againstNo = '',
+    this.againstDate,
+    this.reason = '',
+    this.portCode = '',
+    this.shippingBillNo = '',
+    this.shippingBillDate,
+    this.shippingAddress = '',
+    this.customFields = const {},
+    this.earlyDiscountRate = RateBps.zero,
+    this.earlyDiscountDays = 0,
+    this.branchId,
     this.notes = '',
     this.ledgerEntryId,
     this.version = 1,
@@ -248,12 +306,20 @@ class Invoice {
 
   Money get totalTax => cgstTotal + sgstTotal + igstTotal + cessTotal;
   Money get balanceDue => grandTotal - paidAmount;
-  bool get isSale =>
-      invoiceType == VoucherType.saleInvoice ||
-      invoiceType == VoucherType.estimate ||
-      invoiceType == VoucherType.proforma ||
-      invoiceType == VoucherType.salesOrder ||
-      invoiceType == VoucherType.deliveryChallan;
+
+  /// Given to a customer, as opposed to received from or sent to a supplier.
+  bool get isSale => invoiceType.isSalesSide;
+  bool get isDraft => status == InvoiceStatus.draft;
+
+  /// The state to show: [status], but "Overdue" once the due date has passed.
+  InvoiceStatus statusOn(DateTime day) =>
+      (status == InvoiceStatus.sent || status == InvoiceStatus.partlyPaid) &&
+              !invoiceType.isNonPostingDoc &&
+              dueDate != null &&
+              DateTime(dueDate!.year, dueDate!.month, dueDate!.day)
+                  .isBefore(DateTime(day.year, day.month, day.day))
+          ? InvoiceStatus.overdue
+          : status;
   bool get isCancelled => status == InvoiceStatus.cancelled;
 
   factory Invoice.fromRow(
@@ -309,6 +375,24 @@ class Invoice {
       transporterName: (row['transporter_name'] as String?) ?? '',
       tdsAmount: Money.paise(((row['tds_paise'] as num?) ?? 0).toInt()),
       tcsAmount: Money.paise(((row['tcs_paise'] as num?) ?? 0).toInt()),
+      tdsRate: RateBps((row['tds_bps'] as int?) ?? 0),
+      tcsRate: RateBps((row['tcs_bps'] as int?) ?? 0),
+      taxSection: (row['tax_section'] as String?) ?? '',
+      supplyKind: SupplyKind.fromValue(row['supply_kind'] as String?),
+      itc: ItcStatus.fromValue(row['itc_status'] as String?),
+      discountRate: RateBps((row['discount_bps'] as int?) ?? 0),
+      againstNo: (row['against_no'] as String?) ?? '',
+      againstDate: DateTime.tryParse((row['against_date'] as String?) ?? ''),
+      reason: (row['reason'] as String?) ?? '',
+      portCode: (row['port_code'] as String?) ?? '',
+      shippingBillNo: (row['shipping_bill_no'] as String?) ?? '',
+      shippingBillDate: DateTime.tryParse((row['shipping_bill_date'] as String?) ?? ''),
+      shippingAddress: (row['shipping_address'] as String?) ?? '',
+      customFields: (jsonDecode((row['custom_fields_json'] as String?) ?? '{}') as Map)
+          .cast<String, String>(),
+      earlyDiscountRate: RateBps((row['early_discount_bps'] as int?) ?? 0),
+      earlyDiscountDays: (row['early_discount_days'] as int?) ?? 0,
+      branchId: row['branch_id'] as String?,
       notes: (row['notes'] as String?) ?? '',
       ledgerEntryId: row['ledger_entry_id'] as String?,
       version: ((row['version'] as num?) ?? 1).toInt(),

@@ -3,10 +3,23 @@ import '../models/money.dart';
 import '../models/open_item.dart';
 import 'ledger_database.dart';
 
+/// Leaves out a payment that a returned cheque undid, and the entry that undid it: together they are
+/// nothing, and the bill the payment had settled is open again.
+const kNotUndone = '''
+  NOT EXISTS (
+    SELECT 1 FROM vouchers undo
+    WHERE undo.reverses_id = v.id AND undo.deleted_at IS NULL AND undo.status != 'cancelled'
+  )
+  AND (v.reverses_id IS NULL OR NOT EXISTS (
+    SELECT 1 FROM vouchers undone
+    WHERE undone.id = v.reverses_id AND undone.deleted_at IS NULL AND undone.status != 'cancelled'
+  ))
+''';
+
 /// Works out which bills are still unpaid. Everything that talks about overdue money (Overview,
 /// reminders, Collect Today, aging, interest) uses this, so they cannot disagree.
 ///
-/// 1. A payment recorded against a bill settles that bill first.
+/// 1. A payment, return or discount named for a bill (`payment_links`) settles that bill first.
 /// 2. All other payments, and anything left over from (1), settle the oldest items first.
 ///
 /// For a party that owes us, "bills" are its debits and "payments" its credits; for a party we owe,
@@ -20,7 +33,7 @@ extension OpenItems on LedgerDatabase {
       FROM journal_lines j
       INNER JOIN vouchers v ON v.id = j.voucher_id
       WHERE ${oneParty ? 'j.party_id = ?' : 'j.party_id IS NOT NULL'}
-        AND v.deleted_at IS NULL AND v.status != 'cancelled'
+        AND v.deleted_at IS NULL AND v.status != 'cancelled' AND $kNotUndone
       GROUP BY j.party_id, v.id
     ),
     side AS (
@@ -31,15 +44,16 @@ extension OpenItems on LedgerDatabase {
       SELECT line.*, line.net * side.sign AS amount FROM line INNER JOIN side USING (party_id)
     ),
     linked AS (
-      SELECT party_id, invoice_id, -SUM(amount) AS paid
-      FROM signed WHERE amount < 0 AND invoice_id IS NOT NULL
-      GROUP BY party_id, invoice_id
+      SELECT s.party_id, l.invoice_id, SUM(l.amount_paise) AS paid
+      FROM payment_links l INNER JOIN signed s ON s.voucher_id = l.voucher_id
+      WHERE s.amount < 0
+      GROUP BY s.party_id, l.invoice_id
     ),
     bill AS (
       SELECT s.*, s.amount - MIN(s.amount, COALESCE(l.paid, 0)) AS rest
       FROM signed s
       LEFT JOIN linked l ON l.party_id = s.party_id AND l.invoice_id = s.invoice_id
-        AND s.voucher_type IN ('sale_invoice', 'purchase_bill')
+        AND s.voucher_type IN ('sale_invoice', 'purchase_bill', 'sale_debit_note')
       WHERE s.amount > 0
     ),
     pool AS (

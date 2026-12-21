@@ -174,6 +174,28 @@ class Money implements Comparable<Money> {
     );
   }
 
+  /// Splits a known [tax] amount on this taxable value: cess in proportion to its rate, and the rest
+  /// as IGST or as CGST and SGST. The parts always add up to [tax].
+  GstTaxBreakdown splitTax(
+    Money tax, {
+    required int gstRateBps,
+    int cessRateBps = 0,
+    required bool isInterstate,
+  }) {
+    final both = gstRateBps + cessRateBps;
+    final cess = cessRateBps <= 0
+        ? Money.zero
+        : Money.paise(roundHalfUpBigInt(BigInt.from(tax.paise) * BigInt.from(cessRateBps), BigInt.from(both)));
+    final gst = tax - cess;
+    final half = (gst.paise + 1) ~/ 2;
+    return GstTaxBreakdown(
+      cgst: isInterstate ? Money.zero : Money.paise(half),
+      sgst: isInterstate ? Money.zero : Money.paise(gst.paise - half),
+      igst: isInterstate ? gst : Money.zero,
+      cess: cess,
+    );
+  }
+
   /// Returns an exact decimal string suitable for text input fields ("1245.50" or "1245").
   String toInputString({bool trimZeroDecimals = false}) {
     final neg = paise < 0;
@@ -338,6 +360,9 @@ class Money implements Comparable<Money> {
 }
 
 class GstTaxBreakdown {
+  static const none =
+      GstTaxBreakdown(cgst: Money.zero, sgst: Money.zero, igst: Money.zero, cess: Money.zero);
+
   final Money cgst;
   final Money sgst;
   final Money igst;
@@ -359,6 +384,12 @@ class QtyMilli {
   const QtyMilli(this.milli);
   static const QtyMilli one = QtyMilli(1000);
   static const QtyMilli zero = QtyMilli(0);
+
+  @override
+  bool operator ==(Object other) => other is QtyMilli && other.milli == milli;
+
+  @override
+  int get hashCode => milli.hashCode;
 
   factory QtyMilli.fromLegacyDouble(double v) =>
       QtyMilli((v * 1000.0).round());
@@ -411,6 +442,12 @@ class RateBps {
   final int bps;
   const RateBps(this.bps);
   static const RateBps zero = RateBps(0);
+
+  @override
+  bool operator ==(Object other) => other is RateBps && other.bps == bps;
+
+  @override
+  int get hashCode => bps.hashCode;
 
   factory RateBps.fromLegacyPercent(double pct) => RateBps((pct * 100.0).round());
 

@@ -1,0 +1,32 @@
+{
+  "parties": {
+    "Asha": 236800,
+    "Supply Co": -57200
+  },
+  "accounts": {
+    "Cash Drawer": 570000,
+    "Primary Bank / UPI": 55000
+  },
+  "invoices": {
+    "PUR/26-27/0001": [
+      67200,
+      10000,
+      "partly_paid"
+    ],
+    "INV/26-27/0003": [
+      212400,
+      0,
+      "cancelled"
+    ],
+    "INV/26-27/0002": [
+      153800,
+      0,
+      "sent"
+    ],
+    "INV/26-27/0001": [
+      118000,
+      40000,
+      "partly_paid"
+    ]
+  }
+}

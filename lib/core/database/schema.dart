@@ -4,16 +4,19 @@ import 'package:uuid/uuid.dart';
 import '../constants/accounting_constants.dart';
 import '../models/money.dart';
 import '../utils/date_helpers.dart';
+import 'ledger_database.dart';
 
 /// Version history:
 /// - 1: v0.1 (`REAL` money, `ledger_entries`)
 /// - 2: integer paise, double-entry `journal_lines`
 /// - 3: split-payment tender on journal lines, month-end anchor for recurring rules, attachments go to
 ///   the Recycle Bin, bill numbers unique per series (two suppliers may use the same number)
+/// - 4: billing. One payment over several bills (`payment_links`), cheques, recurring bills, notes,
+///   exports, TDS/TCS, extra GST rates, GSTR-2B lines, settings
 ///
 /// Any change to the tables needs a new number here, a step in [LedgerSchema.prepareForUse] and a
 /// test that opens a real file from the previous version (`test/older_files_test.dart`).
-const int kLedgerSchemaVersion = 3;
+const int kLedgerSchemaVersion = 4;
 
 /// Thrown when a file was last saved by a newer app. Opening it here could drop data, so it is refused.
 class NewerSchemaException implements Exception {
@@ -128,6 +131,18 @@ class LedgerSchema {
         SELECT RAISE(ABORT, 'This bill number is already used.');
       END;
     ''');
+    db.execute('DROP TRIGGER IF EXISTS trg_invoice_no_unique_edit;');
+    db.execute('''
+      CREATE TRIGGER trg_invoice_no_unique_edit BEFORE UPDATE OF invoice_no ON invoices
+      WHEN EXISTS (
+        SELECT 1 FROM invoices i
+        WHERE i.id != NEW.id AND i.doc_type = NEW.doc_type AND i.invoice_no = NEW.invoice_no
+          AND (NEW.doc_type != 'purchase_bill' OR (i.party_id = NEW.party_id AND i.fy_label = NEW.fy_label))
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'This bill number is already used.');
+      END;
+    ''');
   }
 
   /// Makes any opened database ready for this version of the app: creates, migrates or refuses it.
@@ -136,10 +151,13 @@ class LedgerSchema {
     if (version > kLedgerSchemaVersion) throw NewerSchemaException(version);
     if (version == 1) {
       migrateV1ToLatest(db);
+      LedgerDatabase(db).finishUpgradeToV4();
       return;
     }
     if (version == 2) _migrateV2ToV3(db);
+    if (version == 2 || version == 3) _migrateV3ToV4(db);
     createLatest(db);
+    if (version == 2 || version == 3) LedgerDatabase(db).finishUpgradeToV4();
   }
 
   static void _migrateV2ToV3(CommonDatabase db) {
@@ -211,6 +229,158 @@ class LedgerSchema {
     } finally {
       db.execute('PRAGMA foreign_keys = ON;');
     }
+  }
+
+  /// Only adds things, so there is nothing to compare before and after except that it all worked.
+  static void _migrateV3ToV4(CommonDatabase db) {
+    db.execute('BEGIN IMMEDIATE;');
+    try {
+      _addV4(db);
+      // An account the user made may already have one of the new built-in codes.
+      for (final code in _v4AccountCodes) {
+        db.execute("UPDATE accounts SET code = code || '-U' WHERE code = ? AND is_system = 0;", [code]);
+      }
+      seedDefaultChartOfAccounts(db);
+      _linkPaymentsToTheirBills(db);
+      db.execute("INSERT OR REPLACE INTO vault_meta(key, value) VALUES ('schema_version', '4');");
+      db.execute('COMMIT;');
+    } catch (e) {
+      try {
+        db.execute('ROLLBACK;');
+      } catch (_) {}
+      throw VaultMigrationException('The file could not be upgraded: $e. It has not been changed.');
+    }
+  }
+
+  static const _v4AccountCodes = [
+    SystemAccountCodes.tdsReceivable,
+    SystemAccountCodes.tcsReceivable,
+    SystemAccountCodes.tcsPayable,
+    SystemAccountCodes.reverseChargePayable,
+  ];
+
+  /// Before version 4 a payment could belong to one bill only, named on the payment itself.
+  static void _linkPaymentsToTheirBills(CommonDatabase db) {
+    db.execute('''
+      INSERT INTO payment_links (id, voucher_id, invoice_id, amount_paise)
+      SELECT v.id || '-link', v.id, v.invoice_id, v.amount_paise FROM vouchers v
+      WHERE v.invoice_id IS NOT NULL AND v.voucher_type IN ('you_got', 'you_gave')
+        AND NOT EXISTS (SELECT 1 FROM payment_links l WHERE l.voucher_id = v.id);
+    ''');
+  }
+
+  static void _addV4(CommonDatabase db) {
+    const text = "TEXT NOT NULL DEFAULT ''";
+    const zero = 'INTEGER NOT NULL DEFAULT 0';
+    for (final (column, definition) in const [
+      ('supply_kind', "TEXT NOT NULL DEFAULT 'regular'"),
+      ('itc_status', "TEXT NOT NULL DEFAULT 'eligible'"),
+      ('discount_bps', zero),
+      ('against_no', text),
+      ('against_date', 'TEXT'),
+      ('reason', text),
+      ('tcs_bps', zero),
+      ('tds_bps', zero),
+      ('tax_section', text),
+      ('port_code', text),
+      ('shipping_bill_no', text),
+      ('shipping_bill_date', 'TEXT'),
+      ('shipping_address', text),
+      ('custom_fields_json', "TEXT NOT NULL DEFAULT '{}'"),
+      ('early_discount_bps', zero),
+      ('early_discount_days', zero),
+      ('idempotency_key', 'TEXT'),
+    ]) {
+      ensureColumn(db, 'invoices', column, definition);
+    }
+    ensureColumn(db, 'invoice_items', 'description', text);
+    ensureColumn(db, 'invoice_items', 'bill_discount_paise', zero);
+    ensureColumn(db, 'invoice_items', 'cess_per_unit_paise', zero);
+    ensureColumn(db, 'invoice_items', 'tax_kind', "TEXT NOT NULL DEFAULT 'taxable'");
+    ensureColumn(db, 'invoice_items', 'is_charge', zero);
+    // The entry this one undoes (a returned cheque), and what TDS was worked out on.
+    ensureColumn(db, 'vouchers', 'reverses_id', 'TEXT REFERENCES vouchers(id) ON DELETE RESTRICT');
+    ensureColumn(db, 'vouchers', 'tax_section', text);
+    ensureColumn(db, 'vouchers', 'tax_rate_bps', zero);
+    ensureColumn(db, 'vouchers', 'tax_base_paise', zero);
+
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS payment_links (
+        id TEXT PRIMARY KEY,
+        voucher_id TEXT NOT NULL REFERENCES vouchers(id) ON DELETE RESTRICT,
+        invoice_id TEXT NOT NULL REFERENCES invoices(id) ON DELETE RESTRICT,
+        amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+        UNIQUE (voucher_id, invoice_id)
+      );
+    ''');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS cheques (
+        id TEXT PRIMARY KEY,
+        is_received INTEGER NOT NULL,
+        party_id TEXT NOT NULL REFERENCES parties(id) ON DELETE RESTRICT,
+        voucher_id TEXT REFERENCES vouchers(id) ON DELETE RESTRICT,
+        cheque_no TEXT NOT NULL DEFAULT '',
+        bank_name TEXT NOT NULL DEFAULT '',
+        amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+        cheque_date TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'in_hand',
+        status_date TEXT NOT NULL,
+        account_id TEXT REFERENCES accounts(id) ON DELETE RESTRICT,
+        links_json TEXT NOT NULL DEFAULT '[]',
+        note TEXT NOT NULL DEFAULT '',
+        branch_id TEXT,
+        created_at TEXT NOT NULL
+      );
+    ''');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS recurring_bills (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        party_id TEXT NOT NULL REFERENCES parties(id) ON DELETE RESTRICT,
+        draft_json TEXT NOT NULL,
+        frequency TEXT NOT NULL DEFAULT 'monthly',
+        next_run_date TEXT NOT NULL,
+        anchor_day INTEGER NOT NULL,
+        end_date TEXT,
+        due_days INTEGER NOT NULL DEFAULT 0,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL
+      );
+    ''');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS gst_custom_rates (
+        id TEXT PRIMARY KEY,
+        rate_bps INTEGER NOT NULL CHECK (rate_bps BETWEEN 0 AND 10000),
+        valid_from TEXT NOT NULL,
+        valid_until TEXT
+      );
+    ''');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS gstr2b_lines (
+        id TEXT PRIMARY KEY,
+        period TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'invoice',
+        supplier_gstin TEXT NOT NULL,
+        supplier_name TEXT NOT NULL DEFAULT '',
+        doc_no TEXT NOT NULL,
+        doc_date TEXT NOT NULL,
+        total_paise INTEGER NOT NULL DEFAULT 0,
+        taxable_paise INTEGER NOT NULL DEFAULT 0,
+        cgst_paise INTEGER NOT NULL DEFAULT 0,
+        sgst_paise INTEGER NOT NULL DEFAULT 0,
+        igst_paise INTEGER NOT NULL DEFAULT 0,
+        cess_paise INTEGER NOT NULL DEFAULT 0,
+        itc_available INTEGER NOT NULL DEFAULT 1,
+        reverse_charge INTEGER NOT NULL DEFAULT 0
+      );
+    ''');
+    db.execute('CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);');
+    db.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_idempotency ON invoices(idempotency_key);');
+    db.execute('CREATE INDEX IF NOT EXISTS idx_payment_links_invoice ON payment_links(invoice_id);');
+    db.execute('CREATE INDEX IF NOT EXISTS idx_vouchers_reverses ON vouchers(reverses_id);');
+    db.execute('CREATE INDEX IF NOT EXISTS idx_vouchers_invoice ON vouchers(invoice_id);');
+    db.execute('CREATE INDEX IF NOT EXISTS idx_invoices_type_date ON invoices(doc_type, invoice_date DESC);');
+    db.execute('CREATE INDEX IF NOT EXISTS idx_gstr2b_period ON gstr2b_lines(period, supplier_gstin);');
   }
 
   static void _addV3Columns(CommonDatabase db) {
@@ -561,6 +731,7 @@ class LedgerSchema {
     ensureColumn(db, 'vouchers', 'unit', "TEXT NOT NULL DEFAULT ''");
     ensureColumn(db, 'vouchers', 'rate_paise', 'INTEGER');
     _addV3Columns(db);
+    _addV4(db);
     _createInvoiceNumberGuard(db);
 
     // Performance indexes (tuned for 100k+ vouchers & 5k+ parties §5 #15)
@@ -638,6 +809,8 @@ class LedgerSchema {
       (SystemAccountCodes.inputSgst, 'Input SGST / UTGST (ITC)', AccountGroup.assets, 'Duties & Taxes'),
       (SystemAccountCodes.inputIgst, 'Input IGST (ITC)', AccountGroup.assets, 'Duties & Taxes'),
       (SystemAccountCodes.inputCess, 'Input GST Cess (ITC)', AccountGroup.assets, 'Duties & Taxes'),
+      (SystemAccountCodes.tdsReceivable, 'TDS Receivable', AccountGroup.assets, 'Duties & Taxes'),
+      (SystemAccountCodes.tcsReceivable, 'TCS Receivable', AccountGroup.assets, 'Duties & Taxes'),
       (SystemAccountCodes.inventoryAsset, 'Stock / Inventory', AccountGroup.assets, 'Current Assets'),
       (SystemAccountCodes.fixedAssets, 'Fixed Assets', AccountGroup.assets, 'Fixed Assets'),
       (SystemAccountCodes.loansGiven, 'Loans & Advances Given', AccountGroup.assets, 'Current Assets'),
@@ -648,6 +821,8 @@ class LedgerSchema {
       (SystemAccountCodes.outputIgst, 'Output IGST Payable', AccountGroup.liabilities, 'Duties & Taxes'),
       (SystemAccountCodes.outputCess, 'Output GST Cess Payable', AccountGroup.liabilities, 'Duties & Taxes'),
       (SystemAccountCodes.tdsPayable, 'TDS / TCS Payable', AccountGroup.liabilities, 'Duties & Taxes'),
+      (SystemAccountCodes.tcsPayable, 'TCS Payable', AccountGroup.liabilities, 'Duties & Taxes'),
+      (SystemAccountCodes.reverseChargePayable, 'GST Payable, Reverse Charge', AccountGroup.liabilities, 'Duties & Taxes'),
       (SystemAccountCodes.loansTaken, 'Loans & Borrowings', AccountGroup.liabilities, 'Loans'),
       (SystemAccountCodes.accruedExpenses, 'Accrued Expenses', AccountGroup.liabilities, 'Current Liabilities'),
       (SystemAccountCodes.capital, 'Capital Account', AccountGroup.equity, 'Capital'),
@@ -1284,6 +1459,8 @@ class LedgerSchema {
           );
         }
       }
+
+      _linkPaymentsToTheirBills(db);
 
       // 11. Drop temporary renamed v1 tables & record migration audit event
       for (final t in [

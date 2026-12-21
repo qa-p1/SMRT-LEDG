@@ -94,6 +94,20 @@ class DateHelpers {
           .difference(DateTime.utc(from.year, from.month, from.day))
           .inDays;
 
+  /// The next date of something that repeats 'daily', 'weekly' or 'monthly'. [anchorDay] is the day of
+  /// the month it is meant for; shorter months use their last day.
+  static DateTime nextOccurrence(DateTime date, String frequency, int anchorDay) {
+    switch (frequency) {
+      case 'daily':
+        return DateTime(date.year, date.month, date.day + 1);
+      case 'weekly':
+        return DateTime(date.year, date.month, date.day + 7);
+      default:
+        final lastDay = DateTime(date.year, date.month + 2, 0).day;
+        return DateTime(date.year, date.month + 1, anchorDay < lastDay ? anchorDay : lastDay);
+    }
+  }
+
   static int daysOverdue(DateTime? dueDate) {
     if (dueDate == null) return 0;
     final days = daysBetween(dueDate, DateTime.now());

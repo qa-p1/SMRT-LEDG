@@ -7,20 +7,26 @@ import 'package:sqlite3/common.dart';
 import 'package:uuid/uuid.dart';
 
 import '../constants/accounting_constants.dart';
+import '../constants/gst_rates.dart';
 import '../constants/indian_states.dart';
 import '../models/account.dart';
+import '../models/bill_draft.dart';
 import '../models/business_profile.dart';
 import '../models/invoice.dart';
 import '../models/ledger_entry.dart';
 import '../models/money.dart';
 import '../models/party.dart';
 import '../models/payment_account.dart';
+import '../models/payments.dart';
 import '../models/report_models.dart';
 import '../models/vault_entities.dart';
 import '../utils/date_helpers.dart';
 import 'access_control.dart';
 import 'open_items.dart';
 import 'schema.dart';
+
+part 'billing.dart';
+part 'payments.dart';
 
 /// Thrown when an operation violates financial immutability (e.g. hard-deleting a party with history).
 class FinancialIntegrityException implements Exception {
@@ -218,6 +224,9 @@ class LedgerDatabase {
 
   bool _inTransaction = false;
 
+  /// Parties whose entries changed in this transaction. Their bills are brought up to date at the end.
+  final Set<String> _touchedParties = {};
+
   /// All or nothing. Inside another one, [action] simply becomes part of it.
   T _runInTransaction<T>(T Function() action) {
     if (_inTransaction) return action();
@@ -225,6 +234,7 @@ class LedgerDatabase {
     _inTransaction = true;
     try {
       final result = action();
+      _touchedParties.toList().forEach(_refreshPartyBills);
       db.execute('COMMIT;');
       return result;
     } catch (e) {
@@ -233,6 +243,7 @@ class LedgerDatabase {
       } catch (_) {}
       rethrow;
     } finally {
+      _touchedParties.clear();
       _inTransaction = false;
     }
   }
@@ -308,6 +319,7 @@ class LedgerDatabase {
     }
 
     for (final l in nonZero) {
+      if (l.partyId != null) _touchedParties.add(l.partyId!);
       final tender = tenders?[lines.indexOf(l)];
       db.execute(
         '''
@@ -1147,6 +1159,7 @@ class LedgerDatabase {
   /// Takes a voucher out of every balance while keeping its row, lines, number and history.
   void _cancelVoucher(LedgerEntry v, {required String reason}) {
     _ensureBaselineVoucherVersion(v);
+    _touchVoucherParties(v.id);
     db.execute(
       "UPDATE vouchers SET status = 'cancelled', version = ?, updated_at = ? WHERE id = ?;",
       [v.version + 1, clock().toIso8601String(), v.id],
@@ -1605,7 +1618,10 @@ class LedgerDatabase {
         ],
       );
 
-      for (final table in ['vouchers', 'invoices', 'journal_lines', 'party_followups', 'recurring_khata']) {
+      for (final table in [
+        'vouchers', 'invoices', 'journal_lines', 'party_followups', 'recurring_khata',
+        'recurring_bills', 'cheques',
+      ]) {
         db.execute(
           'UPDATE $table SET party_id = ? WHERE party_id = ?;',
           [targetPartyId, sourcePartyId],
@@ -1615,6 +1631,7 @@ class LedgerDatabase {
         'UPDATE parties SET is_archived = 1, merged_into_id = ?, opening_balance_paise = 0, opening_balance_date = NULL, updated_at = ? WHERE id = ?;',
         [targetPartyId, nowIso, sourcePartyId],
       );
+      _touchedParties.add(targetPartyId);
       _moveToControlAccount(targetPartyId);
       _syncPartyOpeningDate(targetPartyId);
 
@@ -1784,6 +1801,7 @@ class LedgerDatabase {
         );
       }
 
+      if (paymentMode == PaymentMode.cheque) _syncChequeOf(id);
       _recordVoucherVersion(id, 1, 'Initial entry');
 
       recordAuditEvent(
@@ -2129,10 +2147,18 @@ class LedgerDatabase {
           'Change an opening balance from the party or account it belongs to.',
         );
       }
-      if (existing.invoiceId != null && existing.invoiceId!.isNotEmpty) {
+      if (existing.voucherType.isInvoice && (existing.invoiceId ?? '').isNotEmpty) {
+        throw FinancialIntegrityException('Open ${existing.voucherNo} itself to change it.');
+      }
+      if (existing.voucherType == VoucherType.discount ||
+          existing.voucherType == VoucherType.tds ||
+          existing.voucherType == VoucherType.chequeReturn) {
         throw FinancialIntegrityException(
-          '${existing.voucherNo} belongs to a bill, so it cannot be edited on its own.',
+          'A ${existing.voucherType.label.toLowerCase()} entry cannot be changed. Delete it and enter it again.',
         );
+      }
+      if (_isUndone(id)) {
+        throw FinancialIntegrityException('${existing.voucherNo} was a cheque that came back, so it stays as it was.');
       }
       _assertDateNotLocked(existing.entryDate);
       _assertDateNotLocked(entryDate);
@@ -2286,6 +2312,9 @@ class LedgerDatabase {
         }
       }
 
+      _touchVoucherParties(id);
+      _trimLinks(id, gross);
+      _syncChequeOf(id);
       _recordVoucherVersion(id, nextVersion, reason);
       recordAuditEvent(
         eventType: 'ENTRY_UPDATED',
@@ -2317,28 +2346,13 @@ class LedgerDatabase {
       return (isBill: false, entries: [v]);
     }
     final rows = db.select('SELECT * FROM vouchers WHERE invoice_id = ?;', [invoiceId]);
-    return (isBill: true, entries: rows.map(LedgerEntry.fromRow).toList());
-  }
-
-  /// Keeps a bill's paid amount and status in step with the payments that still count.
-  void _refreshInvoicePaid(String invoiceId) {
-    final inv = getInvoiceById(invoiceId);
-    if (inv == null || inv.isCancelled) return;
-    final paid = ((db.select(
-      '''
-      SELECT COALESCE(SUM(v.amount_paise), 0) AS paid
-      FROM vouchers v JOIN invoices i ON i.id = v.invoice_id
-      WHERE i.id = ? AND v.voucher_type != i.doc_type
-        AND v.deleted_at IS NULL AND v.status != 'cancelled';
-      ''',
-      [invoiceId],
-    ).first['paid'] as num)).toInt();
-    final status = paid >= inv.grandTotal.paise && inv.grandTotal.isPositive
-        ? InvoiceStatus.paid
-        : (paid > 0 ? InvoiceStatus.partlyPaid : InvoiceStatus.sent);
-    db.execute(
-      'UPDATE invoices SET paid_paise = ?, status = ?, updated_at = ? WHERE id = ?;',
-      [paid, status.value, clock().toIso8601String(), invoiceId],
+    return (
+      isBill: true,
+      entries: [
+        for (final e in rows.map(LedgerEntry.fromRow))
+          // A payment whose cheque came back stays, together with the entry that undid it.
+          if (e.id == v.id || !_isUndone(e.id)) e,
+      ],
     );
   }
 
@@ -2361,10 +2375,17 @@ class LedgerDatabase {
           'Change an opening balance from the party or account it belongs to.',
         );
       }
+      if (_isUndone(id)) {
+        throw FinancialIntegrityException(
+          'The cheque of ${existing.voucherNo} came back. Delete the "Cheque returned" entry first.',
+        );
+      }
       final unit = _unitOf(existing);
+      if (unit.isBill) _assertNoReturns(existing.invoiceId!);
       final affected = unit.entries.where((v) => !v.isDeleted).toList();
       for (final v in affected) {
         _assertDateNotLocked(v.entryDate);
+        _touchVoucherParties(v.id);
       }
 
       // Restoring a bill brings back what has the same time as the bill. So a payment deleted on
@@ -2388,9 +2409,8 @@ class LedgerDatabase {
           'UPDATE invoices SET deleted_at = ?, deleted_by = ?, delete_reason = ?, updated_at = ? WHERE id = ?;',
           [nowIso, _activeProfileName, reason, nowIso, existing.invoiceId],
         );
-      } else if ((existing.invoiceId ?? '').isNotEmpty) {
-        _refreshInvoicePaid(existing.invoiceId!);
       }
+      _afterReturnEntryMoved(id, isLive: false);
 
       recordAuditEvent(
         eventType: 'ENTRY_SOFT_DELETED',
@@ -2427,6 +2447,7 @@ class LedgerDatabase {
       final affected = unit.entries.where((v) => v.deletedAt == existing.deletedAt).toList();
       for (final v in affected) {
         _assertDateNotLocked(v.entryDate);
+        _touchVoucherParties(v.id);
       }
 
       final nowIso = clock().toIso8601String();
@@ -2442,7 +2463,7 @@ class LedgerDatabase {
           [nowIso, existing.invoiceId],
         );
       }
-      if ((existing.invoiceId ?? '').isNotEmpty) _refreshInvoicePaid(existing.invoiceId!);
+      _afterReturnEntryMoved(id, isLive: true);
 
       recordAuditEvent(
         eventType: 'ENTRY_RESTORED',
@@ -2470,10 +2491,16 @@ class LedgerDatabase {
       for (final v in unit.entries) {
         _ensureBaselineVoucherVersion(v);
         db.execute('DELETE FROM entry_attachments WHERE voucher_id = ?;', [v.id]);
+        db.execute('DELETE FROM payment_links WHERE voucher_id = ?;', [v.id]);
+        db.execute('DELETE FROM cheques WHERE voucher_id = ?;', [v.id]);
+        db.execute('UPDATE vouchers SET reverses_id = NULL WHERE reverses_id = ?;', [v.id]);
         db.execute('DELETE FROM journal_lines WHERE voucher_id = ?;', [v.id]);
         db.execute('DELETE FROM vouchers WHERE id = ?;', [v.id]);
       }
       if (unit.isBill) {
+        db.execute('DELETE FROM payment_links WHERE invoice_id = ?;', [existing.invoiceId]);
+        db.execute('UPDATE vouchers SET invoice_id = NULL WHERE invoice_id = ?;', [existing.invoiceId]);
+        db.execute('UPDATE invoices SET source_doc_id = NULL WHERE source_doc_id = ?;', [existing.invoiceId]);
         db.execute('DELETE FROM invoice_items WHERE invoice_id = ?;', [existing.invoiceId]);
         db.execute('DELETE FROM invoices WHERE id = ?;', [existing.invoiceId]);
       }
@@ -2856,270 +2883,80 @@ class LedgerDatabase {
     String? branchId,
     String? idempotencyKey,
   }) {
-    if (items.isEmpty) {
-      throw ArgumentError('Invoice must have at least one line item.');
-    }
-    _assertDateNotLocked(invoiceDate);
-
-    return _runInTransaction(() {
-      final profile = getBusinessProfile();
-      final nowIso = clock().toIso8601String();
-      final invoiceId = _uuid.v4();
-      final fy = DateHelpers.financialYearForDate(
-        invoiceDate,
-        startMonth: profile.fyStartMonth,
-      );
-      final invoiceNo =
-          (customInvoiceNo != null && customInvoiceNo.trim().isNotEmpty)
-              ? customInvoiceNo.trim()
-              : _nextVoucherNumber(invoiceType, invoiceDate);
-
-      // Sum exact integer paise across lines (§3.1: per-line GST summed!)
-      var subtotalPaise = 0;
-      var lineTaxablePaise = 0;
-      var cgstPaise = 0;
-      var sgstPaise = 0;
-      var igstPaise = 0;
-      var cessPaise = 0;
-      for (final it in items) {
-        subtotalPaise += it.unitPrice.multiplyMilliUnits(it.quantity.milli).paise;
-        lineTaxablePaise += it.taxableValue.paise;
-        cgstPaise += it.cgstAmount.paise;
-        sgstPaise += it.sgstAmount.paise;
-        igstPaise += it.igstAmount.paise;
-        cessPaise += it.cessAmount.paise;
-      }
-
-      final taxablePaise =
-          (lineTaxablePaise - extraDiscount.paise + extraCharges.paise).clamp(0, 1 << 62);
-      if (extraChargesTax.isPositive) {
-        if (isInterstate) {
-          igstPaise += extraChargesTax.paise;
-        } else {
-          final cHalf = (extraChargesTax.paise + 1) ~/ 2;
-          cgstPaise += cHalf;
-          sgstPaise += extraChargesTax.paise - cHalf;
-        }
-      }
-
-      final rawGrand = Money.paise(
-        taxablePaise + cgstPaise + sgstPaise + igstPaise + cessPaise,
-      );
-      final roundedGrand = autoRoundOff ? rawGrand.roundToRupee() : rawGrand;
-      final roundOff = roundedGrand - rawGrand;
-      final effectivePaid = Money.paise(
-        paidAmount.paise.clamp(0, roundedGrand.paise),
-      );
-      final status = invoiceType.isNonPostingDoc
-          ? InvoiceStatus.sent
-          : (effectivePaid.paise >= roundedGrand.paise && roundedGrand.isPositive
-              ? InvoiceStatus.paid
-              : (effectivePaid.isPositive
-                  ? InvoiceStatus.partlyPaid
-                  : InvoiceStatus.sent));
-
-      final posState = findIndianStateByCode(placeOfSupplyCode);
-      final isUt = posState?.usesUtgst ?? false;
-      final ledgerEntryId = invoiceType.isNonPostingDoc ? null : _uuid.v4();
-
-      db.execute(
-        '''
-        INSERT INTO invoices (
-          id, invoice_no, doc_type, status, source_doc_id, party_id,
-          invoice_date, due_date, fy_label, place_of_supply_code,
-          gst_applied, is_interstate, is_union_territory, is_reverse_charge,
-          is_composition, is_export_lut, is_tax_inclusive,
-          subtotal_paise, discount_paise, extra_charges_paise, extra_charges_tax_paise,
-          taxable_paise, cgst_paise, sgst_paise, igst_paise, cess_paise,
-          round_off_paise, grand_total_paise, paid_paise, payment_mode, account_id,
-          irn, ack_no, eway_bill_no, einvoice_qr, vehicle_no, lr_no, transporter_name,
-          notes, ledger_entry_id, version, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?);
-        ''',
-        [
-          invoiceId, invoiceNo, invoiceType.value, status.value, sourceDocId, partyId,
-          invoiceDate.toIso8601String(), dueDate?.toIso8601String(), fy, placeOfSupplyCode,
-          gstApplied ? 1 : 0, isInterstate ? 1 : 0, isUt ? 1 : 0, isReverseCharge ? 1 : 0,
-          isComposition ? 1 : 0, isExportLut ? 1 : 0, isTaxInclusive ? 1 : 0,
-          subtotalPaise, extraDiscount.paise, extraCharges.paise, extraChargesTax.paise,
-          taxablePaise, cgstPaise, sgstPaise, igstPaise, cessPaise,
-          roundOff.paise, roundedGrand.paise, effectivePaid.paise, paymentMode.value, accountId,
-          irn.trim(), ackNo.trim(), ewayBillNo.trim(), einvoiceQr.trim(),
-          vehicleNo.trim(), lrNo.trim(), transporterName.trim(),
-          notes.trim(), ledgerEntryId, nowIso, nowIso,
+    return saveBill(
+      BillDraft(
+        type: invoiceType,
+        partyId: partyId,
+        date: invoiceDate,
+        dueDate: dueDate,
+        placeOfSupply: placeOfSupplyCode,
+        supplyKind: isExportLut ? SupplyKind.exportLut : SupplyKind.regular,
+        isReverseCharge: isReverseCharge,
+        isTaxInclusive: isTaxInclusive,
+        lines: [
+          for (final i in items) BillLine.of(i),
+          if (extraCharges.isPositive)
+            BillLine.charge(
+              'Other charges',
+              extraCharges,
+              gstRate: RateBps((extraChargesTax.paise * 10000 / extraCharges.paise).round()),
+            ),
         ],
-      );
-
-      for (var i = 0; i < items.length; i++) {
-        final it = items[i];
-        db.execute(
-          '''
-          INSERT INTO invoice_items (
-            id, invoice_id, sort_order, item_id, item_name, hsn_sac,
-            quantity_milli, unit, unit_price_paise, discount_bps, discount_flat_paise,
-            gst_rate_bps, cess_rate_bps, taxable_paise, cgst_paise, sgst_paise,
-            igst_paise, cess_paise, line_total_paise
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-          ''',
-          [
-            it.id.isEmpty ? _uuid.v4() : it.id,
-            invoiceId, i, it.itemId, it.itemName.trim(), it.hsnSac.trim(),
-            it.quantity.milli, it.unit, it.unitPrice.paise,
-            it.discountRate.bps, it.discountFlat.paise,
-            it.gstRate.bps, it.cessRate.bps,
-            it.taxableValue.paise, it.cgstAmount.paise, it.sgstAmount.paise,
-            it.igstAmount.paise, it.cessAmount.paise, it.lineTotal.paise,
-          ],
-        );
-      }
-
-      if ((branchId ?? '').isNotEmpty) {
-        db.execute('UPDATE invoices SET branch_id = ? WHERE id = ?;', [branchId, invoiceId]);
-      }
-
-      if (!invoiceType.isNonPostingDoc && ledgerEntryId != null) {
-        final isSaleSide = invoiceType == VoucherType.saleInvoice ||
-            invoiceType == VoucherType.purchaseReturn;
-        final itemSummary = items.length == 1
-            ? items.first.itemName
-            : '${items.first.itemName} + ${items.length - 1} more';
-        final seq = _nextEntrySeq();
-
-        db.execute(
-          '''
-          INSERT INTO vouchers (
-            id, entry_seq, idempotency_key, voucher_no, voucher_type, fy_label,
-            entry_date, due_date, party_id, account_id,
-            debit_paise, credit_paise, amount_paise,
-            taxable_paise, cgst_paise, sgst_paise, igst_paise, cess_paise,
-            is_interstate, gst_applied, payment_mode, reference_no,
-            category, narration, invoice_id, status, version,
-            created_by_profile_id, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 1, ?, ?, ?);
-          ''',
-          [
-            ledgerEntryId, seq, idempotencyKey, invoiceNo, invoiceType.value, fy,
-            invoiceDate.toIso8601String(), dueDate?.toIso8601String(), partyId,
-            isSaleSide ? roundedGrand.paise : 0,
-            isSaleSide ? 0 : roundedGrand.paise,
-            roundedGrand.paise,
-            taxablePaise, cgstPaise, sgstPaise, igstPaise, cessPaise,
-            isInterstate ? 1 : 0, gstApplied ? 1 : 0,
-            PaymentMode.credit.value, invoiceNo,
-            isSaleSide ? 'Sales & Services' : 'Goods & Inventory',
-            notes.trim().isNotEmpty ? notes.trim() : itemSummary,
-            invoiceId, _activeProfileId, nowIso, nowIso,
-          ],
-        );
-
-        _postStandardVoucherJournal(
-          voucherId: ledgerEntryId,
-          voucherType: invoiceType,
-          partyId: partyId,
-          accountId: null,
-          toAccountId: null,
-          gross: roundedGrand,
-          taxable: Money.paise(taxablePaise),
-          cgst: Money.paise(cgstPaise),
-          sgst: Money.paise(sgstPaise),
-          igst: Money.paise(igstPaise),
-          cess: Money.paise(cessPaise),
-          roundOff: roundOff,
-          category: isSaleSide ? 'Sales & Services' : 'Goods & Inventory',
-          isDebit: isSaleSide,
-        );
-
-        if (effectivePaid.isPositive) {
-          final payType = isSaleSide ? VoucherType.youGot : VoucherType.youGave;
-          final payNo = _nextVoucherNumber(payType, invoiceDate);
-          final resolvedMode =
-              paymentMode == PaymentMode.credit ? PaymentMode.cash : paymentMode;
-          String? payAcctId = accountId;
-          if (payAcctId == null) {
-            final accts = getPaymentAccounts();
-            if (accts.isNotEmpty) {
-              payAcctId = accts
-                  .firstWhere(
-                    (a) => resolvedMode == PaymentMode.cash
-                        ? a.accountType == AccountType.cash
-                        : a.accountType != AccountType.cash,
-                    orElse: () => accts.first,
-                  )
-                  .id;
-            }
-          }
-          final payVid = _uuid.v4();
-          final paySeq = _nextEntrySeq();
-          db.execute(
-            '''
-            INSERT INTO vouchers (
-              id, entry_seq, voucher_no, voucher_type, fy_label, entry_date,
-              party_id, account_id, debit_paise, credit_paise, amount_paise,
-              payment_mode, reference_no, category, narration, invoice_id,
-              status, version, created_by_profile_id, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 1, ?, ?, ?);
-            ''',
-            [
-              payVid, paySeq, payNo, payType.value, fy, invoiceDate.toIso8601String(),
-              partyId, payAcctId,
-              isSaleSide ? 0 : effectivePaid.paise,
-              isSaleSide ? effectivePaid.paise : 0,
-              effectivePaid.paise,
-              resolvedMode.value, invoiceNo,
-              isSaleSide ? 'Customer Settlement' : 'Supplier Payment',
-              'Payment against $invoiceNo',
-              invoiceId, _activeProfileId, nowIso, nowIso,
-            ],
-          );
-          _postStandardVoucherJournal(
-            voucherId: payVid,
-            voucherType: payType,
-            partyId: partyId,
-            accountId: payAcctId,
-            toAccountId: null,
-            gross: effectivePaid,
-            taxable: effectivePaid,
-            cgst: Money.zero,
-            sgst: Money.zero,
-            igst: Money.zero,
-            cess: Money.zero,
-            roundOff: Money.zero,
-            category: isSaleSide ? 'Customer Settlement' : 'Supplier Payment',
-            isDebit: !isSaleSide,
-          );
-        }
-      }
-
-      if ((branchId ?? '').isNotEmpty) {
-        db.execute('UPDATE vouchers SET branch_id = ? WHERE invoice_id = ?;', [branchId, invoiceId]);
-      }
-
-      recordAuditEvent(
-        eventType: 'INVOICE_CREATED',
-        summary: '${invoiceType.label} $invoiceNo · ${roundedGrand.format(symbol: profile.currencySymbol)} (${gstApplied ? "GST" : "Non-GST"})',
-        entityType: 'invoice',
-        entityId: invoiceId,
-      );
-      return invoiceId;
-    });
+        discountFlat: extraDiscount,
+        roundOff: autoRoundOff,
+        sourceId: sourceDocId,
+        irn: irn,
+        ackNo: ackNo,
+        ewayBillNo: ewayBillNo,
+        einvoiceQr: einvoiceQr,
+        vehicleNo: vehicleNo,
+        lrNo: lrNo,
+        transporter: transporterName,
+        notes: notes,
+        branchId: branchId,
+      ),
+      paidNow: paidAmount,
+      paidBy: paymentMode,
+      accountId: accountId,
+      idempotencyKey: idempotencyKey,
+      customNumber: customInvoiceNo,
+      tax: (gstApplied: gstApplied, isInterstate: isInterstate, placeOfSupply: placeOfSupplyCode),
+    );
   }
 
   /// Cancels an invoice while PERMANENTLY retaining its invoice number (§3.5).
-  void cancelInvoice(String invoiceId, {required String reason}) {
+  ///
+  /// The payments recorded with it are cancelled too, unless [keepPayments]: then the money stays with
+  /// the party as an advance, which other bills use up.
+  void cancelInvoice(String invoiceId, {required String reason, bool keepPayments = false}) {
     _runInTransaction(() {
       final inv = getInvoiceById(invoiceId);
       if (inv == null) throw const FinancialIntegrityException('That bill no longer exists.');
       if (inv.isCancelled) {
         throw FinancialIntegrityException('${inv.invoiceNo} is already cancelled.');
       }
-      _assertDateNotLocked(inv.invoiceDate);
-      final linked = db
-          .select(
-            "SELECT * FROM vouchers WHERE invoice_id = ? AND deleted_at IS NULL AND status != 'cancelled';",
-            [invoiceId],
-          )
-          .map(LedgerEntry.fromRow)
-          .toList();
+      _assertNoReturns(invoiceId);
+      if (inv.isDraft) {
+        throw const FinancialIntegrityException('A draft has no number yet. Delete it instead.');
+      }
+      if ((inv.ledgerEntryId ?? '').isNotEmpty) _assertDateNotLocked(inv.invoiceDate);
+      final linked = [
+        for (final v in db.select(
+          "SELECT * FROM vouchers WHERE invoice_id = ? AND deleted_at IS NULL AND status != 'cancelled';",
+          [invoiceId],
+        ).map(LedgerEntry.fromRow))
+          if (!_isUndone(v.id) &&
+              !(keepPayments &&
+                  (v.voucherType == VoucherType.youGot || v.voucherType == VoucherType.youGave)))
+            v,
+      ];
+      if (keepPayments) {
+        db.execute(
+          "UPDATE vouchers SET invoice_id = NULL WHERE invoice_id = ? AND voucher_type IN ('you_got', 'you_gave');",
+          [invoiceId],
+        );
+      }
+      db.execute('DELETE FROM payment_links WHERE invoice_id = ?;', [invoiceId]);
       for (final v in linked) {
         _assertDateNotLocked(v.entryDate);
       }
