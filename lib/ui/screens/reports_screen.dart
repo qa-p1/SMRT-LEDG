@@ -41,13 +41,9 @@ class _ReportsScreenState extends State<ReportsScreen>
     final ctrl = LedgerScope.of(context);
     final c = context.colors;
 
-    String fmt(Money v) {
-      if (ctrl.privacyMode) return '${ctrl.profile.currencySymbol} ••••••';
-      return v.format(
-        symbol: ctrl.profile.currencySymbol,
-        indianGrouping: ctrl.profile.indianNumbering,
-      );
-    }
+    final fmt = ctrl.formatMoney;
+    final bal = ctrl.formatBalance;
+    final profitReports = ctrl.canViewProfit && ctrl.canViewBusinessTotals;
 
     return Column(
       children: [
@@ -68,30 +64,21 @@ class _ReportsScreenState extends State<ReportsScreen>
                     child: Text('Financial & GST Reports',
                         style: Theme.of(context).textTheme.headlineMedium),
                   ),
-                  PopupMenuButton<String>(
+                  if (ctrl.canExport) PopupMenuButton<String>(
                     tooltip: 'Export Reports',
                     onSelected: (key) async {
-                      try {
-                        String msg;
-                        if (key == 'out_pdf') {
-                          msg = await ctrl.exportOutstandingPdf();
-                        } else if (key == 'daybook_csv') {
-                          msg = await ctrl.exportDaybookCsv();
-                        } else if (key == 'parties_csv') {
-                          msg = await ctrl.exportPartiesCsv();
-                        } else {
-                          msg = await ctrl.exportGstSummaryCsv();
-                        }
-                        if (context.mounted) showSmrtSnack(context, msg);
-                      } catch (e) {
-                        if (context.mounted) {
-                          showSmrtSnack(context, 'Export failed: $e',
-                              isError: true);
-                        }
-                      }
+                      await runWithFeedback(
+                        context,
+                        switch (key) {
+                          'out_pdf' => ctrl.exportOutstandingPdf,
+                          'daybook_csv' => ctrl.exportDaybookCsv,
+                          'parties_csv' => ctrl.exportPartiesCsv,
+                          _ => ctrl.exportGstSummaryCsv,
+                        },
+                      );
                     },
                     itemBuilder: (_) => [
-                      const PopupMenuItem(
+                      if (ctrl.canViewBalances) const PopupMenuItem(
                         value: 'out_pdf',
                         child: Text('Export Outstanding Report (PDF)'),
                       ),
@@ -99,11 +86,11 @@ class _ReportsScreenState extends State<ReportsScreen>
                         value: 'daybook_csv',
                         child: Text('Export Daybook Register (CSV)'),
                       ),
-                      const PopupMenuItem(
+                      if (ctrl.canViewBalances) const PopupMenuItem(
                         value: 'parties_csv',
                         child: Text('Export All Parties (CSV)'),
                       ),
-                      if (ctrl.gstEnabled)
+                      if (ctrl.gstEnabled && ctrl.canViewBusinessTotals)
                         const PopupMenuItem(
                           value: 'gst_csv',
                           child: Text('Export GST GSTR-1/ITC (CSV)'),
@@ -179,11 +166,23 @@ class _ReportsScreenState extends State<ReportsScreen>
             controller: _tabCtrl,
             children: [
               _buildDaybookTab(context, ctrl, fmt),
-              _buildAgingTab(context, ctrl, fmt),
-              _buildProfitLossTab(context, ctrl, fmt),
-              _buildTrialBalanceTab(context, ctrl, fmt),
-              _buildBalanceSheetTab(context, ctrl, fmt),
-              _buildGstSummaryTab(context, ctrl, fmt),
+              if (ctrl.canViewBalances)
+                _buildAgingTab(context, ctrl, bal)
+              else
+                const RestrictedView(what: 'Outstanding balances are'),
+              if (profitReports) ...[
+                _buildProfitLossTab(context, ctrl, bal),
+                _buildTrialBalanceTab(context, ctrl, bal),
+                _buildBalanceSheetTab(context, ctrl, bal),
+              ] else ...const [
+                RestrictedView(what: 'Profit and loss is'),
+                RestrictedView(what: 'The trial balance is'),
+                RestrictedView(what: 'The balance sheet is'),
+              ],
+              if (ctrl.canViewBusinessTotals)
+                _buildGstSummaryTab(context, ctrl, bal)
+              else
+                const RestrictedView(what: 'The GST summary is'),
             ],
           ),
         ),
@@ -226,12 +225,9 @@ class _ReportsScreenState extends State<ReportsScreen>
                       ),
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      final msg = await ctrl.exportDaybookCsv();
-                      if (context.mounted) showSmrtSnack(context, msg);
-                    },
+                  if (ctrl.canExport) const SizedBox(width: 10),
+                  if (ctrl.canExport) OutlinedButton.icon(
+                    onPressed: () => runWithFeedback(context, ctrl.exportDaybookCsv),
                     icon: const Icon(LucideIcons.sheet, size: 15),
                     label: const Text('CSV'),
                   ),
@@ -242,7 +238,7 @@ class _ReportsScreenState extends State<ReportsScreen>
                 children: [
                   Expanded(
                     child: MetricCard(
-                      label: 'Vouchers Shown',
+                      label: 'Entries',
                       value: '${entries.length}',
                       icon: LucideIcons.listChecks,
                     ),
@@ -250,8 +246,8 @@ class _ReportsScreenState extends State<ReportsScreen>
                   const SizedBox(width: 10),
                   Expanded(
                     child: MetricCard(
-                      label: 'Total Debits (Dr)',
-                      value: fmt(totalDr),
+                      label: 'Debits',
+                      value: ctrl.formatBalance(totalDr),
                       icon: LucideIcons.arrowUpRight,
                       accentColor: c.debit,
                       accentSoft: c.debitSoft,
@@ -260,8 +256,8 @@ class _ReportsScreenState extends State<ReportsScreen>
                   const SizedBox(width: 10),
                   Expanded(
                     child: MetricCard(
-                      label: 'Total Credits (Cr)',
-                      value: fmt(totalCr),
+                      label: 'Credits',
+                      value: ctrl.formatBalance(totalCr),
                       icon: LucideIcons.arrowDownLeft,
                       accentColor: c.credit,
                       accentSoft: c.creditSoft,
@@ -365,11 +361,8 @@ class _ReportsScreenState extends State<ReportsScreen>
               SectionHeader(
                 title: 'Receivables Aging (To Collect)',
                 subtitle: '${rec.length} parties owe you',
-                trailing: OutlinedButton.icon(
-                  onPressed: () async {
-                    final msg = await ctrl.exportOutstandingPdf();
-                    if (context.mounted) showSmrtSnack(context, msg);
-                  },
+                trailing: !ctrl.canExport ? null : OutlinedButton.icon(
+                  onPressed: () => runWithFeedback(context, ctrl.exportOutstandingPdf),
                   icon: const Icon(LucideIcons.fileDown, size: 15),
                   label: const Text('Export PDF'),
                 ),
@@ -942,8 +935,8 @@ class _ReportsScreenState extends State<ReportsScreen>
                             ),
                           ),
                         ),
-                        FilledButton(
-                          onPressed: () => ctrl.toggleGstMode(true),
+                        if (ctrl.canManageSettings) FilledButton(
+                          onPressed: () => runWithFeedback(context, () => ctrl.toggleGstMode(true)),
                           child: const Text('Turn GST ON'),
                         ),
                       ],
@@ -1007,11 +1000,8 @@ class _ReportsScreenState extends State<ReportsScreen>
                   children: [
                     SectionHeader(
                       title: 'Tax Head Summary (CGST · SGST/UTGST · IGST · Cess)',
-                      trailing: OutlinedButton.icon(
-                        onPressed: () async {
-                          final msg = await ctrl.exportGstSummaryCsv();
-                          if (context.mounted) showSmrtSnack(context, msg);
-                        },
+                      trailing: !ctrl.canExport ? null : OutlinedButton.icon(
+                        onPressed: () => runWithFeedback(context, ctrl.exportGstSummaryCsv),
                         icon: const Icon(LucideIcons.sheet, size: 15),
                         label: const Text('Export CSV'),
                       ),

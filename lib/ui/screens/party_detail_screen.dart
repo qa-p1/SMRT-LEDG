@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/constants/accounting_constants.dart';
-import '../../core/database/ledger_database.dart';
 import '../../core/models/ledger_entry.dart';
 import '../../core/models/money.dart';
 import '../../core/models/party.dart';
@@ -48,24 +47,20 @@ class PartyDetailScreen extends StatelessWidget {
     final party = summary.party;
     final rows = ctrl.getPartyLedgerRows(partyId);
     final profile = ctrl.profile;
+    final showOpening = ctrl.canViewBalances && !party.openingBalance.isZero;
 
-    String fmt(Money v) {
-      if (ctrl.privacyMode) return '${profile.currencySymbol} ••••••';
-      return v.format(
-        symbol: profile.currencySymbol,
-        indianGrouping: profile.indianNumbering,
-      );
-    }
+    final fmt = ctrl.formatMoney;
+    final bal = ctrl.formatBalance;
 
     final body = Column(
       children: [
         // Top Header (for embedded mode or mobile appbar actions)
-        _buildPartyHeroHeader(context, ctrl, summary, fmt),
+        _buildPartyHeroHeader(context, ctrl, summary, bal),
         const Divider(height: 1),
 
         // Running Ledger Entries List
         Expanded(
-          child: rows.isEmpty && party.openingBalance.isZero
+          child: rows.isEmpty && !showOpening
               ? EmptyStateView(
                   icon: LucideIcons.bookOpenText,
                   title: 'No transactions with ${party.name} yet',
@@ -75,19 +70,19 @@ class PartyDetailScreen extends StatelessWidget {
               : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
                   itemCount:
-                      rows.length + (!party.openingBalance.isZero ? 1 : 0),
+                      rows.length + (showOpening ? 1 : 0),
                   separatorBuilder: (_, _) => const SizedBox(height: 8),
                   itemBuilder: (context, idx) {
                     if (idx == rows.length) {
-                      return _openingBalanceTile(context, party, fmt);
+                      return _openingBalanceTile(context, party, bal);
                     }
-                    return _runningLedgerCard(context, rows[idx], c, fmt);
+                    return _runningLedgerCard(context, rows[idx], c, fmt, ctrl.canViewBalances);
                   },
                 ),
         ),
 
         // Sticky Khatabook Action Bar (YOU GAVE / YOU GOT / + BILL)
-        Container(
+        if (ctrl.canCreate) Container(
           padding: EdgeInsets.fromLTRB(
             14,
             10,
@@ -187,12 +182,13 @@ class PartyDetailScreen extends StatelessWidget {
     PartySummary summary,
   ) {
     final c = context.colors;
-    final canHardDelete = summary.entryCount == 0 &&
+    final canHardDelete = ctrl.canDelete && summary.entryCount == 0 &&
         summary.isSettled &&
         summary.party.openingBalance.isZero;
 
+    final canSettle = ctrl.canCreate && ctrl.canViewBalances && !summary.isSettled;
     return [
-      IconButton(
+      if (ctrl.canExport && ctrl.canViewBalances) IconButton(
         tooltip: 'Export Party Statement PDF',
         onPressed: () async {
           try {
@@ -206,7 +202,7 @@ class PartyDetailScreen extends StatelessWidget {
         },
         icon: const Icon(LucideIcons.fileDown, size: 19),
       ),
-      IconButton(
+      if (ctrl.canViewBalances) IconButton(
         tooltip: 'Payment Reminder',
         onPressed: () => showSmrtSheet(
           context: context,
@@ -214,7 +210,7 @@ class PartyDetailScreen extends StatelessWidget {
         ),
         icon: const Icon(LucideIcons.send, size: 18),
       ),
-      PopupMenuButton<String>(
+      if (ctrl.canEdit || canSettle || canHardDelete) PopupMenuButton<String>(
         icon: const Icon(LucideIcons.ellipsisVertical, size: 18),
         onSelected: (action) async {
           if (action == 'edit') {
@@ -256,10 +252,12 @@ class PartyDetailScreen extends StatelessWidget {
               ),
             );
             if (ok == true && context.mounted) {
-              await ctrl.archiveParty(partyId, archived: true);
-              if (context.mounted) {
-                showSmrtSnack(context, '${summary.party.name} archived.');
-              }
+              final done = await runWithFeedback(
+                context,
+                () => ctrl.archiveParty(partyId, archived: true),
+                success: '${summary.party.name} archived.',
+              );
+              if (!done) return;
               if (embedded) {
                 onDeleted?.call();
               } else if (context.mounted) {
@@ -295,22 +293,21 @@ class PartyDetailScreen extends StatelessWidget {
                 } else if (context.mounted) {
                   Navigator.of(context).pop();
                 }
-              } on FinancialIntegrityException catch (e) {
-                if (context.mounted) {
-                  showSmrtSnack(context, e.message, isError: true);
-                }
+              } catch (e) {
+                if (context.mounted) showSmrtSnack(context, '$e', isError: true);
               }
             }
           }
         },
         itemBuilder: (_) => [
-          const PopupMenuItem(value: 'edit', child: Text('Edit Party Details')),
-          if (!summary.isSettled)
+          if (ctrl.canEdit)
+            const PopupMenuItem(value: 'edit', child: Text('Edit Party Details')),
+          if (canSettle)
             const PopupMenuItem(
               value: 'settle',
               child: Text('Settle Full Balance'),
             ),
-          const PopupMenuItem(
+          if (ctrl.canEdit) const PopupMenuItem(
             value: 'archive',
             child: Text('Archive Party (Preserve History)'),
           ),
@@ -332,10 +329,15 @@ class PartyDetailScreen extends StatelessWidget {
   ) {
     final c = context.colors;
     final p = s.party;
-    final netColor = s.isReceivable
+    final showBalances = ctrl.canViewBalances;
+    final netColor = !showBalances
+        ? c.inkSecondary
+        : s.isReceivable
         ? c.credit
         : (s.isPayable ? c.debit : c.inkSecondary);
-    final netBg = s.isReceivable
+    final netBg = !showBalances
+        ? c.surfaceSubtle
+        : s.isReceivable
         ? c.creditSoft
         : (s.isPayable ? c.debitSoft : c.surfaceSubtle);
 
@@ -427,10 +429,12 @@ class PartyDetailScreen extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        s.isReceivable
-                            ? 'NET BALANCE · YOU WILL GET (DR)'
+                        !showBalances
+                            ? 'BALANCE HIDDEN FOR THIS PROFILE'
+                            : s.isReceivable
+                            ? 'YOU WILL GET (DR)'
                             : s.isPayable
-                                ? 'NET BALANCE · YOU WILL GIVE (CR)'
+                                ? 'YOU WILL GIVE (CR)'
                                 : 'ACCOUNT SETTLED',
                         style: TextStyle(
                           fontSize: 10.5,
@@ -440,9 +444,12 @@ class PartyDetailScreen extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 2),
-                      Text(
-                        fmt(s.netBalance.abs()),
-                        style: SmrtTheme.numeric(size: 24, color: netColor),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          fmt(s.netBalance.abs()),
+                          style: SmrtTheme.numeric(size: 24, color: netColor),
+                        ),
                       ),
                     ],
                   ),
@@ -474,7 +481,7 @@ class PartyDetailScreen extends StatelessWidget {
           ),
 
           // Credit Limit Bar if set
-          if (p.creditLimit.isPositive && s.netBalance.isPositive) ...[
+          if (showBalances && p.creditLimit.isPositive && s.netBalance.isPositive) ...[
             const SizedBox(height: 10),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -514,6 +521,7 @@ class PartyDetailScreen extends StatelessWidget {
     RunningLedgerRow row,
     SmrtColors c,
     String Function(Money) fmt,
+    bool showBalances,
   ) {
     final e = row.entry;
     final isDr = e.isDebit;
@@ -596,7 +604,7 @@ class PartyDetailScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 3),
-              Text(
+              if (showBalances) Text(
                 'Bal ${fmt(row.runningBalance.abs())} ${row.runningBalance.paise >= 0 ? "Dr" : "Cr"}',
                 style: SmrtTheme.numeric(
                   size: 11.5,
@@ -623,17 +631,20 @@ class PartyDetailScreen extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Opening Balance b/f',
-                  style: Theme.of(context).textTheme.titleSmall),
-              Text(
-                'Brought forward into this khata',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Opening Balance b/f',
+                    style: Theme.of(context).textTheme.titleSmall),
+                Text(
+                  'Brought forward into this khata',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
           ),
+          const SizedBox(width: 10),
           Text(
             '${fmt(party.openingBalance.abs())} ${party.openingBalance.paise >= 0 ? "Dr" : "Cr"}',
             style: SmrtTheme.numeric(

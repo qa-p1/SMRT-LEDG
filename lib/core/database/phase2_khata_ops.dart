@@ -2,11 +2,11 @@ import '../constants/accounting_constants.dart';
 import '../models/money.dart';
 import '../models/vault_entities.dart';
 import '../services/vcf_contact_parser.dart';
+import 'access_control.dart';
 import 'ledger_database.dart';
 
 /// Phase 2 Modular Database Operations on [LedgerDatabase]:
 /// - Optional Branches / Locations
-/// - Local PIN Profile permission enforcement
 /// - Encrypted-at-rest Entry Attachments (bill photos, voice notes)
 /// - Entry Templates & Recurring Khata rules
 /// - Party Follow-ups (Call/Visit logs, Promise-to-Pay) & "Collect Today" route queue
@@ -15,84 +15,6 @@ import 'ledger_database.dart';
 /// - Explicit Overdue Interest Calculator & Posting + Bad-Debt Write-Off
 /// - Offline vCard (`.vcf`) Contact Import
 extension Phase2KhataOps on LedgerDatabase {
-  // ---------------------------------------------------------------------------
-  // 1. Local PIN Profile Permission Enforcement (§4 Phase 2)
-  // ---------------------------------------------------------------------------
-
-  VaultProfile? getActiveProfileRecord() {
-    final all = getProfiles();
-    if (all.isEmpty) return null;
-    for (final p in all) {
-      if (p.id == activeProfileId) return p;
-    }
-    return all.first;
-  }
-
-  /// Checks active shared-device profile permissions; throws [FinancialIntegrityException] if denied.
-  void assertPermission({
-    bool requireCreate = false,
-    bool requireEdit = false,
-    bool requireDelete = false,
-    bool requireExport = false,
-    bool requireSettings = false,
-    String? partyId,
-    String? branchId,
-    VoucherType? voucherType,
-  }) {
-    final p = getActiveProfileRecord();
-    if (p == null || p.isOwner) return;
-    final perm = p.permissions;
-
-    if (requireCreate && !perm.canCreate) {
-      throw FinancialIntegrityException(
-        'Profile "${p.name}" (${p.role.label}) does not have permission to create entries.',
-      );
-    }
-    if (requireEdit && !perm.canEdit) {
-      throw FinancialIntegrityException(
-        'Profile "${p.name}" (${p.role.label}) does not have permission to edit entries.',
-      );
-    }
-    if (requireDelete && !perm.canDelete) {
-      throw FinancialIntegrityException(
-        'Profile "${p.name}" (${p.role.label}) does not have permission to delete entries.',
-      );
-    }
-    if (requireExport && !perm.canExport) {
-      throw FinancialIntegrityException(
-        'Profile "${p.name}" (${p.role.label}) does not have permission to export data.',
-      );
-    }
-    if (requireSettings && !perm.canManageSettings) {
-      throw FinancialIntegrityException(
-        'Profile "${p.name}" (${p.role.label}) does not have permission to change vault settings.',
-      );
-    }
-    if (partyId != null &&
-        partyId.isNotEmpty &&
-        perm.restrictedPartyIds.isNotEmpty &&
-        !perm.restrictedPartyIds.contains(partyId)) {
-      throw FinancialIntegrityException(
-        'Profile "${p.name}" is restricted from accessing this party.',
-      );
-    }
-    if (branchId != null &&
-        branchId.isNotEmpty &&
-        perm.restrictedBranchIds.isNotEmpty &&
-        !perm.restrictedBranchIds.contains(branchId)) {
-      throw FinancialIntegrityException(
-        'Profile "${p.name}" is restricted from accessing this branch.',
-      );
-    }
-    if (voucherType != null &&
-        perm.restrictedVoucherTypes.isNotEmpty &&
-        !perm.restrictedVoucherTypes.contains(voucherType.value)) {
-      throw FinancialIntegrityException(
-        'Profile "${p.name}" is not permitted to post ${voucherType.label}.',
-      );
-    }
-  }
-
   // ---------------------------------------------------------------------------
   // 2. Branches / Locations Inside a Single File (§4 Phase 2)
   // ---------------------------------------------------------------------------
@@ -113,7 +35,7 @@ extension Phase2KhataOps on LedgerDatabase {
     String stateCode = '',
     bool isDefault = false,
   }) {
-    assertPermission(requireSettings: true);
+    authorize(const Access(settings: true));
     return runInTransaction(() {
       final now = DateTime.now().toIso8601String();
       if (isDefault) {
@@ -170,11 +92,21 @@ extension Phase2KhataOps on LedgerDatabase {
   }
 
   void archiveBranch(String branchId, {bool archived = true}) {
-    assertPermission(requireSettings: true);
-    db.execute(
-      'UPDATE branches SET is_archived = ? WHERE id = ?;',
-      [archived ? 1 : 0, branchId],
-    );
+    authorize(const Access(settings: true));
+    runInTransaction(() {
+      final rows = db.select('SELECT name FROM branches WHERE id = ?;', [branchId]);
+      if (rows.isEmpty) throw const FinancialIntegrityException('That branch no longer exists.');
+      db.execute(
+        'UPDATE branches SET is_archived = ? WHERE id = ?;',
+        [archived ? 1 : 0, branchId],
+      );
+      recordAuditEvent(
+        eventType: archived ? 'BRANCH_ARCHIVED' : 'BRANCH_UNARCHIVED',
+        summary: '${archived ? "Archived" : "Brought back"} branch ${rows.first['name']}',
+        entityType: 'branch',
+        entityId: branchId,
+      );
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -208,19 +140,54 @@ extension Phase2KhataOps on LedgerDatabase {
         DateTime.now().toIso8601String(),
       ],
     );
+    recordAuditEvent(
+      eventType: 'ATTACHMENT_ADDED',
+      summary: 'Added $attachmentType ${fileName.trim()}',
+      entityType: 'voucher',
+      entityId: voucherId,
+    );
     return id;
   }
 
   List<EntryAttachment> getAttachmentsForVoucher(String voucherId) {
     final rows = db.select(
-      'SELECT * FROM entry_attachments WHERE voucher_id = ? ORDER BY created_at DESC;',
+      'SELECT * FROM entry_attachments WHERE voucher_id = ? AND deleted_at IS NULL ORDER BY created_at DESC;',
       [voucherId],
     );
     return rows.map(EntryAttachment.fromRow).toList();
   }
 
+  /// The entry an attachment belongs to, or null when it does not exist.
+  String? voucherIdOfAttachment(String attachmentId) => db
+      .select('SELECT voucher_id FROM entry_attachments WHERE id = ?;', [attachmentId])
+      .firstOrNull?['voucher_id'] as String?;
+
+  /// Hides an attachment. It stays in the file until its entry is purged, because a bill photo is
+  /// evidence for the entry. Refused while the entry's date is locked.
   void deleteEntryAttachment(String attachmentId) {
-    db.execute('DELETE FROM entry_attachments WHERE id = ?;', [attachmentId]);
+    runInTransaction(() {
+      final rows = db.select(
+        '''
+        SELECT a.file_name, a.voucher_id, v.entry_date
+        FROM entry_attachments a JOIN vouchers v ON v.id = a.voucher_id
+        WHERE a.id = ? AND a.deleted_at IS NULL;
+        ''',
+        [attachmentId],
+      );
+      if (rows.isEmpty) return;
+      final row = rows.first;
+      assertDateNotLocked(DateTime.parse(row['entry_date'] as String));
+      db.execute(
+        'UPDATE entry_attachments SET deleted_at = ?, deleted_by = ? WHERE id = ?;',
+        [DateTime.now().toIso8601String(), activeProfileName, attachmentId],
+      );
+      recordAuditEvent(
+        eventType: 'ATTACHMENT_REMOVED',
+        summary: 'Removed ${row['file_name']}',
+        entityType: 'voucher',
+        entityId: row['voucher_id'] as String,
+      );
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -397,12 +364,6 @@ extension Phase2KhataOps on LedgerDatabase {
     String narration = '',
     String? idempotencyKey,
   }) {
-    assertPermission(
-      requireCreate: true,
-      partyId: partyId,
-      branchId: branchId,
-      voucherType: voucherType,
-    );
     final validParts = parts.where((p) => p.amount.isPositive).toList();
     if (validParts.isEmpty) {
       throw ArgumentError('At least one positive split payment part is required.');
@@ -723,7 +684,6 @@ extension Phase2KhataOps on LedgerDatabase {
     List<ParsedContact> contacts, {
     PartyType defaultType = PartyType.customer,
   }) {
-    assertPermission(requireCreate: true);
     var imported = 0;
     for (final c in contacts) {
       if (c.name.trim().isEmpty) continue;

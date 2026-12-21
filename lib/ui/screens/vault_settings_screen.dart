@@ -3,8 +3,6 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/constants/accounting_constants.dart';
 import '../../core/constants/indian_states.dart';
-import '../../core/database/ledger_database.dart';
-import '../../core/models/money.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
 import '../sheets/vault_security_sheets.dart';
@@ -84,8 +82,8 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
       return;
     }
     setState(() => _savingProfile = true);
-    try {
-      await ctrl.updateBusinessProfile(
+    await runWithFeedback(context, success: 'Business profile saved & encrypted.', () {
+      return ctrl.updateBusinessProfile(
         ctrl.profile.copyWith(
           businessName: _nameCtrl.text.trim(),
           ownerName: _ownerCtrl.text.trim(),
@@ -101,12 +99,8 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
           termsAndNotes: _termsCtrl.text.trim(),
         ),
       );
-      if (mounted) {
-        showSmrtSnack(context, 'Business profile saved & encrypted.');
-      }
-    } finally {
-      if (mounted) setState(() => _savingProfile = false);
-    }
+    });
+    if (mounted) setState(() => _savingProfile = false);
   }
 
   Future<void> _regenerateRecoveryKeyFlow(
@@ -234,16 +228,19 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
     );
     if (saved == true &&
         codeCtrl.text.trim().isNotEmpty &&
-        nameCtrl.text.trim().isNotEmpty) {
-      await ctrl.saveLedgerAccount(
-        code: codeCtrl.text.trim(),
-        name: nameCtrl.text.trim(),
-        group: selectedGroup,
-        subGroup: subGroupCtrl.text.trim(),
+        nameCtrl.text.trim().isNotEmpty &&
+        context.mounted) {
+      final name = nameCtrl.text.trim();
+      await runWithFeedback(
+        context,
+        () => ctrl.saveLedgerAccount(
+          code: codeCtrl.text.trim(),
+          name: name,
+          group: selectedGroup,
+          subGroup: subGroupCtrl.text.trim(),
+        ),
+        success: 'Added account $name.',
       );
-      if (context.mounted) {
-        showSmrtSnack(context, 'Added account ${nameCtrl.text.trim()}.');
-      }
     }
     codeCtrl.dispose();
     nameCtrl.dispose();
@@ -262,13 +259,11 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
       helpText: 'Lock books up to date (entries on/before become read-only)',
     );
     if (picked == null || !context.mounted) return;
-    await ctrl.lockPeriodUntil(picked, reason: 'GST / Period Close Lock');
-    if (context.mounted) {
-      showSmrtSnack(
-        context,
-        'Books locked through ${DateHelpers.shortDate.format(picked)}.',
-      );
-    }
+    await runWithFeedback(
+      context,
+      () => ctrl.lockPeriodUntil(picked, reason: 'GST / Period Close Lock'),
+      success: 'Books locked through ${DateHelpers.shortDate.format(picked)}.',
+    );
   }
 
   Future<void> _unlockPeriodDialog(
@@ -311,15 +306,16 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
     );
     final reason = reasonCtrl.text.trim();
     reasonCtrl.dispose();
-    if (ok != true || reason.isEmpty || !context.mounted) return;
-    try {
-      await ctrl.unlockPeriod(reason);
-      if (context.mounted) {
-        showSmrtSnack(context, 'Period lock lifted (audit-logged).');
-      }
-    } on FinancialIntegrityException catch (e) {
-      if (context.mounted) showSmrtSnack(context, e.message, isError: true);
+    if (ok != true || !context.mounted) return;
+    if (reason.isEmpty) {
+      showSmrtSnack(context, 'Enter a reason to unlock the period.', isError: true);
+      return;
     }
+    await runWithFeedback(
+      context,
+      () => ctrl.unlockPeriod(reason),
+      success: 'Period lock lifted (audit-logged).',
+    );
   }
 
   Future<void> _purgeEntryDialog(
@@ -350,7 +346,7 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(dCtx, false),
+            onPressed: () => Navigator.pop(dCtx),
             child: const Text('Cancel'),
           ),
           FilledButton(
@@ -363,12 +359,16 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
       ),
     );
     confirmCtrl.dispose();
-    if (ok == true && context.mounted) {
-      await ctrl.purgeFromRecycleBin(entryId);
-      if (context.mounted) {
-        showSmrtSnack(context, '$voucherNo permanently purged (audit-logged).');
-      }
+    if (ok == null || !context.mounted) return;
+    if (!ok) {
+      showSmrtSnack(context, 'Not deleted. Type PURGE in capitals to confirm.', isError: true);
+      return;
     }
+    await runWithFeedback(
+      context,
+      () => ctrl.purgeFromRecycleBin(entryId),
+      success: '$voucherNo permanently purged (audit-logged).',
+    );
   }
 
   @override
@@ -384,13 +384,28 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
     final recycleBin = ctrl.recycleBin;
     final coa = ctrl.chartOfAccounts;
 
-    String fmt(Money v) {
-      if (ctrl.privacyMode) return '${ctrl.profile.currencySymbol} ••••••';
-      return v.format(
-        symbol: ctrl.profile.currencySymbol,
-        indianGrouping: ctrl.profile.indianNumbering,
-      );
-    }
+    final fmt = ctrl.formatMoney;
+
+    final modeSwitch = SegmentedButton<AccountingMode>(
+      showSelectedIcon: false,
+      segments: const [
+        ButtonSegment(
+          value: AccountingMode.simple,
+          label: Text('Simple'),
+        ),
+        ButtonSegment(
+          value: AccountingMode.accountant,
+          label: Text('Accountant'),
+        ),
+      ],
+      selected: {ctrl.accountingMode},
+      onSelectionChanged: !ctrl.canManageSettings
+          ? null
+          : (s) => runWithFeedback(
+                context,
+                () => ctrl.setAccountingMode(s.first),
+              ),
+    );
 
     return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
@@ -484,11 +499,6 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                           bg: c.surface,
                         ),
                         StatusTag(
-                          label: '${counts['journal_lines'] ?? 0} Journal Lines',
-                          fg: c.brand,
-                          bg: c.surface,
-                        ),
-                        StatusTag(
                           label: vaultRef?.canWriteOriginal == true
                               ? 'Direct Write-Back Active'
                               : 'Export Copy Mode',
@@ -504,22 +514,12 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                       spacing: 10,
                       runSpacing: 10,
                       children: [
-                        FilledButton.icon(
-                          onPressed: () async {
-                            try {
-                              final msg = await ctrl.exportEncryptedVaultCopy();
-                              if (context.mounted) showSmrtSnack(context, msg);
-                            } catch (e) {
-                              if (context.mounted) {
-                                showSmrtSnack(context, 'Export failed: $e',
-                                    isError: true);
-                              }
-                            }
-                          },
+                        if (ctrl.canExport) FilledButton.icon(
+                          onPressed: () => runWithFeedback(context, ctrl.exportEncryptedVaultCopy),
                           icon: const Icon(LucideIcons.share2, size: 16),
                           label: const Text('Export / Carry .smrtledg'),
                         ),
-                        OutlinedButton.icon(
+                        if (ctrl.isOwner) OutlinedButton.icon(
                           onPressed: () => showSmrtSheet(
                             context: context,
                             maxDialogWidth: 460,
@@ -528,7 +528,7 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                           icon: const Icon(LucideIcons.keyRound, size: 16),
                           label: const Text('Change Password'),
                         ),
-                        OutlinedButton.icon(
+                        if (ctrl.isOwner) OutlinedButton.icon(
                           onPressed: () =>
                               _regenerateRecoveryKeyFlow(context, ctrl),
                           icon: const Icon(LucideIcons.fileKey, size: 16),
@@ -595,17 +595,15 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                         Switch.adaptive(
                           value: ctrl.gstEnabled,
                           activeTrackColor: c.credit,
-                          onChanged: (v) async {
-                            await ctrl.toggleGstMode(v);
-                            if (context.mounted) {
-                              showSmrtSnack(
-                                context,
-                                v
-                                    ? 'GST Mode enabled across billing & reports.'
-                                    : 'GST Mode turned OFF (Simple Khata mode).',
-                              );
-                            }
-                          },
+                          onChanged: !ctrl.canManageSettings
+                              ? null
+                              : (v) => runWithFeedback(
+                                    context,
+                                    () => ctrl.toggleGstMode(v),
+                                    success: v
+                                        ? 'GST Mode enabled across billing & reports.'
+                                        : 'GST Mode turned OFF (Simple Khata mode).',
+                                  ),
                         ),
                       ],
                     ),
@@ -644,24 +642,13 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                             ],
                           ),
                         ),
-                        const SizedBox(width: 10),
-                        SegmentedButton<AccountingMode>(
-                          segments: const [
-                            ButtonSegment(
-                              value: AccountingMode.simple,
-                              label: Text('Simple'),
-                            ),
-                            ButtonSegment(
-                              value: AccountingMode.accountant,
-                              label: Text('Accountant'),
-                            ),
-                          ],
-                          selected: {ctrl.accountingMode},
-                          onSelectionChanged: (s) =>
-                              ctrl.setAccountingMode(s.first),
-                        ),
+                        if (!context.isMobile) ...[const SizedBox(width: 10), modeSwitch],
                       ],
                     ),
+                    if (context.isMobile) ...[
+                      const SizedBox(height: 12),
+                      SizedBox(width: double.infinity, child: modeSwitch),
+                    ],
                   ],
                 ),
               ),
@@ -681,13 +668,13 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                       trailing: Wrap(
                         spacing: 8,
                         children: [
-                          if (ctrl.profile.periodLockedUntil != null)
+                          if (ctrl.profile.periodLockedUntil != null && ctrl.isOwner)
                             OutlinedButton.icon(
                               onPressed: () => _unlockPeriodDialog(context, ctrl),
                               icon: const Icon(LucideIcons.lockOpen, size: 15),
                               label: const Text('Unlock'),
                             ),
-                          FilledButton.tonalIcon(
+                          if (ctrl.canManageSettings) FilledButton.tonalIcon(
                             onPressed: () => _lockPeriodDialog(context, ctrl),
                             icon: const Icon(LucideIcons.lock, size: 15),
                             label: const Text('Lock Up To Date'),
@@ -712,17 +699,14 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                             label: Text(
                               'FY ${fy.label}${fy.isClosed ? " (Closed)" : " (Open)"}',
                             ),
-                            onDeleted: fy.isClosed
+                            onDeleted: fy.isClosed || !ctrl.isOwner
                                 ? null
-                                : () async {
-                                    await ctrl.closeFinancialYear(fy.label);
-                                    if (context.mounted) {
-                                      showSmrtSnack(
-                                        context,
-                                        'FY ${fy.label} closed & balances carried forward.',
-                                      );
-                                    }
-                                  },
+                                : () => runWithFeedback(
+                                      context,
+                                      () => ctrl.closeFinancialYear(fy.label),
+                                      success:
+                                          'FY ${fy.label} closed & balances carried forward.',
+                                    ),
                             deleteIcon: const Icon(LucideIcons.archive, size: 14),
                             deleteButtonTooltipMessage: 'Close Financial Year',
                           );
@@ -747,7 +731,7 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                       trailing: Wrap(
                         spacing: 8,
                         children: [
-                          OutlinedButton.icon(
+                          if (ctrl.canEdit) OutlinedButton.icon(
                             onPressed: () => _showAddAccountDialog(context, ctrl),
                             icon: const Icon(LucideIcons.plus, size: 15),
                             label: const Text('Add Head'),
@@ -829,17 +813,15 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                           trailing: Wrap(
                             spacing: 6,
                             children: [
-                              OutlinedButton(
-                                onPressed: () async {
-                                  await ctrl.restoreLedgerEntry(e.id);
-                                  if (context.mounted) {
-                                    showSmrtSnack(context,
-                                        'Restored ${e.voucherNo} to ledger.');
-                                  }
-                                },
+                              if (ctrl.canDelete) OutlinedButton(
+                                onPressed: () => runWithFeedback(
+                                  context,
+                                  () => ctrl.restoreLedgerEntry(e.id),
+                                  success: 'Restored ${e.voucherNo} to ledger.',
+                                ),
                                 child: const Text('Restore'),
                               ),
-                              TextButton(
+                              if (ctrl.canDelete && ctrl.canManageSettings) TextButton(
                                 style: TextButton.styleFrom(
                                     foregroundColor: c.debit),
                                 onPressed: () => _purgeEntryDialog(
@@ -870,6 +852,7 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         SegmentedButton<ThemeMode>(
+                          showSelectedIcon: false,
                           segments: const [
                             ButtonSegment(
                               value: ThemeMode.light,
@@ -896,9 +879,14 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                             Switch.adaptive(
                               value: ctrl.profile.indianNumbering,
                               activeTrackColor: c.brand,
-                              onChanged: (v) => ctrl.updateBusinessProfile(
-                                ctrl.profile.copyWith(indianNumbering: v),
-                              ),
+                              onChanged: !ctrl.canManageSettings
+                                  ? null
+                                  : (v) => runWithFeedback(
+                                        context,
+                                        () => ctrl.updateBusinessProfile(
+                                          ctrl.profile.copyWith(indianNumbering: v),
+                                        ),
+                                      ),
                             ),
                             const SizedBox(width: 6),
                             const Text(
@@ -918,7 +906,7 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
               const SizedBox(height: 16),
 
               // 7. Business Profile Form
-              SmrtSurface(
+              if (ctrl.canManageSettings) SmrtSurface(
                 padding: const EdgeInsets.all(18),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1056,7 +1044,7 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
               const SizedBox(height: 16),
 
               // 8. SQLite Vault Audit Log
-              SmrtSurface(
+              if (ctrl.canManageSettings) SmrtSurface(
                 padding: const EdgeInsets.all(18),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

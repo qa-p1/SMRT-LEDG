@@ -391,6 +391,21 @@ class SmrtTheme {
           ),
         ),
       ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: SegmentedButton.styleFrom(
+          foregroundColor: c.inkSecondary,
+          selectedForegroundColor: c.brand,
+          selectedBackgroundColor: c.brandSoft,
+          side: BorderSide(color: c.borderStrong),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          textStyle: const TextStyle(
+            fontFamily: 'PlusJakartaSans',
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+      chipTheme: const ChipThemeData(showCheckmark: false),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         backgroundColor: brightness == Brightness.dark

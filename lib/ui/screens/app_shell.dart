@@ -210,10 +210,7 @@ class _AppShellState extends State<AppShell> {
                 ),
               ),
               TextButton(
-                onPressed: () async {
-                  final msg = await ctrl.exportEncryptedVaultCopy();
-                  if (context.mounted) showSmrtSnack(context, msg);
-                },
+                onPressed: () => runWithFeedback(context, ctrl.exportEncryptedVaultCopy),
                 child: const Text('Export Now'),
               ),
             ],
@@ -373,7 +370,9 @@ class _AppShellState extends State<AppShell> {
         actions: [
           GstModePill(
             enabled: ctrl.gstEnabled,
-            onTap: () => _toggleGstWithFeedback(context, ctrl),
+            onTap: ctrl.canManageSettings
+                ? () => _toggleGstWithFeedback(context, ctrl)
+                : null,
           ),
           IconButton(
             tooltip: ctrl.privacyMode ? 'Show Amounts' : 'Privacy Mode',
@@ -384,6 +383,12 @@ class _AppShellState extends State<AppShell> {
               color: ctrl.privacyMode ? c.brass : c.inkSecondary,
             ),
           ),
+          if (ctrl.profiles.length > 1)
+            IconButton(
+              tooltip: 'Switch profile',
+              onPressed: ctrl.leaveProfile,
+              icon: Icon(LucideIcons.users, size: 18, color: c.inkSecondary),
+            ),
           IconButton(
             tooltip: 'Lock Vault',
             onPressed: () => ctrl.lockVault(),
@@ -401,7 +406,7 @@ class _AppShellState extends State<AppShell> {
           Expanded(child: _buildActiveScreen()),
         ],
       ),
-      floatingActionButton: (_tabIndex == 0 || _tabIndex == 1 || _tabIndex == 2)
+      floatingActionButton: ctrl.canCreate && _tabIndex <= 2
           ? FloatingActionButton.extended(
               backgroundColor: c.brand,
               foregroundColor: c.brandOn,
@@ -480,7 +485,7 @@ class _AppShellState extends State<AppShell> {
           ),
           const SizedBox(height: 18),
 
-          SizedBox(
+          if (ctrl.canCreate) SizedBox(
             width: double.infinity,
             child: FilledButton.icon(
               onPressed: () => showSmrtSheet(
@@ -558,6 +563,26 @@ class _AppShellState extends State<AppShell> {
                 ),
                 const SizedBox(height: 6),
                 _buildSaveStatusChip(context, ctrl),
+                if (ctrl.profiles.length > 1) ...[
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Using now: ${ctrl.activeProfile?.name ?? ""}',
+                          style: Theme.of(context).textTheme.bodySmall,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Switch profile',
+                        onPressed: ctrl.leaveProfile,
+                        icon: Icon(LucideIcons.users, size: 16, color: c.inkSecondary),
+                      ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 10),
                 SizedBox(
                   width: double.infinity,
@@ -590,15 +615,25 @@ class _AppShellState extends State<AppShell> {
       padding: const EdgeInsets.symmetric(horizontal: 20),
       child: Row(
         children: [
-          Text(
-            showTitle
-                ? '${ctrl.profile.businessName} · ${_kNavItems[_tabIndex].label}'
-                : _kNavItems[_tabIndex].label,
-            style: Theme.of(context).textTheme.titleMedium,
+          Expanded(
+            child: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    showTitle
+                        ? '${ctrl.profile.businessName} · ${_kNavItems[_tabIndex].label}'
+                        : _kNavItems[_tabIndex].label,
+                    style: Theme.of(context).textTheme.titleMedium,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                _buildSaveStatusChip(context, ctrl),
+                const SizedBox(width: 12),
+              ],
+            ),
           ),
-          const SizedBox(width: 12),
-          _buildSaveStatusChip(context, ctrl),
-          const Spacer(),
           StatusTag(
             label: ctrl.accountingMode.label,
             fg: c.inkSecondary,
@@ -607,10 +642,12 @@ class _AppShellState extends State<AppShell> {
           const SizedBox(width: 8),
           GstModePill(
             enabled: ctrl.gstEnabled,
-            onTap: () => _toggleGstWithFeedback(context, ctrl),
+            onTap: ctrl.canManageSettings
+                ? () => _toggleGstWithFeedback(context, ctrl)
+                : null,
           ),
           const SizedBox(width: 8),
-          OutlinedButton.icon(
+          if (ctrl.canCreate) OutlinedButton.icon(
             style: OutlinedButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             ),
@@ -657,14 +694,12 @@ class _AppShellState extends State<AppShell> {
     LedgerController ctrl,
   ) async {
     final next = !ctrl.gstEnabled;
-    await ctrl.toggleGstMode(next);
-    if (context.mounted) {
-      showSmrtSnack(
-        context,
-        next
-            ? 'GST Mode ON — GSTIN, HSN & CGST/SGST/UTGST/IGST enabled.'
-            : 'GST Mode OFF — Switched to simple Non-GST Khata mode.',
-      );
-    }
+    await runWithFeedback(
+      context,
+      () => ctrl.toggleGstMode(next),
+      success: next
+          ? 'GST Mode ON — GSTIN, HSN & CGST/SGST/UTGST/IGST enabled.'
+          : 'GST Mode OFF — Switched to simple Non-GST Khata mode.',
+    );
   }
 }

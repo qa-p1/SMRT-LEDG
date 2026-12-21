@@ -18,6 +18,7 @@ import '../models/payment_account.dart';
 import '../models/report_models.dart';
 import '../models/vault_entities.dart';
 import '../utils/date_helpers.dart';
+import 'access_control.dart';
 import 'schema.dart';
 
 /// Thrown when an operation violates financial immutability (e.g. hard-deleting a party with history).
@@ -26,6 +27,11 @@ class FinancialIntegrityException implements Exception {
   const FinancialIntegrityException(this.message);
   @override
   String toString() => message;
+}
+
+/// Thrown when the profile in use may not do or see something.
+class PermissionDeniedException extends FinancialIntegrityException {
+  const PermissionDeniedException(super.message);
 }
 
 /// Thrown when attempting to create/edit/delete inside a locked accounting period (§3.6).
@@ -58,17 +64,25 @@ class LedgerDatabase {
     _activeProfileName = profile.name;
   }
 
+  void clearActiveProfile() {
+    _activeProfileId = null;
+    _activeProfileName = 'Nobody chosen yet';
+  }
+
+  /// Signs in the only owner of a file that has no PIN and no other profiles. Anything else means
+  /// someone has to say who they are first, so nobody is signed in.
   void _hydrateDefaultProfile() {
+    final List<VaultProfile> profiles;
     try {
-      final rows = db.select(
-        "SELECT id, name FROM profiles WHERE is_active = 1 ORDER BY CASE WHEN role = 'owner' THEN 0 ELSE 1 END, created_at ASC LIMIT 1;",
-      );
-      if (rows.isNotEmpty) {
-        _activeProfileId = rows.first['id'] as String;
-        _activeProfileName = rows.first['name'] as String;
-      }
+      profiles = getProfiles();
     } catch (_) {
-      // Schema not initialized yet (brand-new vault)
+      return; // Schema not initialized yet (brand-new vault)
+    }
+    if (profiles.isEmpty) return;
+    if (profiles.length == 1 && profiles.single.isOwner && !profiles.single.hasPin) {
+      setActiveProfile(profiles.single);
+    } else {
+      _activeProfileName = 'Nobody chosen yet';
     }
   }
 
@@ -534,22 +548,30 @@ class LedgerDatabase {
     );
   }
 
+  /// Locks the books up to and including [lockDate]. The lock only ever moves forward here, because
+  /// moving it back would open a filed period without the owner or a reason.
   void lockPeriodUntil(DateTime lockDate, {String reason = 'GST/Period filing lock'}) {
-    final now = DateTime.now().toIso8601String();
-    final lockIso = DateTime(lockDate.year, lockDate.month, lockDate.day).toIso8601String();
+    final day = DateTime(lockDate.year, lockDate.month, lockDate.day);
+    final current = getBusinessProfile().periodLockedUntil;
+    if (current != null && day.isBefore(DateTime(current.year, current.month, current.day))) {
+      throw FinancialIntegrityException(
+        'Books are already locked up to ${DateHelpers.shortDate.format(current)}. An owner must unlock them first to open an earlier date.',
+      );
+    }
     db.execute(
       'UPDATE business_profile SET period_locked_until = ?, updated_at = ? WHERE id = 1;',
-      [lockIso, now],
+      [day.toIso8601String(), DateTime.now().toIso8601String()],
     );
     recordAuditEvent(
       eventType: 'PERIOD_LOCKED',
-      summary: 'Locked accounting period up to ${DateHelpers.shortDate.format(lockDate)} ($reason)',
-      newValues: {'periodLockedUntil': lockIso, 'reason': reason},
+      summary: 'Locked accounting period up to ${DateHelpers.shortDate.format(day)} ($reason)',
+      oldValues: {'periodLockedUntil': current?.toIso8601String()},
+      newValues: {'periodLockedUntil': day.toIso8601String(), 'reason': reason},
     );
   }
 
   void unlockPeriod({required String reason, required VaultProfile actor}) {
-    if (!actor.isOwner && !actor.permissions.canUnlockPeriods) {
+    if (!actor.isOwner) {
       throw const FinancialIntegrityException(
         'Only the Owner profile can unlock a locked accounting period.',
       );
@@ -596,12 +618,23 @@ class LedgerDatabase {
       final nextDay = bounds.$2.add(const Duration(days: 1));
       final nextFy = DateHelpers.financialYearForDate(nextDay, startMonth: profile.fyStartMonth);
       _ensureFinancialYearExists(nextFy, profile.fyStartMonth);
+      final lockedUntil = profile.periodLockedUntil;
+      final currentFyStart = DateHelpers.financialYearBounds(
+        profile.financialYear,
+        startMonth: profile.fyStartMonth,
+      ).$1;
       db.execute(
         '''
         UPDATE business_profile SET financial_year = ?, period_locked_until = ?, updated_at = ?
         WHERE id = 1;
         ''',
-        [nextFy, bounds.$2.toIso8601String(), nowIso],
+        [
+          // Closing an old year late must not move the books back to it, nor loosen a later lock.
+          nextDay.isAfter(currentFyStart) ? nextFy : profile.financialYear,
+          (lockedUntil != null && lockedUntil.isAfter(bounds.$2) ? lockedUntil : bounds.$2)
+              .toIso8601String(),
+          nowIso,
+        ],
       );
       recordAuditEvent(
         eventType: 'FY_CLOSED',
@@ -628,6 +661,32 @@ class LedgerDatabase {
     return rows.map(VaultProfile.fromRow).toList();
   }
 
+  static const _kPinPattern = r'^\d{4,8}$';
+
+  static void _checkPin(String pin) {
+    if (!RegExp(_kPinPattern).hasMatch(pin)) {
+      throw const FinancialIntegrityException('A PIN must be 4 to 8 digits.');
+    }
+  }
+
+  /// Rules that must hold after any change to profiles.
+  void _assertProfileRules() {
+    final all = getProfiles();
+    final owners = all.where((p) => p.isOwner).toList();
+    if (owners.isEmpty) {
+      throw const FinancialIntegrityException(
+        'The file must keep at least one owner. Make someone else an owner first.',
+      );
+    }
+    if (all.length > 1 && owners.any((o) => !o.hasPin)) {
+      throw const FinancialIntegrityException(
+        'Set a PIN for the owner first. Without one, anyone could pick the owner profile.',
+      );
+    }
+  }
+
+  /// Adds or edits a profile. Only an owner may do this, so nobody can raise their own role.
+  /// A null [pin] keeps the stored one.
   String saveProfile({
     String? id,
     required String name,
@@ -635,44 +694,117 @@ class LedgerDatabase {
     String? pin,
     ProfilePermissions? permissions,
   }) {
-    final now = DateTime.now().toIso8601String();
-    final perms = permissions ?? ProfilePermissions.defaultsForRole(role);
+    authorize(const Access(owner: true));
+    final cleanName = name.trim();
+    if (cleanName.isEmpty) {
+      throw const FinancialIntegrityException('Give the profile a name.');
+    }
+    final newPin = (pin ?? '').isEmpty ? null : pin;
+    if (newPin != null) _checkPin(newPin);
     return _runInTransaction(() {
+      final String savedId;
+      Map<String, dynamic>? before;
       if (id == null) {
-        final newId = _uuid.v4();
-        final pinData = (pin != null && pin.isNotEmpty) ? _hashPin(pin) : ('', '');
+        savedId = _uuid.v4();
         db.execute(
           '''
-          INSERT INTO profiles (id, name, role, pin_hash, pin_salt, permissions_json, is_active, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, 1, ?);
+          INSERT INTO profiles (id, name, role, permissions_json, is_active, created_at)
+          VALUES (?, ?, ?, '{}', 1, ?);
           ''',
-          [newId, name.trim(), role.value, pinData.$1, pinData.$2, jsonEncode(perms.toJson()), now],
+          [savedId, cleanName, role.value, DateTime.now().toIso8601String()],
         );
-        recordAuditEvent(
-          eventType: 'PROFILE_CREATED',
-          summary: 'Added local profile ${name.trim()} (${role.label})',
-          entityType: 'profile',
-          entityId: newId,
-        );
-        return newId;
       } else {
-        if (pin != null && pin.isNotEmpty) {
-          final pinData = _hashPin(pin);
-          db.execute(
-            '''
-            UPDATE profiles SET name = ?, role = ?, pin_hash = ?, pin_salt = ?, permissions_json = ?
-            WHERE id = ?;
-            ''',
-            [name.trim(), role.value, pinData.$1, pinData.$2, jsonEncode(perms.toJson()), id],
-          );
-        } else {
-          db.execute(
-            'UPDATE profiles SET name = ?, role = ?, permissions_json = ? WHERE id = ?;',
-            [name.trim(), role.value, jsonEncode(perms.toJson()), id],
-          );
-        }
-        return id;
+        savedId = id;
+        final old = VaultProfile.fromRow(_requireRow('profiles', id, 'profile'));
+        before = {'name': old.name, 'role': old.role.value, ...old.permissions.toJson()};
+        // Keep the permissions the owner chose earlier unless the role itself changes.
+        if (role == old.role) permissions ??= old.permissions;
       }
+      final perms = permissions ?? ProfilePermissions.defaultsForRole(role);
+      db.execute(
+        'UPDATE profiles SET name = ?, role = ?, permissions_json = ? WHERE id = ?;',
+        [cleanName, role.value, jsonEncode(perms.toJson()), savedId],
+      );
+      if (newPin != null) _storePin(savedId, newPin);
+      _assertProfileRules();
+      final after = {'name': cleanName, 'role': role.value, ...perms.toJson()};
+      recordAuditEvent(
+        eventType: before == null ? 'PROFILE_CREATED' : 'PROFILE_CHANGED',
+        summary: before == null
+            ? 'Added profile $cleanName (${role.label})'
+            : 'Changed profile $cleanName (${role.label})${newPin != null ? ", PIN reset" : ""}',
+        entityType: 'profile',
+        entityId: savedId,
+        oldValues: before == null
+            ? null
+            : {for (final e in before.entries) if ('${e.value}' != '${after[e.key]}') e.key: e.value},
+        newValues: before == null
+            ? after
+            : {for (final e in after.entries) if ('${e.value}' != '${before[e.key]}') e.key: e.value},
+      );
+      if (savedId == _activeProfileId) _activeProfileName = cleanName;
+      return savedId;
+    });
+  }
+
+  void _storePin(String profileId, String pin) {
+    final (hash, salt) = pin.isEmpty ? ('', '') : _hashPin(pin);
+    db.execute(
+      'UPDATE profiles SET pin_hash = ?, pin_salt = ? WHERE id = ?;',
+      [hash, salt, profileId],
+    );
+  }
+
+  /// Lets the profile in use set, change or (with an empty [newPin]) remove its own PIN.
+  void changeOwnPin({required String currentPin, required String newPin}) {
+    final me = getActiveProfileRecord();
+    if (me == null) throw const PermissionDeniedException('Choose who is using this file first.');
+    if (!verifyProfilePin(me.id, currentPin)) {
+      throw const FinancialIntegrityException('The current PIN is not right.');
+    }
+    if (newPin.isNotEmpty) _checkPin(newPin);
+    _runInTransaction(() {
+      _storePin(me.id, newPin);
+      _assertProfileRules();
+      recordAuditEvent(
+        eventType: 'PIN_CHANGED',
+        summary: '${me.name} ${newPin.isEmpty ? "removed" : "changed"} their PIN',
+        entityType: 'profile',
+        entityId: me.id,
+      );
+    });
+  }
+
+  /// Sets a new PIN on the first owner and signs them in. The caller must already have proved, with
+  /// the recovery key, that this is the owner.
+  void resetOwnerPin(String newPin) {
+    _checkPin(newPin);
+    _runInTransaction(() {
+      final owner = getProfiles().firstWhere((p) => p.isOwner);
+      _storePin(owner.id, newPin);
+      setActiveProfile(owner);
+      recordAuditEvent(
+        eventType: 'OWNER_PIN_RESET',
+        summary: 'Owner PIN reset with the recovery key',
+        entityType: 'profile',
+        entityId: owner.id,
+      );
+    });
+  }
+
+  /// Takes a profile out of use. Its row stays, because old entries point to it.
+  void removeProfile(String id) {
+    authorize(const Access(owner: true));
+    _runInTransaction(() {
+      final old = VaultProfile.fromRow(_requireRow('profiles', id, 'profile'));
+      db.execute('UPDATE profiles SET is_active = 0 WHERE id = ?;', [id]);
+      _assertProfileRules();
+      recordAuditEvent(
+        eventType: 'PROFILE_REMOVED',
+        summary: 'Removed profile ${old.name} (${old.role.label})',
+        entityType: 'profile',
+        entityId: id,
+      );
     });
   }
 
@@ -1666,6 +1798,9 @@ class LedgerDatabase {
     }
     final projected = pSum.netBalance + extraDebit;
     if (projected > pSum.party.creditLimit) {
+      if (getActiveProfileRecord()?.permissions.canViewBalances == false) {
+        throw FinancialIntegrityException('Credit limit exceeded for "${pSum.party.name}".');
+      }
       throw FinancialIntegrityException(
         'Credit limit exceeded for "${pSum.party.name}" (projected ${projected.format()} > limit ${pSum.party.creditLimit.format()}).',
       );
@@ -2141,41 +2276,80 @@ class LedgerDatabase {
     });
   }
 
-  /// Soft-deletes a voucher (and linked invoice if any) into the Recycle Bin (§3.2).
+  /// The entries that move together with [v]: for a bill, the bill and its payments. For anything
+  /// else, including a payment recorded on a bill, only the entry itself.
+  ({bool isBill, List<LedgerEntry> entries}) _unitOf(LedgerEntry v) {
+    final invoiceId = v.invoiceId ?? '';
+    if (invoiceId.isEmpty) return (isBill: false, entries: [v]);
+    final inv = db.select('SELECT doc_type FROM invoices WHERE id = ?;', [invoiceId]);
+    if (inv.isEmpty || inv.first['doc_type'] != v.voucherType.value) {
+      return (isBill: false, entries: [v]);
+    }
+    final rows = db.select('SELECT * FROM vouchers WHERE invoice_id = ?;', [invoiceId]);
+    return (isBill: true, entries: rows.map(LedgerEntry.fromRow).toList());
+  }
+
+  /// Keeps a bill's paid amount and status in step with the payments that still count.
+  void _refreshInvoicePaid(String invoiceId) {
+    final inv = getInvoiceById(invoiceId);
+    if (inv == null || inv.isCancelled) return;
+    final paid = ((db.select(
+      '''
+      SELECT COALESCE(SUM(v.amount_paise), 0) AS paid
+      FROM vouchers v JOIN invoices i ON i.id = v.invoice_id
+      WHERE i.id = ? AND v.voucher_type != i.doc_type
+        AND v.deleted_at IS NULL AND v.status != 'cancelled';
+      ''',
+      [invoiceId],
+    ).first['paid'] as num)).toInt();
+    final status = paid >= inv.grandTotal.paise && inv.grandTotal.isPositive
+        ? InvoiceStatus.paid
+        : (paid > 0 ? InvoiceStatus.partlyPaid : InvoiceStatus.sent);
+    db.execute(
+      'UPDATE invoices SET paid_paise = ?, status = ?, updated_at = ? WHERE id = ?;',
+      [paid, status.value, DateTime.now().toIso8601String(), invoiceId],
+    );
+  }
+
+  LedgerEntry _binnedEntry(String id) {
+    final v = LedgerEntry.fromRow(_requireRow('vouchers', id, 'entry'));
+    if (!v.isDeleted) {
+      throw FinancialIntegrityException('${v.voucherNo} is not in the Recycle Bin.');
+    }
+    return v;
+  }
+
+  /// Moves an entry to the Recycle Bin (§3.2). A bill takes its payments with it. A payment on a
+  /// bill goes alone, and the bill becomes unpaid by that much.
   void deleteLedgerEntry(String id, {String reason = 'Moved to Recycle Bin'}) {
     _runInTransaction(() {
-      final rows = db.select(
-        'SELECT * FROM vouchers WHERE id = ? AND deleted_at IS NULL;',
-        [id],
-      );
-      if (rows.isEmpty) return;
-      final existing = LedgerEntry.fromRow(rows.first);
-      _assertDateNotLocked(existing.entryDate);
+      final existing = LedgerEntry.fromRow(_requireRow('vouchers', id, 'entry'));
+      if (existing.isDeleted) return;
+      if (existing.voucherType == VoucherType.opening) {
+        throw const FinancialIntegrityException(
+          'Change an opening balance from the party or account it belongs to.',
+        );
+      }
+      final unit = _unitOf(existing);
+      final affected = unit.entries.where((v) => !v.isDeleted).toList();
+      for (final v in affected) {
+        _assertDateNotLocked(v.entryDate);
+      }
 
       final nowIso = DateTime.now().toIso8601String();
-      if (existing.invoiceId != null && existing.invoiceId!.isNotEmpty) {
+      for (final v in affected) {
         db.execute(
-          '''
-          UPDATE invoices SET deleted_at = ?, deleted_by = ?, delete_reason = ?, updated_at = ?
-          WHERE id = ?;
-          ''',
+          'UPDATE vouchers SET deleted_at = ?, deleted_by = ?, delete_reason = ?, updated_at = ? WHERE id = ?;',
+          [nowIso, _activeProfileName, reason, nowIso, v.id],
+        );
+      }
+      if (unit.isBill) {
+        db.execute(
+          'UPDATE invoices SET deleted_at = ?, deleted_by = ?, delete_reason = ?, updated_at = ? WHERE id = ?;',
           [nowIso, _activeProfileName, reason, nowIso, existing.invoiceId],
         );
-        db.execute(
-          '''
-          UPDATE vouchers SET deleted_at = ?, deleted_by = ?, delete_reason = ?, updated_at = ?
-          WHERE invoice_id = ?;
-          ''',
-          [nowIso, _activeProfileName, reason, nowIso, existing.invoiceId],
-        );
-      } else {
-        db.execute(
-          '''
-          UPDATE vouchers SET deleted_at = ?, deleted_by = ?, delete_reason = ?, updated_at = ?
-          WHERE id = ?;
-          ''',
-          [nowIso, _activeProfileName, reason, nowIso, id],
-        );
+      } else if ((existing.invoiceId ?? '').isNotEmpty) {
+        _refreshInvoicePaid(existing.invoiceId!);
       }
 
       recordAuditEvent(
@@ -2184,75 +2358,84 @@ class LedgerDatabase {
         entityType: 'voucher',
         entityId: id,
         oldValues: {'amountPaise': existing.amount.paise, 'deletedAt': null},
-        newValues: {'deletedAt': nowIso, 'reason': reason},
+        newValues: {
+          'deletedAt': nowIso,
+          'reason': reason,
+          if (affected.length > 1) 'withEntries': [for (final v in affected) v.voucherNo],
+        },
       );
     });
   }
 
-  /// Restores a soft-deleted voucher (and linked invoice) from the Recycle Bin (§3.2).
+  /// Brings an entry back from the Recycle Bin (§3.2). A bill brings back the payments that were
+  /// deleted with it, not ones deleted separately.
   void restoreLedgerEntry(String id) {
     _runInTransaction(() {
-      final rows = db.select(
-        'SELECT * FROM vouchers WHERE id = ? AND deleted_at IS NOT NULL;',
-        [id],
-      );
-      if (rows.isEmpty) return;
-      final existing = LedgerEntry.fromRow(rows.first);
-      _assertDateNotLocked(existing.entryDate);
+      final existing = _binnedEntry(id);
+      final unit = _unitOf(existing);
+      if (!unit.isBill && (existing.invoiceId ?? '').isNotEmpty) {
+        final bill = db.select(
+          'SELECT invoice_no FROM invoices WHERE id = ? AND deleted_at IS NOT NULL;',
+          [existing.invoiceId],
+        );
+        if (bill.isNotEmpty) {
+          throw FinancialIntegrityException(
+            'This payment belongs to ${bill.first['invoice_no']}, which is also in the Recycle Bin. Restore the bill first.',
+          );
+        }
+      }
+      final affected = unit.entries.where((v) => v.deletedAt == existing.deletedAt).toList();
+      for (final v in affected) {
+        _assertDateNotLocked(v.entryDate);
+      }
 
       final nowIso = DateTime.now().toIso8601String();
-      if (existing.invoiceId != null && existing.invoiceId!.isNotEmpty) {
+      for (final v in affected) {
+        db.execute(
+          'UPDATE vouchers SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL, updated_at = ? WHERE id = ?;',
+          [nowIso, v.id],
+        );
+      }
+      if (unit.isBill) {
         db.execute(
           'UPDATE invoices SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL, updated_at = ? WHERE id = ?;',
           [nowIso, existing.invoiceId],
         );
-        db.execute(
-          'UPDATE vouchers SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL, updated_at = ? WHERE invoice_id = ?;',
-          [nowIso, existing.invoiceId],
-        );
-      } else {
-        db.execute(
-          'UPDATE vouchers SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL, updated_at = ? WHERE id = ?;',
-          [nowIso, id],
-        );
       }
+      if ((existing.invoiceId ?? '').isNotEmpty) _refreshInvoicePaid(existing.invoiceId!);
 
       recordAuditEvent(
         eventType: 'ENTRY_RESTORED',
         summary: 'Restored ${existing.voucherNo} (${existing.amount.format()}) from Recycle Bin',
         entityType: 'voucher',
         entityId: id,
+        oldValues: {'deletedAt': existing.deletedAt?.toIso8601String()},
+        newValues: {
+          'deletedAt': null,
+          if (affected.length > 1) 'withEntries': [for (final v in affected) v.voucherNo],
+        },
       );
     });
   }
 
-  /// Hard-purges an already soft-deleted voucher from the Recycle Bin, leaving a permanent audit row (§3.2).
+  /// Removes an entry in the Recycle Bin for good, with its lines and photos. Its history and an
+  /// audit row stay (§3.2). Refused while the entry's date is locked.
   void purgeFromRecycleBin(String id) {
     _runInTransaction(() {
-      final rows = db.select(
-        'SELECT * FROM vouchers WHERE id = ? AND deleted_at IS NOT NULL;',
-        [id],
-      );
-      if (rows.isEmpty) {
-        throw const FinancialIntegrityException(
-          'Only soft-deleted entries in the Recycle Bin can be permanently purged.',
-        );
+      final existing = _binnedEntry(id);
+      final unit = _unitOf(existing);
+      for (final v in unit.entries) {
+        _assertDateNotLocked(v.entryDate);
       }
-      final existing = LedgerEntry.fromRow(rows.first);
-      if (existing.invoiceId != null && existing.invoiceId!.isNotEmpty) {
-        final linked = db.select(
-          'SELECT id FROM vouchers WHERE invoice_id = ?;',
-          [existing.invoiceId],
-        );
-        for (final r in linked) {
-          db.execute('DELETE FROM journal_lines WHERE voucher_id = ?;', [r['id']]);
-        }
-        db.execute('DELETE FROM vouchers WHERE invoice_id = ?;', [existing.invoiceId]);
+      for (final v in unit.entries) {
+        _ensureBaselineVoucherVersion(v);
+        db.execute('DELETE FROM entry_attachments WHERE voucher_id = ?;', [v.id]);
+        db.execute('DELETE FROM journal_lines WHERE voucher_id = ?;', [v.id]);
+        db.execute('DELETE FROM vouchers WHERE id = ?;', [v.id]);
+      }
+      if (unit.isBill) {
         db.execute('DELETE FROM invoice_items WHERE invoice_id = ?;', [existing.invoiceId]);
         db.execute('DELETE FROM invoices WHERE id = ?;', [existing.invoiceId]);
-      } else {
-        db.execute('DELETE FROM journal_lines WHERE voucher_id = ?;', [id]);
-        db.execute('DELETE FROM vouchers WHERE id = ?;', [id]);
       }
 
       recordAuditEvent(
@@ -2260,6 +2443,9 @@ class LedgerDatabase {
         summary: 'Permanently purged ${existing.voucherNo} (${existing.amount.format()}) from Recycle Bin',
         entityType: 'voucher',
         entityId: id,
+        oldValues: {
+          for (final v in unit.entries) v.voucherNo: v.amount.paise,
+        },
       );
     });
   }
@@ -2460,7 +2646,7 @@ class LedgerDatabase {
         ta.name AS to_account_name,
         COALESCE(jl.party_dr, 0) AS party_dr,
         COALESCE(jl.party_cr, 0) AS party_cr,
-        (SELECT COUNT(*) FROM entry_attachments ea WHERE ea.voucher_id = v.id) AS attachment_count
+        (SELECT COUNT(*) FROM entry_attachments ea WHERE ea.voucher_id = v.id AND ea.deleted_at IS NULL) AS attachment_count
       FROM vouchers v
       LEFT JOIN parties p ON p.id = v.party_id
       LEFT JOIN accounts a ON a.id = v.account_id
@@ -2566,7 +2752,7 @@ class LedgerDatabase {
         p.name AS party_name,
         a.name AS account_name,
         ta.name AS to_account_name,
-        (SELECT COUNT(*) FROM entry_attachments ea WHERE ea.voucher_id = v.id) AS attachment_count
+        (SELECT COUNT(*) FROM entry_attachments ea WHERE ea.voucher_id = v.id AND ea.deleted_at IS NULL) AS attachment_count
       FROM vouchers v
       LEFT JOIN parties p ON p.id = v.party_id
       LEFT JOIN accounts a ON a.id = v.account_id
@@ -2627,6 +2813,7 @@ class LedgerDatabase {
     String notes = '',
     String? customInvoiceNo,
     String? sourceDocId,
+    String? branchId,
     String? idempotencyKey,
   }) {
     if (items.isEmpty) {
@@ -2746,6 +2933,10 @@ class LedgerDatabase {
         );
       }
 
+      if ((branchId ?? '').isNotEmpty) {
+        db.execute('UPDATE invoices SET branch_id = ? WHERE id = ?;', [branchId, invoiceId]);
+      }
+
       if (!invoiceType.isNonPostingDoc && ledgerEntryId != null) {
         final isSaleSide = invoiceType == VoucherType.saleInvoice ||
             invoiceType == VoucherType.purchaseReturn;
@@ -2859,6 +3050,10 @@ class LedgerDatabase {
         }
       }
 
+      if ((branchId ?? '').isNotEmpty) {
+        db.execute('UPDATE vouchers SET branch_id = ? WHERE invoice_id = ?;', [branchId, invoiceId]);
+      }
+
       recordAuditEvent(
         eventType: 'INVOICE_CREATED',
         summary: '${invoiceType.label} $invoiceNo · ${roundedGrand.format(symbol: profile.currencySymbol)} (${gstApplied ? "GST" : "Non-GST"})',
@@ -2873,28 +3068,35 @@ class LedgerDatabase {
   void cancelInvoice(String invoiceId, {required String reason}) {
     _runInTransaction(() {
       final inv = getInvoiceById(invoiceId);
-      if (inv == null) return;
+      if (inv == null) throw const FinancialIntegrityException('That bill no longer exists.');
+      if (inv.isCancelled) {
+        throw FinancialIntegrityException('${inv.invoiceNo} is already cancelled.');
+      }
       _assertDateNotLocked(inv.invoiceDate);
-      final nowIso = DateTime.now().toIso8601String();
+      final linked = db
+          .select(
+            "SELECT * FROM vouchers WHERE invoice_id = ? AND deleted_at IS NULL AND status != 'cancelled';",
+            [invoiceId],
+          )
+          .map(LedgerEntry.fromRow)
+          .toList();
+      for (final v in linked) {
+        _assertDateNotLocked(v.entryDate);
+      }
       db.execute(
-        '''
-        UPDATE invoices SET status = 'cancelled', cancel_reason = ?, updated_at = ?
-        WHERE id = ?;
-        ''',
-        [reason.trim(), nowIso, invoiceId],
+        "UPDATE invoices SET status = 'cancelled', cancel_reason = ?, updated_at = ? WHERE id = ?;",
+        [reason.trim(), DateTime.now().toIso8601String(), invoiceId],
       );
-      db.execute(
-        '''
-        UPDATE vouchers SET status = 'cancelled', updated_at = ?
-        WHERE invoice_id = ?;
-        ''',
-        [nowIso, invoiceId],
-      );
+      for (final v in linked) {
+        _cancelVoucher(v, reason: 'Bill ${inv.invoiceNo} cancelled: ${reason.trim()}');
+      }
       recordAuditEvent(
         eventType: 'INVOICE_CANCELLED',
         summary: 'Cancelled ${inv.invoiceNo} (number retained): ${reason.trim()}',
         entityType: 'invoice',
         entityId: invoiceId,
+        oldValues: {'status': inv.status.value},
+        newValues: {'status': 'cancelled', 'reason': reason.trim()},
       );
     });
   }
@@ -3506,7 +3708,7 @@ class LedgerDatabase {
 
   List<AuditLogEntry> getAuditLogs({int limit = 100}) {
     final rows = db.select(
-      'SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT ?;',
+      'SELECT * FROM audit_logs ORDER BY rowid DESC LIMIT ?;',
       [limit],
     );
     return rows.map(AuditLogEntry.fromRow).toList();

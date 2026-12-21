@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../core/database/ledger_database.dart';
 import '../../core/models/ledger_entry.dart';
-import '../../core/models/money.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
 import '../theme/app_theme.dart';
@@ -35,10 +33,7 @@ class _EntryDetailSheetState extends State<EntryDetailSheet> {
     final versions = ctrl.getEntityVersions('voucher', entry.id);
     final journalLines = ctrl.getJournalLinesForVoucher(entry.id);
 
-    String fmt(Money v) => v.format(
-          symbol: ctrl.profile.currencySymbol,
-          indianGrouping: ctrl.profile.indianNumbering,
-        );
+    final fmt = ctrl.formatMoney;
 
     final accent = entry.isDebit ? c.debit : c.credit;
 
@@ -298,7 +293,7 @@ class _EntryDetailSheetState extends State<EntryDetailSheet> {
             spacing: 8,
             runSpacing: 8,
             children: [
-              if (invoice != null)
+              if (invoice != null && ctrl.canExport)
                 FilledButton.icon(
                   onPressed: () async {
                     try {
@@ -314,7 +309,7 @@ class _EntryDetailSheetState extends State<EntryDetailSheet> {
                   icon: const Icon(LucideIcons.fileText, size: 16),
                   label: const Text('Invoice PDF'),
                 ),
-              if (invoice == null && !entry.isCancelled)
+              if (invoice == null && !entry.isCancelled && ctrl.canEdit)
                 OutlinedButton.icon(
                   onPressed: () async {
                     Navigator.of(context).pop();
@@ -326,7 +321,7 @@ class _EntryDetailSheetState extends State<EntryDetailSheet> {
                   icon: const Icon(LucideIcons.pencil, size: 15),
                   label: const Text('Edit'),
                 ),
-              if (invoice != null && !invoice.isCancelled)
+              if (invoice != null && !invoice.isCancelled && ctrl.canDelete)
                 OutlinedButton.icon(
                   onPressed: () async {
                     final reasonCtrl = TextEditingController();
@@ -377,9 +372,9 @@ class _EntryDetailSheetState extends State<EntryDetailSheet> {
                             '${invoice.invoiceNo} marked CANCELLED.',
                           );
                         }
-                      } on PeriodLockedException catch (e) {
+                      } catch (e) {
                         if (context.mounted) {
-                          showSmrtSnack(context, e.message, isError: true);
+                          showSmrtSnack(context, '$e', isError: true);
                         }
                       }
                     }
@@ -387,7 +382,7 @@ class _EntryDetailSheetState extends State<EntryDetailSheet> {
                   icon: const Icon(LucideIcons.ban, size: 15),
                   label: const Text('Cancel Bill'),
                 ),
-              OutlinedButton.icon(
+              if (ctrl.canDelete) OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
                   foregroundColor: c.debit,
                   side: BorderSide(color: c.debit.withValues(alpha: 0.45)),
@@ -423,9 +418,9 @@ class _EntryDetailSheetState extends State<EntryDetailSheet> {
                           '${entry.voucherNo} moved to Recycle Bin.',
                         );
                       }
-                    } on PeriodLockedException catch (e) {
+                    } catch (e) {
                       if (context.mounted) {
-                        showSmrtSnack(context, e.message, isError: true);
+                        showSmrtSnack(context, '$e', isError: true);
                       }
                     }
                   }

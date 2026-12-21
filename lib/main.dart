@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'core/state/ledger_controller.dart';
 import 'ui/screens/app_shell.dart';
+import 'ui/screens/profile_gate_screen.dart';
 import 'ui/screens/vault_gate_screen.dart';
 import 'ui/theme/app_theme.dart';
 
@@ -25,15 +26,31 @@ class SmrtLedgerApp extends StatefulWidget {
 class _SmrtLedgerAppState extends State<SmrtLedgerApp>
     with WidgetsBindingObserver {
   DateTime? _pausedAt;
+  final _navigator = GlobalKey<NavigatorState>();
+  late bool _wasOpen = _isOpen;
+
+  bool get _isOpen =>
+      widget.controller.isUnlocked && !widget.controller.needsProfileChoice;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.controller.addListener(_closeSheetsOnLock);
+  }
+
+  /// Sheets and dialogs sit above the home screen, so locking has to close them too.
+  void _closeSheetsOnLock() {
+    final open = _isOpen;
+    if (_wasOpen && !open) {
+      _navigator.currentState?.popUntil((route) => route.isFirst);
+    }
+    _wasOpen = open;
   }
 
   @override
   void dispose() {
+    widget.controller.removeListener(_closeSheetsOnLock);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -64,15 +81,18 @@ class _SmrtLedgerAppState extends State<SmrtLedgerApp>
         builder: (context, _) {
           return MaterialApp(
             title: 'SMRT Ledger',
+            navigatorKey: _navigator,
             debugShowCheckedModeBanner: false,
             theme: SmrtTheme.build(Brightness.light),
             darkTheme: SmrtTheme.build(Brightness.dark),
             themeMode: widget.controller.themeMode,
             home: AnimatedSwitcher(
               duration: const Duration(milliseconds: 240),
-              child: widget.controller.isUnlocked
-                  ? const AppShell(key: ValueKey('app_shell'))
-                  : const VaultGateScreen(key: ValueKey('vault_gate')),
+              child: !widget.controller.isUnlocked
+                  ? const VaultGateScreen(key: ValueKey('vault_gate'))
+                  : widget.controller.needsProfileChoice
+                      ? const ProfileGateScreen(key: ValueKey('profile_gate'))
+                      : const AppShell(key: ValueKey('app_shell')),
             ),
           );
         },

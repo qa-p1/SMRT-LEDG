@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../core/models/money.dart';
 import '../../core/models/report_models.dart';
 import '../theme/app_theme.dart';
 
@@ -27,24 +28,17 @@ class SmrtSurface extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final radius = borderRadius ?? BorderRadius.circular(14);
-    final box = Container(
-      decoration: BoxDecoration(
-        color: color ?? c.surface,
-        borderRadius: radius,
-        border: Border.all(color: c.border, width: 1),
-      ),
-      child: Padding(padding: padding, child: child),
-    );
-
-    if (onTap == null) return box;
+    final content = Padding(padding: padding, child: child);
+    // A Material, so that the ink of buttons and list rows inside it is drawn on top of its colour.
     return Material(
-      color: Colors.transparent,
-      borderRadius: radius,
-      child: InkWell(
-        onTap: onTap,
+      color: color ?? c.surface,
+      shape: RoundedRectangleBorder(
         borderRadius: radius,
-        child: box,
+        side: BorderSide(color: c.border),
       ),
+      child: onTap == null
+          ? content
+          : InkWell(onTap: onTap, borderRadius: radius, child: content),
     );
   }
 }
@@ -109,16 +103,20 @@ class MetricCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 12),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              value,
-              style: SmrtTheme.numeric(
-                size: 22,
-                weight: FontWeight.w700,
-                color: accentColor ?? c.inkPrimary,
-                letterSpacing: -0.6,
+          // Fixed height, so cards side by side line up when a long amount is scaled down.
+          SizedBox(
+            height: 28,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                value,
+                style: SmrtTheme.numeric(
+                  size: 22,
+                  weight: FontWeight.w700,
+                  color: accentColor ?? c.inkPrimary,
+                  letterSpacing: -0.6,
+                ),
               ),
             ),
           ),
@@ -417,17 +415,47 @@ class EmptyStateView extends StatelessWidget {
   }
 }
 
+/// Shown in place of something the profile in use may not see.
+class RestrictedView extends StatelessWidget {
+  final String what;
+  const RestrictedView({super.key, required this.what});
+
+  @override
+  Widget build(BuildContext context) => EmptyStateView(
+        icon: LucideIcons.lockKeyhole,
+        title: '$what hidden',
+        description:
+            'This profile does not have permission to see this. An owner can change that under Vault → Profiles.',
+      );
+}
+
+/// Runs [action] and tells the user how it went: [success], or else the text it returned, or the
+/// reason it failed. Returns whether it worked.
+Future<bool> runWithFeedback(
+  BuildContext context,
+  Future<Object?> Function() action, {
+  String? success,
+}) async {
+  try {
+    final result = await action();
+    final message = success ?? (result is String ? result : null);
+    if (message != null && context.mounted) showSmrtSnack(context, message);
+    return true;
+  } catch (e) {
+    if (context.mounted) showSmrtSnack(context, '$e', isError: true);
+    return false;
+  }
+}
+
 /// Clean custom-painted 6-month Cashflow Bar Chart (Inflow vs Outflow, integer paise).
 class CashflowBarChart extends StatelessWidget {
   final List<MonthlyCashflowPoint> points;
-  final String currencySymbol;
-  final bool indianGrouping;
+  final String Function(Money) formatAmount;
 
   const CashflowBarChart({
     super.key,
     required this.points,
-    required this.currencySymbol,
-    required this.indianGrouping,
+    required this.formatAmount,
   });
 
   @override
@@ -441,10 +469,11 @@ class CashflowBarChart extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
+        Wrap(
+          spacing: 16,
+          runSpacing: 6,
           children: [
             _legendDot(c.credit, 'Inflow (Got / Cash In)'),
-            const SizedBox(width: 16),
             _legendDot(c.debit, 'Outflow (Gave / Cash Out)'),
           ],
         ),
@@ -459,7 +488,7 @@ class CashflowBarChart extends StatelessWidget {
               return Expanded(
                 child: Tooltip(
                   message:
-                      '${p.monthLabel} ${p.year}\nIn: ${p.inflow.format(symbol: currencySymbol, indianGrouping: indianGrouping)}\nOut: ${p.outflow.format(symbol: currencySymbol, indianGrouping: indianGrouping)}',
+                      '${p.monthLabel} ${p.year}\nIn: ${formatAmount(p.inflow)}\nOut: ${formatAmount(p.outflow)}',
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: [

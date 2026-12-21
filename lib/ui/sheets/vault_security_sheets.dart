@@ -819,7 +819,7 @@ class _ChangePasswordSheetState extends State<ChangePasswordSheet> {
                 style: Theme.of(context).textTheme.headlineSmall),
             const SizedBox(height: 4),
             Text(
-              'Re-wraps your 256-bit DEK slot using fresh Argon2id salt without re-encrypting the SQLite payload.',
+              'The old password stops working. Your entries and recovery key stay the same.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 16),
@@ -915,20 +915,30 @@ class _PaymentAccountSheetState extends State<PaymentAccountSheet> {
     super.dispose();
   }
 
+  bool _hidesOpening(LedgerController ctrl) =>
+      widget.existing != null && !ctrl.canViewBalances;
+
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
-    await LedgerScope.of(context).savePaymentAccount(
-      id: widget.existing?.id,
-      name: _nameCtrl.text.trim(),
-      accountType: _type,
-      accountNumber: _acctNoCtrl.text.trim(),
-      ifscCode: _ifscCtrl.text.trim(),
-      upiId: _upiCtrl.text.trim(),
-      overdraftLimit: Money.tryParse(_odCtrl.text.trim()) ?? Money.zero,
-      openingBalance: Money.tryParse(_openingCtrl.text.trim()) ?? Money.zero,
-      isDefault: widget.existing?.isDefault ?? false,
+    final ctrl = LedgerScope.of(context);
+    final saved = await runWithFeedback(
+      context,
+      () => ctrl.savePaymentAccount(
+        id: widget.existing?.id,
+        name: _nameCtrl.text.trim(),
+        accountType: _type,
+        accountNumber: _acctNoCtrl.text.trim(),
+        ifscCode: _ifscCtrl.text.trim(),
+        upiId: _upiCtrl.text.trim(),
+        overdraftLimit: Money.tryParse(_odCtrl.text.trim()) ?? Money.zero,
+        // Null keeps the stored amount, which this profile may not be allowed to see.
+        openingBalance: _hidesOpening(ctrl)
+            ? null
+            : Money.tryParse(_openingCtrl.text.trim()) ?? Money.zero,
+        isDefault: widget.existing?.isDefault ?? false,
+      ),
     );
-    if (mounted) Navigator.of(context).pop(true);
+    if (saved && mounted) Navigator.of(context).pop(true);
   }
 
   @override
@@ -964,13 +974,15 @@ class _PaymentAccountSheetState extends State<PaymentAccountSheet> {
               validator: (v) =>
                   (v == null || v.trim().isEmpty) ? 'Name is required' : null,
             ),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _openingCtrl,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true, signed: true),
-              decoration: const InputDecoration(labelText: 'Opening Balance (₹)'),
-            ),
+            if (!_hidesOpening(LedgerScope.of(context))) ...[
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _openingCtrl,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true, signed: true),
+                decoration: const InputDecoration(labelText: 'Opening Balance (₹)'),
+              ),
+            ],
             if (_type == AccountType.bank) ...[
               const SizedBox(height: 12),
               Row(
@@ -1057,6 +1069,7 @@ class _PaymentReminderSheetState extends State<PaymentReminderSheet> {
           SizedBox(
             width: double.infinity,
             child: SegmentedButton<ReminderLanguage>(
+              showSelectedIcon: false,
               segments: ReminderLanguage.values
                   .map((l) => ButtonSegment(value: l, label: Text(l.label)))
                   .toList(),

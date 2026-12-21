@@ -34,17 +34,8 @@ class OverviewScreen extends StatelessWidget {
     final profile = ctrl.profile;
     final isWide = MediaQuery.sizeOf(context).width >= 960;
 
-    String fmt(Money v) {
-      if (ctrl.privacyMode) return '${profile.currencySymbol} ••••••';
-      return v.format(
-        symbol: profile.currencySymbol,
-        indianGrouping: profile.indianNumbering,
-      );
-    }
-
-    if (stats == null) {
-      return const Center(child: CircularProgressIndicator());
-    }
+    final fmt = ctrl.formatMoney;
+    final bal = ctrl.formatBalance;
 
     return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
@@ -62,6 +53,7 @@ class OverviewScreen extends StatelessWidget {
               _buildHeroBar(context, ctrl),
               const SizedBox(height: 18),
 
+              if (stats != null) ...[
               LayoutBuilder(
                 builder: (context, constraints) {
                   final cols = constraints.maxWidth >= 820 ? 4 : 2;
@@ -74,8 +66,8 @@ class OverviewScreen extends StatelessWidget {
                       SizedBox(
                         width: tileW,
                         child: MetricCard(
-                          label: 'To Collect (Receivable)',
-                          value: fmt(stats.totalReceivable),
+                          label: 'To Collect',
+                          value: bal(stats.totalReceivable),
                           subtitle:
                               'From ${stats.receivablePartyCount} ${stats.receivablePartyCount == 1 ? "party" : "parties"}',
                           icon: LucideIcons.arrowDownLeft,
@@ -87,8 +79,8 @@ class OverviewScreen extends StatelessWidget {
                       SizedBox(
                         width: tileW,
                         child: MetricCard(
-                          label: 'To Pay (Payable)',
-                          value: fmt(stats.totalPayable),
+                          label: 'To Pay',
+                          value: bal(stats.totalPayable),
                           subtitle:
                               'To ${stats.payablePartyCount} ${stats.payablePartyCount == 1 ? "party" : "parties"}',
                           icon: LucideIcons.arrowUpRight,
@@ -100,8 +92,8 @@ class OverviewScreen extends StatelessWidget {
                       SizedBox(
                         width: tileW,
                         child: MetricCard(
-                          label: 'Cash & Bank Balance',
-                          value: fmt(stats.totalCashAndBank),
+                          label: 'Cash & Bank',
+                          value: bal(stats.totalCashAndBank),
                           subtitle: '${ctrl.accounts.length} active accounts',
                           icon: LucideIcons.landmark,
                           accentColor: c.brand,
@@ -112,8 +104,8 @@ class OverviewScreen extends StatelessWidget {
                       SizedBox(
                         width: tileW,
                         child: MetricCard(
-                          label: 'Net Party Position',
-                          value: fmt(stats.netPosition.abs()),
+                          label: 'Net Position',
+                          value: bal(stats.netPosition.abs()),
                           subtitle: !stats.netPosition.isNegative
                               ? 'Net Receivable · FY ${profile.financialYear}'
                               : 'Net Payable · FY ${profile.financialYear}',
@@ -132,10 +124,15 @@ class OverviewScreen extends StatelessWidget {
               ),
               const SizedBox(height: 18),
 
-              _buildQuickActions(context, ctrl),
-              const SizedBox(height: 22),
+              ],
+              if (ctrl.canCreate) ...[
+                _buildQuickActions(context, ctrl),
+                const SizedBox(height: 22),
+              ],
 
-              if (isWide)
+              if (stats == null)
+                _buildRecentActivityCard(context, ctrl, fmt)
+              else if (isWide)
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -143,7 +140,7 @@ class OverviewScreen extends StatelessWidget {
                       flex: 6,
                       child: Column(
                         children: [
-                          _buildCashflowCard(context, ctrl, stats, fmt),
+                          _buildCashflowCard(context, ctrl, stats, bal),
                           const SizedBox(height: 16),
                           _buildRecentActivityCard(context, ctrl, fmt),
                         ],
@@ -161,7 +158,7 @@ class OverviewScreen extends StatelessWidget {
                           _buildOverdueRemindersCard(
                               context, stats.overdueParties, fmt),
                           const SizedBox(height: 16),
-                          _buildAccountsSnapshot(context, ctrl, fmt),
+                          _buildAccountsSnapshot(context, ctrl, bal),
                         ],
                       ),
                     ),
@@ -176,9 +173,9 @@ class OverviewScreen extends StatelessWidget {
                   _buildOverdueRemindersCard(context, stats.overdueParties, fmt),
                   const SizedBox(height: 14),
                 ],
-                _buildCashflowCard(context, ctrl, stats, fmt),
+                _buildCashflowCard(context, ctrl, stats, bal),
                 const SizedBox(height: 14),
-                _buildAccountsSnapshot(context, ctrl, fmt),
+                _buildAccountsSnapshot(context, ctrl, bal),
                 const SizedBox(height: 14),
                 _buildRecentActivityCard(context, ctrl, fmt),
               ],
@@ -251,16 +248,15 @@ class OverviewScreen extends StatelessWidget {
         if (!context.isMobile)
           Row(
             children: [
-              OutlinedButton.icon(
-                onPressed: () async {
-                  final msg = await ctrl.exportEncryptedVaultCopy();
-                  if (context.mounted) showSmrtSnack(context, msg);
-                },
-                icon: const Icon(LucideIcons.download, size: 15),
-                label: const Text('Backup .smrtledg'),
-              ),
-              const SizedBox(width: 8),
-              FilledButton.icon(
+              if (ctrl.canExport) ...[
+                OutlinedButton.icon(
+                  onPressed: () => runWithFeedback(context, ctrl.exportEncryptedVaultCopy),
+                  icon: const Icon(LucideIcons.download, size: 15),
+                  label: const Text('Backup .smrtledg'),
+                ),
+                const SizedBox(width: 8),
+              ],
+              if (ctrl.canCreate) FilledButton.icon(
                 onPressed: () => showSmrtSheet(
                   context: context,
                   maxDialogWidth: 680,
@@ -440,8 +436,7 @@ class OverviewScreen extends StatelessWidget {
           const SizedBox(height: 14),
           CashflowBarChart(
             points: stats.cashflowHistory,
-            currencySymbol: ctrl.profile.currencySymbol,
-            indianGrouping: ctrl.profile.indianNumbering,
+            formatAmount: fmt,
           ),
           const SizedBox(height: 14),
           Divider(color: c.border),
@@ -777,7 +772,7 @@ class OverviewScreen extends StatelessWidget {
               title: 'No ledger entries yet',
               description:
                   'Record your first You Gave / You Got entry or create a Sale Bill.',
-              actionLabel: 'Add First Entry',
+              actionLabel: ctrl.canCreate ? 'Add First Entry' : null,
               onAction: () => showSmrtSheet(
                 context: context,
                 builder: (_) => const QuickEntrySheet(),

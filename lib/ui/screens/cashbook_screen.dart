@@ -78,13 +78,8 @@ class _CashbookScreenState extends State<CashbookScreen> {
     final totalLiquid = accounts.fold(Money.zero, (s, a) => s + a.currentBalance);
     final netFlow = periodIn - periodOut;
 
-    String fmt(Money v) {
-      if (ctrl.privacyMode) return '${ctrl.profile.currencySymbol} ••••••';
-      return v.format(
-        symbol: ctrl.profile.currencySymbol,
-        indianGrouping: ctrl.profile.indianNumbering,
-      );
-    }
+    final fmt = ctrl.formatMoney;
+    final bal = ctrl.formatBalance;
 
     return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
@@ -109,13 +104,13 @@ class _CashbookScreenState extends State<CashbookScreen> {
                         Text('Cashbook & Bank Register',
                             style: Theme.of(context).textTheme.headlineMedium),
                         Text(
-                          'Combined Balance: ${fmt(totalLiquid)} across ${accounts.length} accounts',
+                          'Combined Balance: ${bal(totalLiquid)} across ${accounts.length} accounts',
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],
                     ),
                   ),
-                  OutlinedButton.icon(
+                  if (ctrl.canEdit) OutlinedButton.icon(
                     onPressed: () => showSmrtSheet(
                       context: context,
                       builder: (_) => const PaymentAccountSheet(),
@@ -141,7 +136,7 @@ class _CashbookScreenState extends State<CashbookScreen> {
                         context,
                         title: 'All Accounts',
                         subtitle: '${accounts.length} Cash & Bank',
-                        balance: fmt(totalLiquid),
+                        balance: bal(totalLiquid),
                         icon: LucideIcons.layers,
                         selected: sel,
                         onTap: () => setState(() => _selectedAccountId = null),
@@ -153,7 +148,7 @@ class _CashbookScreenState extends State<CashbookScreen> {
                       context,
                       title: acct.name,
                       subtitle: acct.accountType.label,
-                      balance: fmt(acct.currentBalance),
+                      balance: bal(acct.currentBalance),
                       icon: acct.accountType == AccountType.cash ||
                               acct.accountType == AccountType.pettyCash
                           ? LucideIcons.banknote
@@ -162,10 +157,12 @@ class _CashbookScreenState extends State<CashbookScreen> {
                               : LucideIcons.landmark,
                       selected: sel,
                       onTap: () => setState(() => _selectedAccountId = acct.id),
-                      onLongPress: () => showSmrtSheet(
-                        context: context,
-                        builder: (_) => PaymentAccountSheet(existing: acct),
-                      ),
+                      onLongPress: !ctrl.canEdit
+                          ? null
+                          : () => showSmrtSheet(
+                                context: context,
+                                builder: (_) => PaymentAccountSheet(existing: acct),
+                              ),
                     );
                   },
                 ),
@@ -173,11 +170,14 @@ class _CashbookScreenState extends State<CashbookScreen> {
               const SizedBox(height: 16),
 
               // Quick Cash In / Cash Out / Contra Bar
-              Row(
+              if (ctrl.canCreate) Row(
                 children: [
                   Expanded(
                     child: FilledButton.icon(
-                      style: FilledButton.styleFrom(backgroundColor: c.credit),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: c.credit,
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 14),
+                      ),
                       onPressed: () => showSmrtSheet(
                         context: context,
                         builder: (_) => const QuickEntrySheet(
@@ -191,7 +191,10 @@ class _CashbookScreenState extends State<CashbookScreen> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: FilledButton.icon(
-                      style: FilledButton.styleFrom(backgroundColor: c.debit),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: c.debit,
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 14),
+                      ),
                       onPressed: () => showSmrtSheet(
                         context: context,
                         builder: (_) => const QuickEntrySheet(
@@ -249,7 +252,7 @@ class _CashbookScreenState extends State<CashbookScreen> {
                               Text('TOTAL IN',
                                   style: Theme.of(context).textTheme.labelSmall),
                               const SizedBox(height: 2),
-                              Text(fmt(periodIn),
+                              Text(bal(periodIn),
                                   style: SmrtTheme.numeric(
                                       size: 16, color: c.credit)),
                             ],
@@ -262,7 +265,7 @@ class _CashbookScreenState extends State<CashbookScreen> {
                               Text('TOTAL OUT',
                                   style: Theme.of(context).textTheme.labelSmall),
                               const SizedBox(height: 2),
-                              Text(fmt(periodOut),
+                              Text(bal(periodOut),
                                   style: SmrtTheme.numeric(
                                       size: 16, color: c.debit)),
                             ],
@@ -276,7 +279,7 @@ class _CashbookScreenState extends State<CashbookScreen> {
                                   style: Theme.of(context).textTheme.labelSmall),
                               const SizedBox(height: 2),
                               Text(
-                                fmt(netFlow),
+                                bal(netFlow),
                                 style: SmrtTheme.numeric(
                                   size: 16,
                                   color: netFlow.paise >= 0 ? c.brand : c.debit,

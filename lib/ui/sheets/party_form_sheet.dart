@@ -106,6 +106,9 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
     super.dispose();
   }
 
+  bool _hidesOpening(LedgerController ctrl) =>
+      widget.existing != null && !ctrl.canViewBalances;
+
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _saving = true);
@@ -127,7 +130,8 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
         pan: _panCtrl.text.trim().toUpperCase(),
         udyamNo: _udyamCtrl.text.trim().toUpperCase(),
         isMsme: _udyamCtrl.text.trim().isNotEmpty,
-        openingBalance: signedOpen,
+        // Null keeps the stored amount, which this profile may not be allowed to see.
+        openingBalance: _hidesOpening(ctrl) ? null : signedOpen,
         creditLimit: Money.tryParse(_creditLimitCtrl.text.trim()) ?? Money.zero,
         creditDays: int.tryParse(_creditDaysCtrl.text.trim()) ?? 30,
         areaRoute: _routeCtrl.text.trim(),
@@ -184,6 +188,7 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
             SizedBox(
               width: double.infinity,
               child: SegmentedButton<PartyType>(
+                showSelectedIcon: false,
                 segments: const [
                   ButtonSegment(value: PartyType.customer, label: Text('Customer')),
                   ButtonSegment(value: PartyType.supplier, label: Text('Supplier')),
@@ -317,48 +322,51 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
             Text('OPENING BALANCE & CREDIT TERMS',
                 style: Theme.of(context).textTheme.labelSmall),
             const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  flex: 3,
-                  child: TextFormField(
-                    controller: _openingCtrl,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
-                    decoration: InputDecoration(
-                      labelText: 'Opening Balance (${ctrl.profile.currencySymbol})',
-                      hintText: '0.00',
+            if (!_hidesOpening(ctrl)) ...[
+              Row(
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: TextFormField(
+                      controller: _openingCtrl,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: InputDecoration(
+                        labelText: 'Opening Balance (${ctrl.profile.currencySymbol})',
+                        hintText: '0.00',
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  flex: 3,
-                  child: SegmentedButton<bool>(
-                    segments: [
-                      ButtonSegment(
-                        value: true,
-                        label: Text(
-                          'To Collect',
-                          style: TextStyle(fontSize: 12, color: c.credit),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 3,
+                    child: SegmentedButton<bool>(
+                      showSelectedIcon: false,
+                      segments: [
+                        ButtonSegment(
+                          value: true,
+                          label: Text(
+                            'To Collect',
+                            style: TextStyle(fontSize: 12, color: c.credit),
+                          ),
                         ),
-                      ),
-                      ButtonSegment(
-                        value: false,
-                        label: Text(
-                          'To Pay',
-                          style: TextStyle(fontSize: 12, color: c.debit),
+                        ButtonSegment(
+                          value: false,
+                          label: Text(
+                            'To Pay',
+                            style: TextStyle(fontSize: 12, color: c.debit),
+                          ),
                         ),
-                      ),
-                    ],
-                    selected: {_openingIsReceivable},
-                    onSelectionChanged: (s) =>
-                        setState(() => _openingIsReceivable = s.first),
+                      ],
+                      selected: {_openingIsReceivable},
+                      onSelectionChanged: (s) =>
+                          setState(() => _openingIsReceivable = s.first),
+                    ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
+                ],
+              ),
+              const SizedBox(height: 12),
+            ],
             Row(
               children: [
                 Expanded(

@@ -581,6 +581,7 @@ void main() {
       expect(ledger.getPartySummary(pId)!.netBalance, Money.rupees(1500));
 
       // Staff cannot unlock period; Owner with reason CAN unlock
+      ledger.changeOwnPin(currentPin: '', newPin: '4321');
       final staffId = ledger.saveProfile(name: 'Clerk', role: ProfileRole.staff);
       final staffProfile = ledger.getProfiles().firstWhere((p) => p.id == staffId);
       final ownerProfile = ledger.getProfiles().firstWhere((p) => p.role == ProfileRole.owner);

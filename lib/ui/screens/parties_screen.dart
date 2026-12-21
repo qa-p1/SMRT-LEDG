@@ -112,13 +112,8 @@ class _PartiesScreenState extends State<PartiesScreen> {
         .where((p) => p.isPayable)
         .fold(Money.zero, (s, p) => s + p.netBalance.abs());
 
-    String fmt(Money v) {
-      if (ctrl.privacyMode) return '${ctrl.profile.currencySymbol} ••••••';
-      return v.format(
-        symbol: ctrl.profile.currencySymbol,
-        indianGrouping: ctrl.profile.indianNumbering,
-      );
-    }
+    final fmt = ctrl.formatBalance;
+    final showBalances = ctrl.canViewBalances;
 
     if (isSplit &&
         filtered.isNotEmpty &&
@@ -133,6 +128,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
           child: Column(
             children: [
+              if (showBalances) ...[
               Row(
                 children: [
                   Expanded(
@@ -200,6 +196,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
               ),
               const SizedBox(height: 12),
 
+              ],
               Row(
                 children: [
                   Expanded(
@@ -236,27 +233,29 @@ class _PartiesScreenState extends State<PartiesScreen> {
                       ),
                       child: const Icon(LucideIcons.arrowUpDown, size: 17),
                     ),
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(
+                    itemBuilder: (_) => [
+                      const PopupMenuItem(
                         value: _PartySort.recent,
                         child: Text('Most Recent Activity'),
                       ),
-                      PopupMenuItem(
-                        value: _PartySort.highestReceivable,
-                        child: Text('Highest To Collect'),
-                      ),
-                      PopupMenuItem(
-                        value: _PartySort.highestPayable,
-                        child: Text('Highest To Pay'),
-                      ),
-                      PopupMenuItem(
+                      if (showBalances) ...const [
+                        PopupMenuItem(
+                          value: _PartySort.highestReceivable,
+                          child: Text('Highest To Collect'),
+                        ),
+                        PopupMenuItem(
+                          value: _PartySort.highestPayable,
+                          child: Text('Highest To Pay'),
+                        ),
+                      ],
+                      const PopupMenuItem(
                         value: _PartySort.nameAsc,
                         child: Text('Alphabetical (A–Z)'),
                       ),
                     ],
                   ),
                   const SizedBox(width: 6),
-                  IconButton.filled(
+                  if (ctrl.canCreate) IconButton.filled(
                     tooltip: 'Add New Party',
                     style: IconButton.styleFrom(
                       backgroundColor: c.brand,
@@ -287,10 +286,12 @@ class _PartiesScreenState extends State<PartiesScreen> {
                     _filterChip('All (${ctrl.parties.length})', _PartyFilter.all),
                     _filterChip('Customers', _PartyFilter.customers),
                     _filterChip('Suppliers', _PartyFilter.suppliers),
-                    _filterChip('To Collect', _PartyFilter.receivable),
-                    _filterChip('To Pay', _PartyFilter.payable),
-                    _filterChip('Overdue', _PartyFilter.overdue),
-                    _filterChip('Settled', _PartyFilter.settled),
+                    if (showBalances) ...[
+                      _filterChip('To Collect', _PartyFilter.receivable),
+                      _filterChip('To Pay', _PartyFilter.payable),
+                      _filterChip('Overdue', _PartyFilter.overdue),
+                      _filterChip('Settled', _PartyFilter.settled),
+                    ],
                   ],
                 ),
               ),
@@ -309,7 +310,8 @@ class _PartiesScreenState extends State<PartiesScreen> {
                   description: ctrl.parties.isEmpty
                       ? 'Add customers and suppliers to track Udhaar, payments, bills, and GST balances.'
                       : 'Try clearing your search or switching filter chips.',
-                  actionLabel: ctrl.parties.isEmpty ? 'Add First Party' : null,
+                  actionLabel:
+                      ctrl.parties.isEmpty && ctrl.canCreate ? 'Add First Party' : null,
                   onAction: ctrl.parties.isEmpty
                       ? () => showSmrtSheet(
                             context: context,
@@ -324,7 +326,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
                   itemBuilder: (context, idx) {
                     final s = filtered[idx];
                     final isSelected = isSplit && s.party.id == _selectedPartyId;
-                    return _partyCard(context, s, isSelected, isSplit, fmt);
+                    return _partyCard(context, s, isSelected, isSplit, fmt, showBalances);
                   },
                 ),
         ),
@@ -382,11 +384,13 @@ class _PartiesScreenState extends State<PartiesScreen> {
     bool isSelected,
     bool isSplit,
     String Function(Money) fmt,
+    bool showBalances,
   ) {
     final c = context.colors;
     final p = s.party;
-    final balColor =
-        s.isReceivable ? c.credit : (s.isPayable ? c.debit : c.inkMuted);
+    final balColor = !showBalances
+        ? c.inkMuted
+        : s.isReceivable ? c.credit : (s.isPayable ? c.debit : c.inkMuted);
 
     return Material(
       color: isSelected ? c.brandSoft.withValues(alpha: 0.65) : c.surface,
@@ -434,7 +438,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        if (s.hasOverdue)
+                        if (showBalances && s.hasOverdue)
                           Padding(
                             padding: const EdgeInsets.only(left: 4),
                             child: Icon(
@@ -465,7 +469,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
                 ),
               ),
               const SizedBox(width: 10),
-              Column(
+              if (showBalances) Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text(

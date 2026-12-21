@@ -276,6 +276,7 @@ class _InvoiceBuilderSheetState extends State<InvoiceBuilderSheet> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 SegmentedButton<VoucherType>(
+                  showSelectedIcon: false,
                   segments: const [
                     ButtonSegment(
                       value: VoucherType.saleInvoice,

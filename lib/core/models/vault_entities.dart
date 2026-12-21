@@ -36,6 +36,16 @@ class ProfilePermissions {
     this.restrictedVoucherTypes = const [],
   });
 
+  /// Nothing allowed. Used while nobody has been chosen.
+  static const none = ProfilePermissions(
+    canView: false,
+    canCreate: false,
+    canEdit: false,
+    canViewBalances: false,
+    canViewProfit: false,
+    canExport: false,
+  );
+
   static ProfilePermissions defaultsForRole(ProfileRole role) {
     switch (role) {
       case ProfileRole.owner:
