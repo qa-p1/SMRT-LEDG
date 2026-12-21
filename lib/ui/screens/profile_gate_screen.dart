@@ -6,6 +6,7 @@ import '../../core/models/vault_entities.dart';
 import '../../core/state/ledger_controller.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/save_status_banner.dart';
 
 /// Shown after a file is opened that more than one person uses, or that has an owner PIN. Nothing
 /// in the file is shown until someone picks their profile.
@@ -43,10 +44,10 @@ class _ProfileGateScreenState extends State<ProfileGateScreen> {
       await ctrl.switchProfile(profile, pin: _pinCtrl.text);
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
-    } finally {
-      _pinCtrl.clear();
-      if (mounted) setState(() => _busy = false);
     }
+    if (!mounted) return;
+    _pinCtrl.clear();
+    setState(() => _busy = false);
   }
 
   void _choose(LedgerController ctrl, VaultProfile profile) {
@@ -142,7 +143,7 @@ class _ProfileGateScreenState extends State<ProfileGateScreen> {
                       spacing: 8,
                       children: [
                         TextButton.icon(
-                          onPressed: _busy ? null : () => ctrl.lockVault(),
+                          onPressed: _busy ? null : () => lockWithCare(context),
                           icon: const Icon(LucideIcons.lock, size: 15),
                           label: const Text('Lock file'),
                         ),

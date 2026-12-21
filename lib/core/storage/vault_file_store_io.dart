@@ -89,7 +89,7 @@ Future<List<VaultFileRef>> listLocalVaults() async {
 
   // 1. Include device-local remembered external vaults (still accessible)
   for (final ref in recents.values) {
-    if (ref.platformHandle != null && ref.platformHandle!.isNotEmpty) {
+    if (ref.isInFileProvider) {
       result[ref.id] = ref;
     } else if (await File(ref.id).exists()) {
       final stat = await File(ref.id).stat();
@@ -142,8 +142,11 @@ Future<List<VaultFileRef>> listLocalVaults() async {
     }
   } catch (_) {}
 
-  final list = result.values.toList()
-    ..sort((a, b) => b.lastModified.compareTo(a.lastModified));
+  final unsaved = await _unsavedFileNames();
+  final list = [
+    for (final ref in result.values)
+      ref.copyWith(hasUnsavedCopy: unsaved.any((n) => n.startsWith(_unsavedPrefix(ref)))),
+  ]..sort((a, b) => b.lastModified.compareTo(a.lastModified));
   return list;
 }
 
@@ -189,173 +192,168 @@ Future<VaultFileRef> createVaultFile({
   return ref;
 }
 
-Future<Uint8List> readVaultBytes(VaultFileRef ref) async {
-  if (ref.platformHandle != null && ref.platformHandle!.isNotEmpty) {
-    if (Platform.isAndroid) {
-      final bytes = await _portableChannel.invokeMethod<Uint8List>(
-        'readUri',
-        {'uri': ref.platformHandle},
-      );
-      if (bytes == null) {
-        throw const FileSystemException('Could not read SAF vault URI.');
-      }
-      return bytes;
-    }
-    if (Platform.isIOS) {
-      final bytes = await _portableChannel.invokeMethod<Uint8List>(
-        'readBookmark',
-        {'bookmark': ref.platformHandle},
-      );
-      if (bytes == null) {
-        throw const FileSystemException('Could not read security-scoped bookmark.');
-      }
-      return bytes;
-    }
-  }
-  final file = File(ref.id);
-  if (!await file.exists()) {
-    throw const FileSystemException('Vault file could not be found on disk.');
-  }
-  return file.readAsBytes();
+/// Reads and replaces one file, wherever it lives.
+abstract interface class _FileAccess {
+  factory _FileAccess(VaultFileRef ref) => ref.isInFileProvider
+      ? _ProviderAccess(ref)
+      : _PathAccess(ref);
+
+  Future<Uint8List> read();
+
+  /// Returns the new platform handle, if the platform issued one.
+  Future<String?> write(Uint8List bytes);
 }
+
+/// A file at a path: desktop files, and vaults inside the app's own folder.
+class _PathAccess implements _FileAccess {
+  final VaultFileRef ref;
+  _PathAccess(this.ref);
+
+  @override
+  Future<Uint8List> read() async {
+    final file = File(ref.id);
+    if (!await file.exists() && !await _recoverInterruptedReplace(ref.id)) {
+      throw VaultMissingException(ref.fileName);
+    }
+    return file.readAsBytes();
+  }
+
+  @override
+  Future<String?> write(Uint8List bytes) async {
+    await atomicWriteFile(ref.id, bytes);
+    return null;
+  }
+}
+
+/// A file the user picked on a phone: an Android document URI or an iOS security-scoped bookmark.
+class _ProviderAccess implements _FileAccess {
+  final VaultFileRef ref;
+  _ProviderAccess(this.ref);
+
+  @override
+  Future<Uint8List> read() async {
+    try {
+      final bytes = await _portableChannel.invokeMethod<Uint8List>(
+        'readFile',
+        {'handle': ref.platformHandle},
+      );
+      if (bytes == null) throw FileSystemException('Could not read the file.', ref.fileName);
+      return bytes;
+    } on PlatformException catch (e) {
+      if (e.code == 'MISSING') throw VaultMissingException(ref.fileName);
+      if (e.code == 'DENIED') {
+        throw FileSystemException(
+          'This device no longer lets SMRT Ledger use this file. Open it again with "Open file"',
+          ref.fileName,
+        );
+      }
+      throw FileSystemException(e.message ?? 'Could not read the file', ref.fileName);
+    }
+  }
+
+  @override
+  Future<String?> write(Uint8List bytes) async {
+    try {
+      final res = await _portableChannel.invokeMapMethod<String, dynamic>(
+        'writeFile',
+        {'handle': ref.platformHandle, 'bytes': bytes},
+      );
+      return res?['handle'] as String?;
+    } on PlatformException catch (e) {
+      if (e.code == 'MISSING') throw VaultMissingException(ref.fileName);
+      throw FileSystemException(e.message ?? 'Could not write the file', ref.fileName);
+    }
+  }
+}
+
+Future<Uint8List> readVaultBytes(VaultFileRef ref) => _FileAccess(ref).read();
 
 Future<VaultFileRef> writeVaultBytes(
   VaultFileRef ref,
   Uint8List encryptedBytes, {
   String? updatedDisplayName,
-  int? expectedSizeBytes,
-  DateTime? expectedLastModified,
+  required String expectedDigest,
   bool forceOverwrite = false,
 }) async {
-  // 1. Native Android SAF URI write-back
-  if (ref.platformHandle != null && ref.platformHandle!.isNotEmpty && Platform.isAndroid) {
-    if (!forceOverwrite && expectedSizeBytes != null) {
-      try {
-        final stat = await _portableChannel.invokeMapMethod<String, dynamic>(
-          'statUri',
-          {'uri': ref.platformHandle},
-        );
-        if (stat != null) {
-          final diskSize = (stat['sizeBytes'] as num?)?.toInt() ?? expectedSizeBytes;
-          final diskModMs = (stat['lastModifiedMs'] as num?)?.toInt();
-          final diskMod = diskModMs != null
-              ? DateTime.fromMillisecondsSinceEpoch(diskModMs)
-              : ref.lastModified;
-          if (diskSize != expectedSizeBytes ||
-              (expectedLastModified != null &&
-                  diskMod.difference(expectedLastModified).inSeconds.abs() > 2)) {
-            throw VaultConflictException(
-              message: 'This vault file was modified outside SMRT Ledger.',
-              diskSizeBytes: diskSize,
-              diskModifiedAt: diskMod,
-            );
-          }
-        }
-      } catch (e) {
-        if (e is VaultConflictException) rethrow;
-      }
+  // The content is compared, not the size and date: dates are missing or wrong with some
+  // providers, and a sync service can touch a file without changing it.
+  Object? problem;
+  String? current;
+  var cutShortByUs = false;
+  try {
+    final bytes = await _FileAccess(ref).read();
+    current = vaultDigest(bytes);
+    if (current != expectedDigest && ref.isInFileProvider) {
+      cutShortByUs = (await readUnsavedCopy(ref))?.wasCutShortAs(bytes) ?? false;
     }
-    final res = await _portableChannel.invokeMapMethod<String, dynamic>(
-      'writeUri',
-      {'uri': ref.platformHandle, 'bytes': encryptedBytes},
-    );
-    final modMs = (res?['lastModifiedMs'] as num?)?.toInt();
-    final updated = ref.copyWith(
-      displayName: updatedDisplayName ?? ref.displayName,
-      sizeBytes: encryptedBytes.length,
-      lastModified: modMs != null
-          ? DateTime.fromMillisecondsSinceEpoch(modMs)
-          : DateTime.now(),
-      canWriteOriginal: true,
-    );
-    await rememberRecentVault(updated);
-    return updated;
+  } catch (e) {
+    problem = e;
   }
-
-  // 2. Native iOS Security-Scoped Bookmark write-back
-  if (ref.platformHandle != null && ref.platformHandle!.isNotEmpty && Platform.isIOS) {
-    if (!forceOverwrite && expectedSizeBytes != null) {
-      try {
-        final stat = await _portableChannel.invokeMapMethod<String, dynamic>(
-          'statBookmark',
-          {'bookmark': ref.platformHandle},
-        );
-        if (stat != null) {
-          final diskSize = (stat['sizeBytes'] as num?)?.toInt() ?? expectedSizeBytes;
-          final diskModMs = (stat['lastModifiedMs'] as num?)?.toInt();
-          final diskMod = diskModMs != null
-              ? DateTime.fromMillisecondsSinceEpoch(diskModMs)
-              : ref.lastModified;
-          if (diskSize != expectedSizeBytes ||
-              (expectedLastModified != null &&
-                  diskMod.difference(expectedLastModified).inSeconds.abs() > 2)) {
-            throw VaultConflictException(
-              message: 'This vault file was modified on another device or in Files/iCloud.',
-              diskSizeBytes: diskSize,
-              diskModifiedAt: diskMod,
-            );
-          }
-        }
-      } catch (e) {
-        if (e is VaultConflictException) rethrow;
-      }
+  if (!forceOverwrite && !cutShortByUs && current != expectedDigest) {
+    if (problem is VaultMissingException) {
+      throw VaultConflictException(VaultConflictKind.missing, '$problem');
     }
-    final res = await _portableChannel.invokeMapMethod<String, dynamic>(
-      'writeBookmark',
-      {'bookmark': ref.platformHandle, 'bytes': encryptedBytes},
-    );
-    final modMs = (res?['lastModifiedMs'] as num?)?.toInt();
-    final updated = ref.copyWith(
-      displayName: updatedDisplayName ?? ref.displayName,
-      sizeBytes: encryptedBytes.length,
-      lastModified: modMs != null
-          ? DateTime.fromMillisecondsSinceEpoch(modMs)
-          : DateTime.now(),
-      canWriteOriginal: true,
-    );
-    await rememberRecentVault(updated);
-    return updated;
-  }
-
-  // 3. Direct filesystem atomic write + Conflict detection (§3.4 & §5 #8/#10)
-  final target = File(ref.id);
-  if (!forceOverwrite && await target.exists()) {
-    final stat = await target.stat();
-    final sizeChanged = expectedSizeBytes != null && stat.size != expectedSizeBytes;
-    final mtimeChanged = expectedLastModified != null &&
-        stat.modified.difference(expectedLastModified).inSeconds.abs() > 1;
-    if (sizeChanged || mtimeChanged) {
+    if (problem != null) {
       throw VaultConflictException(
-        message:
-            'The file "${ref.fileName}" was modified elsewhere since you opened it.',
-        diskSizeBytes: stat.size,
-        diskModifiedAt: stat.modified,
+        VaultConflictKind.cannotCheck,
+        'Could not check whether "${ref.fileName}" was changed on another device, so it was not saved. (${describeFileError(problem)})',
       );
     }
+    throw VaultConflictException(
+      VaultConflictKind.changed,
+      '"${ref.fileName}" was changed somewhere else since you opened it.',
+    );
   }
 
-  await atomicWriteFile(ref.id, encryptedBytes);
-  final stat = await target.stat();
-  final updated = ref.copyWith(
-    displayName: updatedDisplayName ?? ref.displayName,
-    sizeBytes: stat.size,
-    lastModified: stat.modified,
+  var saved = ref;
+  if (ref.isInFileProvider) {
+    // A provider may stop half way through a write, which would leave a damaged file. Keep a full
+    // copy here first, so the next open can finish the job.
+    await keepUnsavedCopy(ref, UnsavedCopy(bytes: encryptedBytes, baseDigest: current ?? ''));
+    final handle = await _FileAccess(ref).write(encryptedBytes);
+    saved = ref.copyWith(platformHandle: handle);
+    if (vaultDigest(await _FileAccess(saved).read()) != vaultDigest(encryptedBytes)) {
+      throw FileSystemException('The file was not written completely', ref.fileName);
+    }
+  } else {
+    await _FileAccess(ref).write(encryptedBytes);
+  }
+  await dropUnsavedCopy(ref);
+
+  saved = saved.copyWith(
+    displayName: updatedDisplayName,
+    sizeBytes: encryptedBytes.length,
+    lastModified: DateTime.now(),
+    hasUnexportedChanges: !ref.canWriteOriginal,
   );
-  await rememberRecentVault(updated);
-  return updated;
+  await rememberRecentVault(saved);
+  return saved;
 }
 
-/// Atomic temp-file write + flush + rename so a mid-save crash leaves the previous file intact (§5 #10).
+/// The part of a file error a user can act on, without paths and error numbers.
+String describeFileError(Object e) {
+  if (e is! FileSystemException) return '$e';
+  final reason = e.osError?.message.trim();
+  return (reason != null && reason.isNotEmpty) ? reason : e.message;
+}
+
+/// Writes a temporary file next to the target, then replaces the target with it in one step, so a
+/// crash leaves either the old file or the new one (§5 #10). `rename` replaces an existing file on
+/// every platform, Windows included; never delete the target first.
 Future<void> atomicWriteFile(String targetPath, Uint8List data) async {
-  final tmpPath = '$targetPath.${DateTime.now().microsecondsSinceEpoch}.tmp';
-  final tmpFile = File(tmpPath);
+  final tmpFile = File('$targetPath.${DateTime.now().microsecondsSinceEpoch}.tmp');
   try {
     await tmpFile.writeAsBytes(data, flush: true);
-    final target = File(targetPath);
-    if (Platform.isWindows && await target.exists()) {
-      await target.delete();
+    for (var attempt = 1;; attempt++) {
+      try {
+        await tmpFile.rename(targetPath);
+        return;
+      } on FileSystemException {
+        // On Windows a virus scanner or sync tool can hold the file open for a moment.
+        if (attempt == 5) rethrow;
+        await Future<void>.delayed(Duration(milliseconds: 40 * attempt));
+      }
     }
-    await tmpFile.rename(targetPath);
   } catch (e) {
     try {
       if (await tmpFile.exists()) await tmpFile.delete();
@@ -364,8 +362,91 @@ Future<void> atomicWriteFile(String targetPath, Uint8List data) async {
   }
 }
 
+/// v0.1 on Windows deleted the original before renaming the temporary file. If it was stopped in
+/// between, the temporary file is the only copy left. Puts the newest complete one back.
+Future<bool> _recoverInterruptedReplace(String path) async {
+  final dir = File(path).parent;
+  if (!await dir.exists()) return false;
+  final candidates = <String>[];
+  await for (final e in dir.list()) {
+    final name = p.basename(e.path);
+    if (e is File && name.startsWith('${p.basename(path)}.') && name.endsWith('.tmp')) {
+      candidates.add(e.path);
+    }
+  }
+  candidates.sort();
+  for (final c in candidates.reversed) {
+    try {
+      SmrtVaultCodec.inspectHeader(await File(c).readAsBytes());
+      await File(c).rename(path);
+      return true;
+    } catch (_) {}
+  }
+  return false;
+}
+
+// Unsaved copies: `<which file>_<digest of the file they were made to>.smrtledg`, in the app's
+// private folder. One per file; the bytes are an encrypted vault like any other.
+
+Future<Directory> _unsavedDirectory() async => Directory(
+      p.join((await getApplicationSupportDirectory()).path, 'SMRT_Unsaved'),
+    );
+
+String _unsavedPrefix(VaultFileRef ref) =>
+    '${vaultDigest(utf8.encode(ref.id)).substring(0, 32)}_';
+
+Future<List<String>> _unsavedFileNames() async {
+  try {
+    final dir = await _unsavedDirectory();
+    if (!await dir.exists()) return const [];
+    return [
+      for (final e in await dir.list().toList())
+        if (p.extension(e.path) == '.$kVaultFileExtension') p.basename(e.path),
+    ];
+  } catch (_) {
+    return const [];
+  }
+}
+
+Future<bool> keepUnsavedCopy(VaultFileRef ref, UnsavedCopy copy) async {
+  try {
+    final dir = await _unsavedDirectory();
+    await dir.create(recursive: true);
+    final name = '${_unsavedPrefix(ref)}${copy.baseDigest}.$kVaultFileExtension';
+    final older = await _unsavedFileNames();
+    await atomicWriteFile(p.join(dir.path, name), copy.bytes);
+    for (final n in older) {
+      if (n != name && n.startsWith(_unsavedPrefix(ref))) await File(p.join(dir.path, n)).delete();
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+Future<UnsavedCopy?> readUnsavedCopy(VaultFileRef ref) async {
+  final prefix = _unsavedPrefix(ref);
+  for (final name in await _unsavedFileNames()) {
+    if (!name.startsWith(prefix)) continue;
+    return UnsavedCopy(
+      bytes: await File(p.join((await _unsavedDirectory()).path, name)).readAsBytes(),
+      baseDigest: p.basenameWithoutExtension(name).substring(prefix.length),
+    );
+  }
+  return null;
+}
+
+Future<void> dropUnsavedCopy(VaultFileRef ref) async {
+  for (final name in await _unsavedFileNames()) {
+    if (!name.startsWith(_unsavedPrefix(ref))) continue;
+    try {
+      await File(p.join((await _unsavedDirectory()).path, name)).delete();
+    } catch (_) {}
+  }
+}
+
 Future<String> saveV1Backup(VaultFileRef ref, Uint8List originalV1Bytes) async {
-  if (ref.platformHandle == null || ref.platformHandle!.isEmpty) {
+  if (!ref.isInFileProvider) {
     final bakPath = '${ref.id}.v1.bak';
     await atomicWriteFile(bakPath, originalV1Bytes);
     return bakPath;
@@ -376,8 +457,10 @@ Future<String> saveV1Backup(VaultFileRef ref, Uint8List originalV1Bytes) async {
   return bakPath;
 }
 
+/// Null for a file picked on a phone: iOS and Android give access to that one file only, so a
+/// marker cannot be put next to it. The check before every save covers that case.
 String? _lockPathFor(VaultFileRef ref) {
-  if (ref.platformHandle != null && ref.platformHandle!.isNotEmpty) return null;
+  if (ref.isInFileProvider) return null;
   if (ref.id.isEmpty) return null;
   return '${ref.id}.$kVaultLockExtension';
 }
@@ -416,7 +499,8 @@ Future<void> removeLockMarker(VaultFileRef ref) async {
 Future<void> deleteLocalVault(VaultFileRef ref) async {
   await removeLockMarker(ref);
   await forgetRecentVault(ref.id);
-  if (ref.platformHandle == null || ref.platformHandle!.isEmpty) {
+  await dropUnsavedCopy(ref);
+  if (!ref.isInFileProvider) {
     final file = File(ref.id);
     if (await file.exists()) {
       await file.delete();
@@ -424,29 +508,42 @@ Future<void> deleteLocalVault(VaultFileRef ref) async {
   }
 }
 
+PickedVaultFile? _picked(Map<String, dynamic>? res) {
+  final bytes = res?['bytes'] as Uint8List?;
+  if (res == null || bytes == null) return null;
+  return PickedVaultFile(
+    fileName: (res['fileName'] as String?) ?? 'vault.$kVaultFileExtension',
+    platformHandle: res['handle'] as String?,
+    stableId: res['stableId'] as String?,
+    canWriteOriginal: (res['canWrite'] as bool?) ?? false,
+    bytes: bytes,
+  );
+}
+
+Future<PickedVaultFile?> takeOpenedFile() async {
+  try {
+    return _picked(await _portableChannel.invokeMapMethod<String, dynamic>('takeOpenedFile'));
+  } on MissingPluginException {
+    return null; // Desktop.
+  } on PlatformException catch (e) {
+    throw FileSystemException(e.message ?? 'Could not open the file');
+  }
+}
+
+void onFileOpened(void Function() handler) =>
+    _portableChannel.setMethodCallHandler((call) async {
+      if (call.method == 'fileOpened') handler();
+    });
+
 Future<PickedVaultFile?> pickExternalVaultFile() async {
   // Prefer native SAF / Security-Scoped Bookmark picker on Android & iOS for true write-back (§3.4)
   if (Platform.isAndroid || Platform.isIOS) {
     try {
-      final res = await _portableChannel.invokeMapMethod<String, dynamic>(
-        'pickExternalFile',
-      );
-      if (res == null) return null;
-      final bytes = res['bytes'] as Uint8List?;
-      if (bytes == null) return null;
-      final handle = (res['uri'] as String?) ?? (res['bookmark'] as String?);
-      final modMs = (res['lastModifiedMs'] as num?)?.toInt();
-      return PickedVaultFile(
-        fileName: (res['fileName'] as String?) ?? 'vault.$kVaultFileExtension',
-        platformHandle: handle,
-        canWriteOriginal: (res['canWrite'] as bool?) ?? false,
-        lastModified: modMs != null
-            ? DateTime.fromMillisecondsSinceEpoch(modMs)
-            : DateTime.now(),
-        bytes: bytes,
-      );
-    } catch (_) {
-      // Graceful fallback to FilePicker if native channel unavailable (e.g. unit test environment)
+      return _picked(await _portableChannel.invokeMapMethod<String, dynamic>('pickExternalFile'));
+    } on MissingPluginException {
+      // No native picker (tests): use the generic one below.
+    } on PlatformException catch (e) {
+      throw FileSystemException(e.message ?? 'Could not open the file');
     }
   }
 
@@ -456,20 +553,13 @@ Future<PickedVaultFile?> pickExternalVaultFile() async {
   );
   if (picked == null) return null;
   final bytes = await picked.readAsBytes();
-  DateTime mod = DateTime.now();
-  var writable = false;
-  if (picked.path != null && picked.path!.isNotEmpty) {
-    final f = File(picked.path!);
-    if (await f.exists()) {
-      mod = (await f.stat()).modified;
-      writable = Platform.isMacOS || Platform.isWindows || Platform.isLinux;
-    }
-  }
+  final writable = (Platform.isMacOS || Platform.isWindows || Platform.isLinux) &&
+      (picked.path?.isNotEmpty ?? false) &&
+      await File(picked.path!).exists();
   return PickedVaultFile(
     fileName: picked.name,
     localPath: picked.path,
     canWriteOriginal: writable,
-    lastModified: mod,
     bytes: bytes,
   );
 }
@@ -484,18 +574,17 @@ Future<VaultFileRef> registerOrImportExternalVault({
   } catch (_) {}
 
   // 1. Android SAF persistable URI / iOS Security-Scoped Bookmark -> writes back to ORIGINAL file!
-  if (picked.platformHandle != null && picked.platformHandle!.isNotEmpty) {
+  if (picked.canWriteOriginal && (picked.platformHandle?.isNotEmpty ?? false)) {
     final ref = VaultFileRef(
-      id: picked.platformHandle!,
+      id: picked.stableId ?? picked.platformHandle!,
       fileName: picked.fileName,
       displayName: displayName,
       locationHint: Platform.isIOS
           ? 'Files / iCloud Drive (In-Place)'
           : 'Storage Access Framework (In-Place)',
       sizeBytes: picked.bytes.length,
-      lastModified: picked.lastModified,
+      lastModified: DateTime.now(),
       encryptionLabel: encLabel,
-      canWriteOriginal: picked.canWriteOriginal,
       isExternalOriginal: true,
       platformHandle: picked.platformHandle,
     );
@@ -542,7 +631,7 @@ Future<VaultFileRef> registerOrImportExternalVault({
   return flagged;
 }
 
-Future<String> exportOrShareBytes({
+Future<String?> exportOrShareBytes({
   required String fileName,
   required Uint8List bytes,
   required String mimeType,
@@ -553,29 +642,39 @@ Future<String> exportOrShareBytes({
       Platform.isMacOS ||
       Platform.isWindows ||
       Platform.isLinux) {
-    try {
-      final uri = await FilePicker.saveFile(
-        fileName: fileName,
-        bytes: bytes,
-        mimeType: mimeType,
-        dialogTitle: subject ?? 'Save $fileName',
-      );
-      if (uri != null) {
-        return 'Saved $fileName';
-      }
-    } catch (_) {}
+    final uri = await FilePicker.saveFile(
+      fileName: fileName,
+      bytes: bytes,
+      mimeType: mimeType,
+      dialogTitle: subject ?? 'Save $fileName',
+    );
+    return uri == null ? null : 'Saved $fileName';
   }
 
-  final tempDir = await getTemporaryDirectory();
-  final tempFile = File(p.join(tempDir.path, fileName));
-  await tempFile.writeAsBytes(bytes, flush: true);
+  // The share sheet needs a real file. Reports are readable by anyone, so the previous one is
+  // removed before each share and when the vault is locked.
+  await clearSharedFiles();
+  final dir = await _shareDirectory();
+  await dir.create(recursive: true);
+  final file = File(p.join(dir.path, fileName));
+  await file.writeAsBytes(bytes, flush: true);
 
-  await SharePlus.instance.share(
+  final result = await SharePlus.instance.share(
     ShareParams(
-      files: [XFile(tempFile.path, mimeType: mimeType, name: fileName)],
+      files: [XFile(file.path, mimeType: mimeType, name: fileName)],
       subject: subject ?? fileName,
       text: subject,
     ),
   );
-  return 'Ready to share $fileName';
+  return result.status == ShareResultStatus.dismissed ? null : 'Shared $fileName';
+}
+
+Future<Directory> _shareDirectory() async =>
+    Directory(p.join((await getTemporaryDirectory()).path, 'smrt_share'));
+
+Future<void> clearSharedFiles() async {
+  try {
+    final dir = await _shareDirectory();
+    if (await dir.exists()) await dir.delete(recursive: true);
+  } catch (_) {}
 }

@@ -807,20 +807,7 @@ class SmrtVaultCodec {
 
     final params = headerInfo.argon2Params!;
     final prefix36 = Uint8List.sublistView(fileBytes, 0, _v2SlotAadPrefixLen);
-    final payloadNonce = Uint8List.fromList(fileBytes.sublist(36, 48));
-    final payloadAad = Uint8List.sublistView(fileBytes, 0, _v2PayloadAadLen);
-    final payloadOffset =
-        _v2FixedHeaderLen + headerInfo.slotCount * VaultKeySlot.byteLength;
-
-    final slots = <VaultKeySlot>[];
-    for (var i = 0; i < headerInfo.slotCount; i++) {
-      slots.add(
-        VaultKeySlot.fromBytes(
-          fileBytes,
-          _v2FixedHeaderLen + i * VaultKeySlot.byteLength,
-        ),
-      );
-    }
+    final slots = _readSlots(fileBytes, headerInfo);
 
     Uint8List? unwrappedDek;
     var usedRecovery = false;
@@ -868,7 +855,52 @@ class SmrtVaultCodec {
       formatVersion: 2,
     );
     unwrappedDek.fillRange(0, unwrappedDek.length, 0);
+    return _openPayload(fileBytes, headerInfo, sessionKey, usedRecovery);
+  }
 
+  static List<VaultKeySlot> _readSlots(Uint8List fileBytes, VaultHeaderInfo header) => [
+        for (var i = 0; i < header.slotCount; i++)
+          VaultKeySlot.fromBytes(
+            fileBytes,
+            _v2FixedHeaderLen + i * VaultKeySlot.byteLength,
+          ),
+      ];
+
+  /// Opens another version of the file [current] belongs to, without asking for the password again.
+  /// The password may have been changed in that version, so its key slots are used from then on.
+  static Future<DecryptedVaultPayload> decryptOtherVersion({
+    required Uint8List fileBytes,
+    required VaultSessionKey current,
+  }) async {
+    final header = inspectHeader(fileBytes);
+    final dek = current.extractRawDekCopy();
+    try {
+      return await _openPayload(
+        fileBytes,
+        header,
+        VaultSessionKey(
+          dekBytes: dek,
+          fileId: header.fileId ?? current.fileId,
+          kdfParams: header.argon2Params ?? current.kdfParams,
+          keySlots: header.isLegacyV1 ? const [] : _readSlots(fileBytes, header),
+        ),
+        false,
+      );
+    } finally {
+      dek.fillRange(0, dek.length, 0);
+    }
+  }
+
+  static Future<DecryptedVaultPayload> _openPayload(
+    Uint8List fileBytes,
+    VaultHeaderInfo headerInfo,
+    VaultSessionKey sessionKey,
+    bool usedRecovery,
+  ) async {
+    final payloadNonce = Uint8List.fromList(fileBytes.sublist(36, 48));
+    final payloadAad = Uint8List.sublistView(fileBytes, 0, _v2PayloadAadLen);
+    final payloadOffset =
+        _v2FixedHeaderLen + headerInfo.slotCount * VaultKeySlot.byteLength;
     try {
       final macStart = fileBytes.length - _macLen;
       final cipherText = fileBytes.sublist(payloadOffset, macStart);

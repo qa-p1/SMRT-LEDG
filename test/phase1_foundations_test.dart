@@ -750,13 +750,12 @@ void main() {
         // Simulate another device modifying the file on disk (size changes from 128 -> 200)
         await File(vaultPath).writeAsBytes(Uint8List.fromList(List.filled(200, 0xBB)), flush: true);
 
-        // Saving with old expectedSizeBytes MUST throw VaultConflictException!
+        // Saving over a file that is not the one that was opened MUST throw VaultConflictException!
         await expectLater(
           () => io_store.writeVaultBytes(
             ref,
             Uint8List.fromList(List.filled(160, 0xCC)),
-            expectedSizeBytes: stat1.size,
-            expectedLastModified: stat1.modified,
+            expectedDigest: vaultDigest(v1Bytes),
           ),
           throwsA(isA<VaultConflictException>()),
         );
@@ -768,8 +767,7 @@ void main() {
         final updated = await io_store.writeVaultBytes(
           ref,
           Uint8List.fromList(List.filled(160, 0xCC)),
-          expectedSizeBytes: stat1.size,
-          expectedLastModified: stat1.modified,
+          expectedDigest: vaultDigest(v1Bytes),
           forceOverwrite: true,
         );
         expect(updated.sizeBytes, 160);

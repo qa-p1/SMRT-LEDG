@@ -1,23 +1,64 @@
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
+
 import 'vault_file_store_io.dart'
     if (dart.library.js_interop) 'vault_file_store_web.dart' as platform_store;
 
-/// Thrown before saving if the `.smrtledg` file on disk changed externally (§3.4).
-class VaultConflictException implements Exception {
-  final String message;
-  final int diskSizeBytes;
-  final DateTime diskModifiedAt;
+enum VaultConflictKind {
+  /// Someone else saved the file since it was opened here.
+  changed,
 
-  const VaultConflictException({
-    required this.message,
-    required this.diskSizeBytes,
-    required this.diskModifiedAt,
-  });
+  /// The file is no longer where it was opened from.
+  missing,
+
+  /// The file could not be read back, so nobody knows whether it changed.
+  cannotCheck,
+}
+
+/// Thrown instead of saving when saving could destroy someone else's changes (§3.4). The user
+/// decides what happens next.
+class VaultConflictException implements Exception {
+  final VaultConflictKind kind;
+  final String message;
+
+  const VaultConflictException(this.kind, this.message);
 
   @override
   String toString() => message;
 }
+
+/// The file could not be found where it used to be.
+class VaultMissingException implements Exception {
+  final String fileName;
+  const VaultMissingException(this.fileName);
+
+  @override
+  String toString() =>
+      '"$fileName" is not where it used to be. It may have been moved, renamed or deleted, or its drive may not be connected.';
+}
+
+/// Changes that could not be written to their file, kept encrypted in the app's private storage.
+class UnsavedCopy {
+  final Uint8List bytes;
+
+  /// [vaultDigest] of the file these changes were made to.
+  final String baseDigest;
+
+  const UnsavedCopy({required this.bytes, required this.baseDigest});
+
+  /// Whether [file] is what is left when writing these [bytes] stopped half way.
+  bool wasCutShortAs(Uint8List file) {
+    if (file.length >= bytes.length) return false;
+    for (var i = 0; i < file.length; i++) {
+      if (file[i] != bytes[i]) return false;
+    }
+    return true;
+  }
+}
+
+/// Identifies the exact content of a vault file.
+String vaultDigest(Uint8List bytes) => sha256.convert(bytes).toString();
 
 /// Non-sensitive `.smrtlock` single-writer advisory lock marker (§3.4).
 class VaultLockMarker {
@@ -66,6 +107,13 @@ class VaultFileRef {
   final String? platformHandle;
   final bool isSampleDemo;
 
+  /// Changes exist here that have not been exported to the user's own file. Only used where that
+  /// file cannot be written directly ([canWriteOriginal] is false).
+  final bool hasUnexportedChanges;
+
+  /// This device holds changes that could not be written to the file yet.
+  final bool hasUnsavedCopy;
+
   const VaultFileRef({
     required this.id,
     required this.fileName,
@@ -78,7 +126,11 @@ class VaultFileRef {
     this.isExternalOriginal = false,
     this.platformHandle,
     this.isSampleDemo = false,
+    this.hasUnexportedChanges = false,
+    this.hasUnsavedCopy = false,
   });
+
+  bool get isInFileProvider => platformHandle?.isNotEmpty ?? false;
 
   VaultFileRef copyWith({
     String? displayName,
@@ -89,6 +141,8 @@ class VaultFileRef {
     bool? isExternalOriginal,
     String? platformHandle,
     bool? isSampleDemo,
+    bool? hasUnexportedChanges,
+    bool? hasUnsavedCopy,
   }) {
     return VaultFileRef(
       id: id,
@@ -102,6 +156,8 @@ class VaultFileRef {
       isExternalOriginal: isExternalOriginal ?? this.isExternalOriginal,
       platformHandle: platformHandle ?? this.platformHandle,
       isSampleDemo: isSampleDemo ?? this.isSampleDemo,
+      hasUnexportedChanges: hasUnexportedChanges ?? this.hasUnexportedChanges,
+      hasUnsavedCopy: hasUnsavedCopy ?? this.hasUnsavedCopy,
     );
   }
 
@@ -117,6 +173,7 @@ class VaultFileRef {
         'isExternalOriginal': isExternalOriginal,
         'platformHandle': platformHandle,
         'isSampleDemo': isSampleDemo,
+        'hasUnexportedChanges': hasUnexportedChanges,
       };
 
   factory VaultFileRef.fromRecentJson(Map<String, dynamic> m) {
@@ -133,6 +190,7 @@ class VaultFileRef {
       isExternalOriginal: (m['isExternalOriginal'] as bool?) ?? false,
       platformHandle: m['platformHandle'] as String?,
       isSampleDemo: (m['isSampleDemo'] as bool?) ?? false,
+      hasUnexportedChanges: (m['hasUnexportedChanges'] as bool?) ?? false,
     );
   }
 }
@@ -141,8 +199,10 @@ class PickedVaultFile {
   final String fileName;
   final String? localPath;
   final String? platformHandle; // SAF URI or iOS security-scoped bookmark
+
+  /// Where [platformHandle] points, if the system says. Handles change; this does not.
+  final String? stableId;
   final bool canWriteOriginal;
-  final DateTime lastModified;
   final Uint8List bytes;
 
   const PickedVaultFile({
@@ -150,8 +210,8 @@ class PickedVaultFile {
     required this.bytes,
     this.localPath,
     this.platformHandle,
+    this.stableId,
     this.canWriteOriginal = false,
-    required this.lastModified,
   });
 }
 
@@ -183,23 +243,34 @@ class VaultFileStore {
   static Future<Uint8List> readVaultBytes(VaultFileRef ref) =>
       platform_store.readVaultBytes(ref);
 
-  /// Atomically writes encrypted bytes with optional external-modification conflict check (§3.4).
+  /// Replaces the file with [encryptedBytes].
+  ///
+  /// Reads the file first and throws [VaultConflictException] unless it still has
+  /// [expectedDigest], or [forceOverwrite] says the user has accepted losing what is there.
   static Future<VaultFileRef> writeVaultBytes(
     VaultFileRef ref,
     Uint8List encryptedBytes, {
     String? updatedDisplayName,
-    int? expectedSizeBytes,
-    DateTime? expectedLastModified,
+    required String expectedDigest,
     bool forceOverwrite = false,
   }) =>
       platform_store.writeVaultBytes(
         ref,
         encryptedBytes,
         updatedDisplayName: updatedDisplayName,
-        expectedSizeBytes: expectedSizeBytes,
-        expectedLastModified: expectedLastModified,
+        expectedDigest: expectedDigest,
         forceOverwrite: forceOverwrite,
       );
+
+  /// Keeps changes that could not be written to their file. Returns false if there is nowhere to.
+  static Future<bool> keepUnsavedCopy(VaultFileRef ref, UnsavedCopy copy) =>
+      platform_store.keepUnsavedCopy(ref, copy);
+
+  static Future<UnsavedCopy?> readUnsavedCopy(VaultFileRef ref) =>
+      platform_store.readUnsavedCopy(ref);
+
+  static Future<void> dropUnsavedCopy(VaultFileRef ref) =>
+      platform_store.dropUnsavedCopy(ref);
 
   /// Saves a `<file>.v1.bak` copy of legacy v1 bytes before upgrading to v2 (§3.3).
   static Future<String> saveV1Backup(VaultFileRef ref, Uint8List originalV1Bytes) =>
@@ -221,6 +292,12 @@ class VaultFileStore {
   static Future<PickedVaultFile?> pickExternalVaultFile() =>
       platform_store.pickExternalVaultFile();
 
+  /// The file the user tapped in Files or a file manager, once.
+  static Future<PickedVaultFile?> takeOpenedFile() => platform_store.takeOpenedFile();
+
+  /// Calls [handler] when a file is tapped while the app is running.
+  static void onFileOpened(void Function() handler) => platform_store.onFileOpened(handler);
+
   static Future<VaultFileRef> registerOrImportExternalVault({
     required PickedVaultFile picked,
     required String displayName,
@@ -230,7 +307,8 @@ class VaultFileStore {
         displayName: displayName,
       );
 
-  static Future<String> exportOrShareBytes({
+  /// Returns what happened, or null if the user backed out.
+  static Future<String?> exportOrShareBytes({
     required String fileName,
     required Uint8List bytes,
     required String mimeType,
@@ -244,4 +322,9 @@ class VaultFileStore {
         subject: subject,
         preferSaveDialog: preferSaveDialog,
       );
+
+  /// Deletes reports left behind by the share sheet.
+  static Future<void> clearSharedFiles() => platform_store.clearSharedFiles();
+
+  static String describeFileError(Object e) => platform_store.describeFileError(e);
 }

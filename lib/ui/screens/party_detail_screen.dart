@@ -190,16 +190,8 @@ class PartyDetailScreen extends StatelessWidget {
     return [
       if (ctrl.canExport && ctrl.canViewBalances) IconButton(
         tooltip: 'Export Party Statement PDF',
-        onPressed: () async {
-          try {
-            final msg = await ctrl.exportPartyStatementPdf(partyId);
-            if (context.mounted) showSmrtSnack(context, msg);
-          } catch (e) {
-            if (context.mounted) {
-              showSmrtSnack(context, 'PDF export error: $e', isError: true);
-            }
-          }
-        },
+        onPressed: () =>
+            runWithFeedback(context, () => ctrl.exportPartyStatementPdf(partyId)),
         icon: const Icon(LucideIcons.fileDown, size: 19),
       ),
       if (ctrl.canViewBalances) IconButton(

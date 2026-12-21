@@ -1,13 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/constants/accounting_constants.dart';
 import '../../core/state/ledger_controller.dart';
 import '../sheets/invoice_builder_sheet.dart';
 import '../sheets/quick_entry_sheet.dart';
-import '../sheets/vault_security_sheets.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/save_status_banner.dart';
 import 'cashbook_screen.dart';
 import 'overview_screen.dart';
 import 'parties_screen.dart';
@@ -82,147 +83,6 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
-  Widget _buildStatusBanners(BuildContext context, LedgerController ctrl) {
-    final c = context.colors;
-    final banners = <Widget>[];
-
-    // 1. Legacy v1 → v2 Upgrade Banner (§3.3)
-    if (ctrl.needsV1FormatUpgrade) {
-      banners.add(
-        Container(
-          width: double.infinity,
-          color: c.brassSoft,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          child: Row(
-            children: [
-              Icon(LucideIcons.arrowUpCircle, size: 17, color: c.brass),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Legacy v1 vault opened in read-only mode. Upgrade to v2 (Argon2id + integer paise)? A .v1.bak backup is preserved.',
-                  style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: c.inkPrimary),
-                ),
-              ),
-              const SizedBox(width: 10),
-              FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: c.brass,
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                ),
-                onPressed: () async {
-                  try {
-                    final (bakPath, phrase) = await ctrl.approveV1ToV2Upgrade();
-                    if (context.mounted) {
-                      showSmrtSnack(context, 'Upgraded to v2! Backup saved: $bakPath');
-                      await showSmrtSheet(
-                        context: context,
-                        maxDialogWidth: 540,
-                        builder: (_) => RecoveryKeyRevealSheet(
-                          recoveryPhrase: phrase,
-                          vaultName: ctrl.profile.businessName,
-                        ),
-                      );
-                    }
-                  } catch (e) {
-                    if (context.mounted) {
-                      showSmrtSnack(context, 'Upgrade failed: $e', isError: true);
-                    }
-                  }
-                },
-                child: const Text('Upgrade to v2'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    // 2. External Conflict Banner (§3.4)
-    if (ctrl.pendingConflict != null) {
-      banners.add(
-        Container(
-          width: double.infinity,
-          color: c.debitSoft,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          child: Row(
-            children: [
-              Icon(LucideIcons.triangleAlert, size: 17, color: c.debit),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  ctrl.pendingConflict!.message,
-                  style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
-                      color: c.debit),
-                ),
-              ),
-              TextButton(
-                onPressed: () async {
-                  await ctrl.resolveConflictSaveAsCopy();
-                  if (context.mounted) {
-                    showSmrtSnack(context, 'Saved your version as a new copy.');
-                  }
-                },
-                child: const Text('Save Copy'),
-              ),
-              FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: c.debit,
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                ),
-                onPressed: () async {
-                  await ctrl.resolveConflictOverwrite();
-                  if (context.mounted) {
-                    showSmrtSnack(context, 'Overwrote external file.');
-                  }
-                },
-                child: const Text('Overwrite'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    // 3. Persistent "Not saved to original" Banner (§3.4)
-    if (ctrl.hasPendingExportToOriginal && !ctrl.needsV1FormatUpgrade) {
-      banners.add(
-        Container(
-          width: double.infinity,
-          color: c.warningSoft,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: Row(
-            children: [
-              Icon(LucideIcons.cloudOff, size: 15, color: c.warning),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Unsaved to original file on this platform — export to carry updated .smrtledg.',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: c.warning,
-                  ),
-                ),
-              ),
-              TextButton(
-                onPressed: () => runWithFeedback(context, ctrl.exportEncryptedVaultCopy),
-                child: const Text('Export Now'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    if (banners.isEmpty) return const SizedBox.shrink();
-    return Column(mainAxisSize: MainAxisSize.min, children: banners);
-  }
-
   Widget _buildSaveStatusChip(BuildContext context, LedgerController ctrl) {
     final c = context.colors;
     switch (ctrl.saveStatus) {
@@ -249,15 +109,22 @@ class _AppShellState extends State<AppShell> {
         );
       case VaultSaveStatus.conflict:
         return StatusTag(
-          label: 'Conflict!',
+          label: 'Not saved',
+          fg: c.debit,
+          bg: c.debitSoft,
+          icon: LucideIcons.triangleAlert,
+        );
+      case VaultSaveStatus.failed:
+        return StatusTag(
+          label: 'Not saved',
           fg: c.debit,
           bg: c.debitSoft,
           icon: LucideIcons.triangleAlert,
         );
       case VaultSaveStatus.saved:
-        final rev = ctrl.vaultMeta?.revision ?? 1;
+        final at = ctrl.lastSavedAt;
         return StatusTag(
-          label: 'Saved · r$rev',
+          label: at == null ? 'Saved' : 'Saved ${DateFormat.jm().format(at)}',
           fg: c.credit,
           bg: c.creditSoft,
           icon: LucideIcons.check,
@@ -285,7 +152,7 @@ class _AppShellState extends State<AppShell> {
                 children: [
                   _buildTopBar(context, ctrl, showTitle: false),
                   const Divider(height: 1),
-                  _buildStatusBanners(context, ctrl),
+                  const SaveStatusBanners(),
                   Expanded(child: _buildActiveScreen()),
                 ],
               ),
@@ -324,7 +191,7 @@ class _AppShellState extends State<AppShell> {
                 children: [
                   _buildTopBar(context, ctrl, showTitle: true),
                   const Divider(height: 1),
-                  _buildStatusBanners(context, ctrl),
+                  const SaveStatusBanners(),
                   Expanded(child: _buildActiveScreen()),
                 ],
               ),
@@ -359,8 +226,21 @@ class _AppShellState extends State<AppShell> {
                     overflow: TextOverflow.ellipsis,
                   ),
                   Text(
-                    _kNavItems[_tabIndex].label,
-                    style: TextStyle(fontSize: 11, color: c.inkMuted),
+                    switch (ctrl.saveStatus) {
+                      VaultSaveStatus.saving => 'Saving…',
+                      VaultSaveStatus.failed || VaultSaveStatus.conflict => 'Not saved',
+                      VaultSaveStatus.unsavedToOriginal => 'Export needed',
+                      VaultSaveStatus.readOnly => 'Read only',
+                      VaultSaveStatus.saved => _kNavItems[_tabIndex].label,
+                    },
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: switch (ctrl.saveStatus) {
+                        VaultSaveStatus.failed || VaultSaveStatus.conflict => c.debit,
+                        VaultSaveStatus.unsavedToOriginal => c.warning,
+                        _ => c.inkMuted,
+                      },
+                    ),
                   ),
                 ],
               ),
@@ -391,7 +271,7 @@ class _AppShellState extends State<AppShell> {
             ),
           IconButton(
             tooltip: 'Lock Vault',
-            onPressed: () => ctrl.lockVault(),
+            onPressed: () => lockWithCare(context),
             icon: Icon(LucideIcons.lock, size: 18, color: c.inkSecondary),
           ),
         ],
@@ -402,7 +282,7 @@ class _AppShellState extends State<AppShell> {
       ),
       body: Column(
         children: [
-          _buildStatusBanners(context, ctrl),
+          const SaveStatusBanners(),
           Expanded(child: _buildActiveScreen()),
         ],
       ),
@@ -590,7 +470,7 @@ class _AppShellState extends State<AppShell> {
                     style: OutlinedButton.styleFrom(
                       padding: const EdgeInsets.symmetric(vertical: 8),
                     ),
-                    onPressed: () => ctrl.lockVault(),
+                    onPressed: () => lockWithCare(context),
                     icon: const Icon(LucideIcons.lock, size: 14),
                     label: const Text('Lock Vault'),
                   ),

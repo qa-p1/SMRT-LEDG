@@ -46,6 +46,7 @@ void main() {
     await pumpUntil(tester, () => find.text('Overview').evaluate().isNotEmpty);
     expect(ctrl.activeProfile!.name, 'Ravi');
     expect(tester.takeException(), isNull);
+    await pumpUntil(tester, () => ctrl.saveStatus == VaultSaveStatus.saved && !ctrl.isSaving);
   });
 
   testWidgets('the file can be locked again from the profile screen', (tester) async {

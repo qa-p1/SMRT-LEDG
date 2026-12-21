@@ -295,17 +295,8 @@ class _EntryDetailSheetState extends State<EntryDetailSheet> {
             children: [
               if (invoice != null && ctrl.canExport)
                 FilledButton.icon(
-                  onPressed: () async {
-                    try {
-                      final msg = await ctrl.exportInvoicePdf(invoice.id);
-                      if (context.mounted) showSmrtSnack(context, msg);
-                    } catch (e) {
-                      if (context.mounted) {
-                        showSmrtSnack(context, 'PDF export failed: $e',
-                            isError: true);
-                      }
-                    }
-                  },
+                  onPressed: () =>
+                      runWithFeedback(context, () => ctrl.exportInvoicePdf(invoice.id)),
                   icon: const Icon(LucideIcons.fileText, size: 16),
                   label: const Text('Invoice PDF'),
                 ),

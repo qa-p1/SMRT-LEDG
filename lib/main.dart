@@ -1,12 +1,16 @@
 import 'dart:async';
+import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
 import 'core/state/ledger_controller.dart';
+import 'core/storage/vault_file_store.dart';
 import 'ui/screens/app_shell.dart';
 import 'ui/screens/profile_gate_screen.dart';
 import 'ui/screens/vault_gate_screen.dart';
 import 'ui/theme/app_theme.dart';
+import 'ui/widgets/common_widgets.dart';
+import 'ui/widgets/save_status_banner.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -37,6 +41,42 @@ class _SmrtLedgerAppState extends State<SmrtLedgerApp>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.controller.addListener(_closeSheetsOnLock);
+    VaultFileStore.onFileOpened(_openTappedFile);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _openTappedFile());
+  }
+
+  /// Opens a file that was tapped in Files or a file manager.
+  Future<void> _openTappedFile() async {
+    final context = _navigator.currentContext;
+    if (context == null) return;
+    await runWithFeedback(context, () async {
+      final file = await VaultFileStore.takeOpenedFile();
+      if (file == null || !context.mounted) return;
+      if (widget.controller.isUnlocked) {
+        final go = await showDialog<bool>(
+          context: context,
+          builder: (dCtx) => AlertDialog(
+            title: Text('Open ${file.fileName}?'),
+            content: Text(
+              '${widget.controller.profile.businessName} will be saved and locked first.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dCtx, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dCtx, true),
+                child: const Text('Open'),
+              ),
+            ],
+          ),
+        );
+        if (go != true || !context.mounted) return;
+        await lockWithCare(context);
+      }
+      if (!widget.controller.isUnlocked && context.mounted) await openPickedFile(context, file);
+    });
   }
 
   /// Sheets and dialogs sit above the home screen, so locking has to close them too.
@@ -62,14 +102,26 @@ class _SmrtLedgerAppState extends State<SmrtLedgerApp>
 
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
-      _pausedAt = DateTime.now();
+      unawaited(ctrl.saveNow());
+      _pausedAt ??= DateTime.now();
     } else if (state == AppLifecycleState.resumed && _pausedAt != null) {
       final elapsed = DateTime.now().difference(_pausedAt!).inMinutes;
       _pausedAt = null;
       if (ctrl.autoLockMinutes > 0 && elapsed >= ctrl.autoLockMinutes) {
         unawaited(ctrl.lockVault());
+      } else {
+        unawaited(ctrl.saveNow());
       }
     }
+  }
+
+  /// Desktop: the window is being closed.
+  @override
+  Future<AppExitResponse> didRequestAppExit() async {
+    if (await widget.controller.lockVault()) return AppExitResponse.exit;
+    final context = _navigator.currentContext;
+    if (context != null && context.mounted) await lockWithCare(context);
+    return widget.controller.isUnlocked ? AppExitResponse.cancel : AppExitResponse.exit;
   }
 
   @override

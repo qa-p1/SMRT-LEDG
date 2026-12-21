@@ -107,43 +107,10 @@ class _VaultGateScreenState extends State<VaultGateScreen> {
     );
   }
 
-  Future<void> _pickExternalVault() async {
-    final ctrl = LedgerScope.of(context);
-    try {
-      final picked = await ctrl.pickExternalVaultFile();
-      if (picked == null || !mounted) return;
-
-      VaultHeaderInfo header;
-      try {
-        header = SmrtVaultCodec.inspectHeader(picked.bytes);
-      } catch (e) {
-        if (mounted) {
-          showSmrtSnack(context, e.toString(), isError: true);
-        }
-        return;
-      }
-
-      if (!mounted) return;
-      await showSmrtSheet(
-        context: context,
-        maxDialogWidth: 460,
-        builder: (_) => UnlockVaultSheet(
-          vaultTitle: header.legacyDisplayName ?? picked.fileName,
-          fileName: picked.fileName,
-          encryptionLabel: header.encryptionLabel,
-          hasRecoverySlot: header.hasRecoverySlot,
-          onUnlock: (secret) => ctrl.unlockPickedExternalVault(
-            picked: picked,
-            passwordOrRecoveryKey: secret,
-          ),
-        ),
-      );
-    } catch (e) {
-      if (mounted) {
-        showSmrtSnack(context, 'Could not read vault file: $e', isError: true);
-      }
-    }
-  }
+  Future<void> _pickExternalVault() => runWithFeedback(context, () async {
+        final picked = await LedgerScope.of(context).pickExternalVaultFile();
+        if (picked != null && mounted) await openPickedFile(context, picked);
+      });
 
   Future<void> _launchSampleDemo() async {
     final ctrl = LedgerScope.of(context);
@@ -608,6 +575,14 @@ class _VaultGateScreenState extends State<VaultGateScreen> {
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
+                              if (v.hasUnsavedCopy) ...[
+                                const SizedBox(width: 6),
+                                StatusTag(
+                                  label: 'Unsaved changes',
+                                  fg: c.debit,
+                                  bg: c.debitSoft,
+                                ),
+                              ],
                               if (v.isSampleDemo) ...[
                                 const SizedBox(width: 6),
                                 StatusTag(
@@ -659,4 +634,24 @@ class _VaultGateScreenState extends State<VaultGateScreen> {
       ],
     );
   }
+}
+
+/// Asks for the password of a file the user chose, then opens it.
+Future<void> openPickedFile(BuildContext context, PickedVaultFile picked) async {
+  final ctrl = LedgerScope.of(context);
+  final header = SmrtVaultCodec.inspectHeader(picked.bytes);
+  await showSmrtSheet<void>(
+    context: context,
+    maxDialogWidth: 460,
+    builder: (_) => UnlockVaultSheet(
+      vaultTitle: header.legacyDisplayName ?? picked.fileName,
+      fileName: picked.fileName,
+      encryptionLabel: header.encryptionLabel,
+      hasRecoverySlot: header.hasRecoverySlot,
+      onUnlock: (secret) => ctrl.unlockPickedExternalVault(
+        picked: picked,
+        passwordOrRecoveryKey: secret,
+      ),
+    ),
+  );
 }

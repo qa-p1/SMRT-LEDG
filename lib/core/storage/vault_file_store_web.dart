@@ -90,6 +90,7 @@ Future<VaultFileRef> createVaultFile({
     canWriteOriginal: false, // On web, remind user to download updated .smrtledg (§3.4)
     isExternalOriginal: false,
     isSampleDemo: isSampleDemo,
+    hasUnexportedChanges: !isSampleDemo,
   );
   await rememberRecentVault(ref);
   return ref;
@@ -99,7 +100,7 @@ Future<Uint8List> readVaultBytes(VaultFileRef ref) async {
   final prefs = await SharedPreferences.getInstance();
   final b64 = prefs.getString('$_webVaultDataPrefix${ref.id}');
   if (b64 == null) {
-    throw StateError('Encrypted vault blob not found in browser storage.');
+    throw VaultMissingException(ref.fileName);
   }
   return Uint8List.fromList(base64Decode(b64));
 }
@@ -108,23 +109,46 @@ Future<VaultFileRef> writeVaultBytes(
   VaultFileRef ref,
   Uint8List encryptedBytes, {
   String? updatedDisplayName,
-  int? expectedSizeBytes,
-  DateTime? expectedLastModified,
+  required String expectedDigest,
   bool forceOverwrite = false,
 }) async {
+  if (!forceOverwrite) {
+    // Another browser tab may have the same vault open.
+    try {
+      if (vaultDigest(await readVaultBytes(ref)) != expectedDigest) {
+        throw VaultConflictException(
+          VaultConflictKind.changed,
+          '"${ref.fileName}" was changed in another tab since you opened it.',
+        );
+      }
+    } on VaultMissingException catch (e) {
+      throw VaultConflictException(VaultConflictKind.missing, '$e');
+    }
+  }
   final prefs = await SharedPreferences.getInstance();
-  await prefs.setString(
+  final stored = await prefs.setString(
     '$_webVaultDataPrefix${ref.id}',
     base64Encode(encryptedBytes),
   );
+  if (!stored) throw StateError('The browser has no space left for this file.');
   final updated = ref.copyWith(
     displayName: updatedDisplayName ?? ref.displayName,
     sizeBytes: encryptedBytes.length,
     lastModified: DateTime.now(),
+    hasUnexportedChanges: !ref.canWriteOriginal,
   );
   await rememberRecentVault(updated);
   return updated;
 }
+
+// A browser has no second place to keep changes if its own storage refuses them.
+Future<bool> keepUnsavedCopy(VaultFileRef ref, UnsavedCopy copy) async => false;
+Future<UnsavedCopy?> readUnsavedCopy(VaultFileRef ref) async => null;
+Future<void> dropUnsavedCopy(VaultFileRef ref) async {}
+Future<void> clearSharedFiles() async {}
+Future<PickedVaultFile?> takeOpenedFile() async => null;
+void onFileOpened(void Function() handler) {}
+String describeFileError(Object e) => '$e';
 
 Future<String> saveV1Backup(VaultFileRef ref, Uint8List originalV1Bytes) async {
   await exportOrShareBytes(
@@ -156,7 +180,6 @@ Future<PickedVaultFile?> pickExternalVaultFile() async {
     fileName: picked.name,
     bytes: bytes,
     canWriteOriginal: false,
-    lastModified: DateTime.now(),
   );
 }
 
@@ -173,12 +196,16 @@ Future<VaultFileRef> registerOrImportExternalVault({
     displayName: displayName,
     encryptedBytes: picked.bytes,
   );
-  final external = ref.copyWith(isExternalOriginal: true, canWriteOriginal: false);
+  final external = ref.copyWith(
+    isExternalOriginal: true,
+    canWriteOriginal: false,
+    hasUnexportedChanges: false,
+  );
   await rememberRecentVault(external);
   return external;
 }
 
-Future<String> exportOrShareBytes({
+Future<String?> exportOrShareBytes({
   required String fileName,
   required Uint8List bytes,
   required String mimeType,

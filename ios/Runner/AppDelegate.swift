@@ -3,77 +3,81 @@ import UIKit
 import UniformTypeIdentifiers
 
 @main
-@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, UIDocumentPickerDelegate {
-  private let channelName = "com.smrtledger/portable_file"
-  private var pendingPickResult: FlutterResult?
-
-  override func application(
-    _ application: UIApplication,
-    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
-  ) -> Bool {
-    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
-  }
+@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private let files = PortableFiles.shared
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    files.attach(to: engineBridge.applicationRegistrar.messenger())
+  }
+}
 
-    let channel = FlutterMethodChannel(
-      name: channelName,
-      binaryMessenger: engineBridge.applicationRegistrar.messenger()
-    )
+/// Lets the app open, read and replace a ledger file where the user keeps it: in Files, iCloud
+/// Drive or another provider. Nothing is copied into the app.
+final class PortableFiles: NSObject, UIDocumentPickerDelegate {
+  static let shared = PortableFiles()
+
+  private var channel: FlutterMethodChannel?
+  private var pendingPick: FlutterResult?
+  private var openedFile: URL?
+
+  /// iCloud may have to download a file first, so none of this may run on the main thread.
+  private let queue = DispatchQueue(label: "com.smrtledger.files", qos: .userInitiated)
+
+  func attach(to messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "com.smrtledger/portable_file", binaryMessenger: messenger)
+    self.channel = channel
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self = self else { return }
+      let args = call.arguments as? [String: Any]
       switch call.method {
       case "pickExternalFile":
-        self.presentDocumentPicker(result: result)
-      case "readBookmark":
-        guard let args = call.arguments as? [String: Any],
-              let bookmarkB64 = args["bookmark"] as? String else {
-          result(FlutterError(code: "ARG", message: "Missing bookmark", details: nil))
-          return
+        self.presentPicker(result)
+      case "takeOpenedFile":
+        guard let url = self.openedFile else { return result(nil) }
+        self.openedFile = nil
+        self.run(result) { try self.describe(url) }
+      case "readFile":
+        guard let handle = args?["handle"] as? String else { return result(Self.badCall) }
+        self.run(result) {
+          try self.withFile(handle) { FlutterStandardTypedData(bytes: try self.read($0)) }
         }
-        self.readSecurityScopedBookmark(bookmarkB64, result: result)
-      case "writeBookmark":
-        guard let args = call.arguments as? [String: Any],
-              let bookmarkB64 = args["bookmark"] as? String,
-              let typed = args["bytes"] as? FlutterStandardTypedData else {
-          result(FlutterError(code: "ARG", message: "Missing bookmark or bytes", details: nil))
-          return
+      case "writeFile":
+        guard let handle = args?["handle"] as? String,
+              let bytes = args?["bytes"] as? FlutterStandardTypedData else {
+          return result(Self.badCall)
         }
-        self.writeSecurityScopedBookmark(bookmarkB64, data: typed.data, result: result)
-      case "statBookmark":
-        guard let args = call.arguments as? [String: Any],
-              let bookmarkB64 = args["bookmark"] as? String else {
-          result(FlutterError(code: "ARG", message: "Missing bookmark", details: nil))
-          return
+        self.run(result) {
+          try self.withFile(handle) { url in
+            try self.write(bytes.data, to: url)
+            // Replacing a file can invalidate the old bookmark.
+            return ["handle": (try? self.bookmark(url)) ?? handle]
+          }
         }
-        self.statSecurityScopedBookmark(bookmarkB64, result: result)
       default:
         result(FlutterMethodNotImplemented)
       }
     }
   }
 
-  private func activeViewController() -> UIViewController? {
-    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-    for scene in scenes {
-      if let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController {
-        return root
-      }
-    }
-    return scenes.first?.windows.first?.rootViewController
+  /// A file was tapped in the Files app, or shared to this app.
+  func open(_ url: URL) {
+    openedFile = url
+    channel?.invokeMethod("fileOpened", arguments: nil)
   }
 
-  private func presentDocumentPicker(result: @escaping FlutterResult) {
-    guard pendingPickResult == nil else {
-      result(FlutterError(code: "BUSY", message: "Document picker already open", details: nil))
-      return
+  // MARK: Picking
+
+  private func presentPicker(_ result: @escaping FlutterResult) {
+    guard pendingPick == nil else {
+      return result(FlutterError(code: "BUSY", message: "The file picker is already open.", details: nil))
     }
-    guard let presenter = activeViewController() else {
-      result(FlutterError(code: "NO_VC", message: "No active view controller", details: nil))
-      return
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    let window = scenes.flatMap { $0.windows }.first { $0.isKeyWindow } ?? scenes.first?.windows.first
+    guard let presenter = window?.rootViewController else {
+      return result(FlutterError(code: "NO_WINDOW", message: "The file picker could not be shown.", details: nil))
     }
-    pendingPickResult = result
+    pendingPick = result
     let picker = UIDocumentPickerViewController(forOpeningContentTypes: [UTType.data, UTType.item], asCopy: false)
     picker.delegate = self
     picker.allowsMultipleSelection = false
@@ -81,93 +85,107 @@ import UniformTypeIdentifiers
   }
 
   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-    pendingPickResult?(nil)
-    pendingPickResult = nil
+    pendingPick?(nil)
+    pendingPick = nil
   }
 
   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-    guard let res = pendingPickResult else { return }
-    pendingPickResult = nil
-    guard let url = urls.first else {
-      res(nil)
-      return
-    }
-    let accessed = url.startAccessingSecurityScopedResource()
-    defer {
-      if accessed { url.stopAccessingSecurityScopedResource() }
-    }
-    do {
-      let data = try Data(contentsOf: url)
-      let bookmark = try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
-      let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
-      let modDate = (attrs?[.modificationDate] as? Date) ?? Date()
-      let writable = FileManager.default.isWritableFile(atPath: url.path)
-      res([
-        "bookmark": bookmark.base64EncodedString(),
+    guard let result = pendingPick else { return }
+    pendingPick = nil
+    guard let url = urls.first else { return result(nil) }
+    run(result) { try self.describe(url) }
+  }
+
+  // MARK: Files
+
+  private func describe(_ url: URL) throws -> [String: Any] {
+    try access(url) {
+      let data = try read(url)
+      return [
+        "handle": try bookmark(url),
+        "stableId": "ios:" + url.standardizedFileURL.path,
         "fileName": url.lastPathComponent,
-        "sizeBytes": data.count,
-        "lastModifiedMs": Int(modDate.timeIntervalSince1970 * 1000.0),
-        "canWrite": writable,
-        "bytes": FlutterStandardTypedData(bytes: data)
-      ])
-    } catch {
-      res(FlutterError(code: "PICK_READ", message: error.localizedDescription, details: nil))
+        "canWrite": FileManager.default.isWritableFile(atPath: url.path),
+        "bytes": FlutterStandardTypedData(bytes: data),
+      ]
     }
   }
 
-  private func resolveBookmark(_ bookmarkB64: String) throws -> URL {
-    guard let data = Data(base64Encoded: bookmarkB64) else {
-      throw NSError(domain: "smrt", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid bookmark"])
-    }
+  private func bookmark(_ url: URL) throws -> String {
+    try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+      .base64EncodedString()
+  }
+
+  private func withFile<T>(_ handle: String, _ body: (URL) throws -> T) throws -> T {
+    guard let data = Data(base64Encoded: handle) else { throw CocoaError(.fileReadCorruptFile) }
     var stale = false
-    return try URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale)
+    let url = try URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale)
+    return try access(url) { try body(url) }
   }
 
-  private func readSecurityScopedBookmark(_ bookmarkB64: String, result: FlutterResult) {
-    do {
-      let url = try resolveBookmark(bookmarkB64)
-      let accessed = url.startAccessingSecurityScopedResource()
-      defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-      let data = try Data(contentsOf: url)
-      result(FlutterStandardTypedData(bytes: data))
-    } catch {
-      result(FlutterError(code: "READ", message: error.localizedDescription, details: nil))
+  private func access<T>(_ url: URL, _ body: () throws -> T) throws -> T {
+    let granted = url.startAccessingSecurityScopedResource()
+    defer { if granted { url.stopAccessingSecurityScopedResource() } }
+    return try body()
+  }
+
+  /// Coordinated, so that iCloud downloads the newest version first.
+  private func read(_ url: URL) throws -> Data {
+    try coordinate { coordinator, error, finish in
+      coordinator.coordinate(readingItemAt: url, options: [], error: error) { u in
+        finish(Result { try Data(contentsOf: u) })
+      }
     }
   }
 
-  private func writeSecurityScopedBookmark(_ bookmarkB64: String, data: Data, result: FlutterResult) {
-    do {
-      let url = try resolveBookmark(bookmarkB64)
-      let accessed = url.startAccessingSecurityScopedResource()
-      defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-      try data.write(to: url, options: .atomic)
-      let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
-      let modDate = (attrs?[.modificationDate] as? Date) ?? Date()
-      result([
-        "fileName": url.lastPathComponent,
-        "sizeBytes": data.count,
-        "lastModifiedMs": Int(modDate.timeIntervalSince1970 * 1000.0)
-      ])
-    } catch {
-      result(FlutterError(code: "WRITE", message: error.localizedDescription, details: nil))
+  /// Coordinated, so that the change is uploaded and other apps do not write at the same time.
+  private func write(_ data: Data, to url: URL) throws {
+    try coordinate { coordinator, error, finish in
+      coordinator.coordinate(writingItemAt: url, options: .forReplacing, error: error) { u in
+        finish(Result {
+          do {
+            try data.write(to: u, options: .atomic)
+          } catch {
+            // Some providers allow only the file itself to be written, not a temporary one beside it.
+            try data.write(to: u)
+          }
+        })
+      }
     }
   }
 
-  private func statSecurityScopedBookmark(_ bookmarkB64: String, result: FlutterResult) {
-    do {
-      let url = try resolveBookmark(bookmarkB64)
-      let accessed = url.startAccessingSecurityScopedResource()
-      defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-      let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
-      let size = (attrs[.size] as? NSNumber)?.intValue ?? 0
-      let modDate = (attrs[.modificationDate] as? Date) ?? Date()
-      result([
-        "fileName": url.lastPathComponent,
-        "sizeBytes": size,
-        "lastModifiedMs": Int(modDate.timeIntervalSince1970 * 1000.0)
-      ])
-    } catch {
-      result(FlutterError(code: "STAT", message: error.localizedDescription, details: nil))
+  private func coordinate<T>(
+    _ body: (NSFileCoordinator, NSErrorPointer, @escaping (Result<T, Error>) -> Void) -> Void
+  ) throws -> T {
+    var outcome: Result<T, Error>?
+    var failure: NSError?
+    body(NSFileCoordinator(filePresenter: nil), &failure) { outcome = $0 }
+    if let outcome = outcome { return try outcome.get() }
+    throw failure ?? CocoaError(.fileReadUnknown)
+  }
+
+  // MARK: Replies
+
+  private static let badCall = FlutterError(code: "ARG", message: "Missing argument", details: nil)
+
+  private func run(_ result: @escaping FlutterResult, _ body: @escaping () throws -> Any?) {
+    queue.async {
+      let reply: Any?
+      do {
+        reply = try body()
+      } catch {
+        let e = error as NSError
+        let missing = e.domain == NSCocoaErrorDomain
+          && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(e.code)
+        let denied = e.domain == NSCocoaErrorDomain
+          && [NSFileReadNoPermissionError, NSFileWriteNoPermissionError].contains(e.code)
+        reply = FlutterError(
+          code: missing ? "MISSING" : denied ? "DENIED" : "FILE",
+          message: e.localizedDescription,
+          details: nil
+        )
+      }
+      DispatchQueue.main.async { result(reply) }
     }
   }
 }

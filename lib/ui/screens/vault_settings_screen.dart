@@ -8,6 +8,7 @@ import '../../core/utils/date_helpers.dart';
 import '../sheets/vault_security_sheets.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/save_status_banner.dart';
 
 /// Vault Portability, v2 Argon2id/DEK Controls, GST Master Toggle,
 /// Simple vs Accountant Mode, Chart of Accounts, Period Lock & FY Close,
@@ -540,7 +541,7 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                             side: BorderSide(
                                 color: c.debit.withValues(alpha: 0.4)),
                           ),
-                          onPressed: () => ctrl.lockVault(),
+                          onPressed: () => lockWithCare(context),
                           icon: const Icon(LucideIcons.lock, size: 16),
                           label: const Text('Lock & Switch Vault'),
                         ),

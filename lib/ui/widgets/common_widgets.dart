@@ -433,7 +433,7 @@ class RestrictedView extends StatelessWidget {
 /// reason it failed. Returns whether it worked.
 Future<bool> runWithFeedback(
   BuildContext context,
-  Future<Object?> Function() action, {
+  Future<dynamic> Function() action, {
   String? success,
 }) async {
   try {

@@ -37,6 +37,38 @@ enum VaultSaveStatus {
   unsavedToOriginal,
   readOnly,
   conflict,
+  failed,
+}
+
+/// The open file has changes that could be stored neither in the file nor on this device, so
+/// closing it would lose them.
+class UnsavedChangesException implements Exception {
+  const UnsavedChangesException();
+
+  @override
+  String toString() =>
+      'Your last changes are not saved yet. Save or export the open file first.';
+}
+
+/// A decrypted file that is about to become the open book.
+class _OpenedFile {
+  final Uint8List bytes;
+
+  /// [vaultDigest] of what is in the file now, which is not always [bytes].
+  final String digest;
+  final DecryptedVaultPayload payload;
+
+  /// [bytes] are changes from an earlier session that never reached the file.
+  final bool isUnsavedCopy;
+  final VaultConflictException? conflict;
+
+  const _OpenedFile({
+    required this.bytes,
+    required this.digest,
+    required this.payload,
+    this.isUnsavedCopy = false,
+    this.conflict,
+  });
 }
 
 /// Reactive application controller owning:
@@ -60,11 +92,18 @@ class LedgerController extends ChangeNotifier {
   VaultEncryptedMetadata? _vaultMeta;
   VaultSaveStatus _saveStatus = VaultSaveStatus.saved;
   bool _isReadOnlySession = false;
-  bool _hasPendingExportToOriginal = false;
   VaultConflictException? _pendingConflict;
-  int? _knownFileSizeBytes;
-  DateTime? _knownFileModifiedAt;
   DateTime? _lastSavedAt;
+
+  /// [vaultDigest] of the file as this app last read or wrote it.
+  String _knownDigest = '';
+
+  // Saving
+  Future<void>? _saving;
+  bool _dirty = false;
+  bool _forceNextSave = false;
+  String? _saveError;
+  bool _unsavedCopyKept = false;
 
   // Pending v1→v2 upgrade context (when user opens a legacy v0.1 file)
   Uint8List? _pendingLegacyV1Bytes;
@@ -102,7 +141,17 @@ class LedgerController extends ChangeNotifier {
   VaultEncryptedMetadata? get vaultMeta => _vaultMeta;
   VaultSaveStatus get saveStatus => _saveStatus;
   bool get isReadOnlySession => _isReadOnlySession;
-  bool get hasPendingExportToOriginal => _hasPendingExportToOriginal;
+  bool get hasPendingExportToOriginal => _activeVaultRef?.hasUnexportedChanges ?? false;
+
+  /// Why the last save failed, or null.
+  String? get saveError => _saveError;
+
+  /// The book on screen has changes its file does not have.
+  bool get hasUnsavedChanges => _dirty;
+  bool get isSaving => _saving != null;
+
+  /// The changes the file does not have are kept, encrypted, on this device.
+  bool get unsavedChangesAreKept => _unsavedCopyKept;
   VaultConflictException? get pendingConflict => _pendingConflict;
   bool get needsV1FormatUpgrade => _pendingLegacyV1Bytes != null;
   DateTime? get lastSavedAt => _lastSavedAt;
@@ -245,7 +294,7 @@ class LedgerController extends ChangeNotifier {
   }) async {
     _setBusy(true, 'Deriving Argon2id key & creating v2 encrypted vault...');
     try {
-      await lockVault(silent: true);
+      await _closeCurrent();
 
       final recoveryPhrase =
           generateRecoveryKey ? VaultRecoveryKey.generatePhrase() : '';
@@ -302,6 +351,7 @@ class LedgerController extends ChangeNotifier {
         encryptedBytes: encrypted,
       );
 
+      _knownDigest = vaultDigest(encrypted);
       await _activateUnlockedSession(
         session: session,
         ledger: ledger,
@@ -323,7 +373,7 @@ class LedgerController extends ChangeNotifier {
   }) async {
     _setBusy(true, 'Building sample Indian business vault (Argon2id v2)...');
     try {
-      await lockVault(silent: true);
+      await _closeCurrent();
 
       final session = await SmrtSqliteEngine.openEmpty();
       final ledger = LedgerDatabase(session.db);
@@ -360,6 +410,7 @@ class LedgerController extends ChangeNotifier {
         isSampleDemo: true,
       );
 
+      _knownDigest = vaultDigest(encrypted);
       await _activateUnlockedSession(
         session: session,
         ledger: ledger,
@@ -383,62 +434,151 @@ class LedgerController extends ChangeNotifier {
     String passwordOrRecoveryKey, {
     bool openReadOnly = false,
   }) async {
-    _setBusy(true, 'Deriving Argon2id key & verifying AES-256-GCM vault...');
+    _setBusy(true, 'Unlocking...');
     try {
-      final rawFileBytes = await VaultFileStore.readVaultBytes(ref);
-      final decrypted = await SmrtVaultCodec.decrypt(
-        fileBytes: rawFileBytes,
-        passwordOrRecoveryKey: passwordOrRecoveryKey,
+      final found = await _readForOpening(ref, passwordOrRecoveryKey, openReadOnly);
+      await _open(ref, found, passwordOrRecoveryKey, openReadOnly: openReadOnly);
+      if (_isReadOnlySession) return;
+      _noteOpened(
+        found.payload.unlockedWithRecoveryKey
+            ? 'Unlocked ${ref.fileName} using 24-word Recovery Key'
+            : 'Unlocked ${ref.fileName}',
       );
-
-      await lockVault(silent: true);
-      final session = await SmrtSqliteEngine.openFromBytes(decrypted.sqliteBytes);
-      final detectedSchema = LedgerSchema.detectSchemaVersion(session.db);
-
-      if (decrypted.needsFormatUpgrade || detectedSchema == 1) {
-        // Migrate in RAM first with strict pre/post total verification (§3.1)
-        // Hold original v1 bytes until user explicitly approves upgrade & keeps .v1.bak (§3.3)!
-        LedgerSchema.prepareForUse(session.db);
-        _pendingLegacyV1Bytes = rawFileBytes;
-        _pendingLegacyPassword = passwordOrRecoveryKey;
-      } else {
-        LedgerSchema.prepareForUse(session.db);
-        _pendingLegacyV1Bytes = null;
-        _pendingLegacyPassword = null;
-      }
-
-      final ledger = LedgerDatabase(session.db);
-      final resolvedName = ledger.getBusinessProfile().businessName;
-      final updatedRef = ref.copyWith(
-        displayName: resolvedName,
-        sizeBytes: rawFileBytes.length,
-      );
-
-      await _activateUnlockedSession(
-        session: session,
-        ledger: ledger,
-        sessionKey: decrypted.sessionKey,
-        ref: updatedRef,
-        meta: decrypted.metadata.copyWith(businessName: resolvedName),
-        readOnly: openReadOnly || _pendingLegacyV1Bytes != null,
-      );
-      await VaultFileStore.rememberRecentVault(updatedRef);
-
-      if (!openReadOnly && _pendingLegacyV1Bytes == null) {
-        ledger.recordAuditEvent(
-          eventType: 'VAULT_UNLOCKED',
-          summary: decrypted.unlockedWithRecoveryKey
-              ? 'Unlocked ${ref.fileName} using 24-word Recovery Key'
-              : 'Unlocked ${ref.fileName}',
-        );
-        _reloadSnapshots();
-        await _persistEncryptedVault();
-      } else {
-        _reloadSnapshots();
+      if (found.isUnsavedCopy) {
+        _dirty = true;
+        _unsavedCopyKept = true;
+        if (found.conflict != null) {
+          _pendingConflict = found.conflict;
+          _saveStatus = VaultSaveStatus.conflict;
+          notifyListeners();
+        } else {
+          await _save();
+        }
       }
     } finally {
       _setBusy(false);
     }
+  }
+
+  /// Being opened is recorded in the audit log, but written to the file only with the next real
+  /// change. Otherwise just looking at a file on one device would make a conflict on another.
+  void _noteOpened(String summary) {
+    _ledgerDb!.recordAuditEvent(eventType: 'VAULT_UNLOCKED', summary: summary);
+    _reloadSnapshots();
+  }
+
+  /// Reads and decrypts [ref]. If an earlier save could not be finished, its changes are used.
+  Future<_OpenedFile> _readForOpening(
+    VaultFileRef ref,
+    String secret,
+    bool openReadOnly,
+  ) async {
+    Uint8List? disk;
+    Object? diskError;
+    try {
+      disk = await VaultFileStore.readVaultBytes(ref);
+    } catch (e) {
+      diskError = e;
+    }
+    final kept = openReadOnly ? null : await VaultFileStore.readUnsavedCopy(ref);
+
+    Future<_OpenedFile> openDisk() async {
+      if (disk == null) throw diskError!;
+      return _OpenedFile(
+        bytes: disk,
+        digest: vaultDigest(disk),
+        payload: await SmrtVaultCodec.decrypt(fileBytes: disk, passwordOrRecoveryKey: secret),
+      );
+    }
+
+    if (kept == null) return openDisk();
+    final diskDigest = disk == null ? null : vaultDigest(disk);
+    if (diskDigest == vaultDigest(kept.bytes)) {
+      // The write did finish; the app was stopped before it could note that.
+      await VaultFileStore.dropUnsavedCopy(ref);
+      return openDisk();
+    }
+
+    final DecryptedVaultPayload mine;
+    try {
+      mine = await SmrtVaultCodec.decrypt(fileBytes: kept.bytes, passwordOrRecoveryKey: secret);
+    } on VaultCryptoException {
+      // The password was changed elsewhere in the meantime. Open the file, and keep the changes
+      // as a separate file that still has the old password.
+      final opened = await openDisk();
+      await VaultFileStore.createVaultFile(
+        baseName: '${ref.displayName}_unsaved_changes',
+        displayName: '${ref.displayName} (unsaved changes, old password)',
+        encryptedBytes: kept.bytes,
+      );
+      await VaultFileStore.dropUnsavedCopy(ref);
+      return opened;
+    }
+
+    final untouched = diskDigest == kept.baseDigest;
+    final halfWritten = disk != null && kept.wasCutShortAs(disk);
+    return _OpenedFile(
+      bytes: kept.bytes,
+      digest: diskDigest ?? kept.baseDigest,
+      payload: mine,
+      isUnsavedCopy: true,
+      conflict: untouched || halfWritten
+          ? null
+          : disk != null
+              ? VaultConflictException(
+                  VaultConflictKind.changed,
+                  '"${ref.fileName}" was changed somewhere else while changes from this device were waiting to be saved. You are looking at this device\'s version.',
+                )
+              : VaultConflictException(
+                  diskError is VaultMissingException
+                      ? VaultConflictKind.missing
+                      : VaultConflictKind.cannotCheck,
+                  '${VaultFileStore.describeFileError(diskError!)} You are looking at the version kept on this device.',
+                ),
+    );
+  }
+
+  /// Makes [found] the open book. The one that was open stays open until the new one is ready.
+  Future<void> _open(
+    VaultFileRef ref,
+    _OpenedFile found,
+    String? secret, {
+    bool openReadOnly = false,
+    bool discardCurrent = false,
+  }) async {
+    final payload = found.payload;
+    final session = await SmrtSqliteEngine.openFromBytes(payload.sqliteBytes);
+    final bool isV1;
+    final LedgerDatabase ledger;
+    final String businessName;
+    try {
+      isV1 = payload.needsFormatUpgrade || LedgerSchema.detectSchemaVersion(session.db) == 1;
+      LedgerSchema.prepareForUse(session.db);
+      ledger = LedgerDatabase(session.db);
+      businessName = ledger.getBusinessProfile().businessName;
+      await _closeCurrent(discardUnsaved: discardCurrent);
+    } catch (_) {
+      session.disposeAndWipe();
+      payload.sessionKey.wipe();
+      rethrow;
+    }
+    if (isV1) {
+      // Migrated in memory only. The file is not touched until the user approves the upgrade, and
+      // the original bytes are backed up first (§3.3).
+      _pendingLegacyV1Bytes = found.bytes;
+      _pendingLegacyPassword = secret;
+    }
+    final updatedRef = ref.copyWith(displayName: businessName, sizeBytes: found.bytes.length);
+    _knownDigest = found.digest;
+    await _activateUnlockedSession(
+      session: session,
+      ledger: ledger,
+      sessionKey: payload.sessionKey,
+      ref: updatedRef,
+      meta: payload.metadata.copyWith(businessName: businessName),
+      readOnly: openReadOnly || isV1,
+    );
+    await VaultFileStore.rememberRecentVault(updatedRef);
   }
 
   /// Explicitly upgrades an opened legacy v1 `.smrtledg` file to v2 Argon2id+DEK,
@@ -474,8 +614,8 @@ class LedgerController extends ChangeNotifier {
         eventType: 'FORMAT_UPGRADED_V2',
         summary: 'Upgraded .smrtledg container from v1 (PBKDF2) to v2 (Argon2id + DEK). Backup saved at $bakPath.',
       );
-      await _persistEncryptedVault(forceOverwrite: true);
       _reloadSnapshots();
+      await _save();
       return (bakPath, recoveryPhrase);
     } finally {
       _setBusy(false);
@@ -492,54 +632,44 @@ class LedgerController extends ChangeNotifier {
   }) async {
     _setBusy(true, 'Decrypting ${picked.fileName}...');
     try {
-      final decrypted = await SmrtVaultCodec.decrypt(
+      final payload = await SmrtVaultCodec.decrypt(
         fileBytes: picked.bytes,
         passwordOrRecoveryKey: passwordOrRecoveryKey,
       );
-      final session = await SmrtSqliteEngine.openFromBytes(decrypted.sqliteBytes);
-      final detectedSchema = LedgerSchema.detectSchemaVersion(session.db);
-      final isV1 = decrypted.needsFormatUpgrade || detectedSchema == 1;
-      if (isV1) {
-        LedgerSchema.prepareForUse(session.db);
-      } else {
-        LedgerSchema.prepareForUse(session.db);
-      }
-      final ledger = LedgerDatabase(session.db);
-      final displayName = ledger.getBusinessProfile().businessName;
-
       final ref = await VaultFileStore.registerOrImportExternalVault(
         picked: picked,
-        displayName: displayName,
+        displayName: payload.metadata.businessName,
       );
-
-      await lockVault(silent: true);
-      if (isV1) {
-        _pendingLegacyV1Bytes = picked.bytes;
-        _pendingLegacyPassword = passwordOrRecoveryKey;
+      if (!openReadOnly && await VaultFileStore.readUnsavedCopy(ref) != null) {
+        payload.sessionKey.wipe();
+        await unlockVault(ref, passwordOrRecoveryKey);
+        return;
       }
-      await _activateUnlockedSession(
-        session: session,
-        ledger: ledger,
-        sessionKey: decrypted.sessionKey,
-        ref: ref,
-        meta: decrypted.metadata.copyWith(businessName: displayName),
-        readOnly: openReadOnly || isV1,
-      );
-      if (!openReadOnly && !isV1) {
-        ledger.recordAuditEvent(
-          eventType: 'VAULT_OPENED',
-          summary: 'Opened portable vault ${picked.fileName} (${ref.canWriteOriginal ? "in-place write-back" : "export required"})',
+      try {
+        await _open(
+          ref,
+          _OpenedFile(bytes: picked.bytes, digest: vaultDigest(picked.bytes), payload: payload),
+          passwordOrRecoveryKey,
+          openReadOnly: openReadOnly,
         );
-        _reloadSnapshots();
-        await _persistEncryptedVault();
-      } else {
-        _reloadSnapshots();
+      } catch (_) {
+        // Leave no copy or recent entry behind for a file that cannot be used.
+        ref.canWriteOriginal
+            ? await VaultFileStore.forgetRecentVault(ref.id)
+            : await VaultFileStore.deleteLocalVault(ref);
+        rethrow;
       }
+      if (!_isReadOnlySession) _noteOpened('Opened ${picked.fileName}');
       await refreshAvailableVaults();
     } finally {
       _setBusy(false);
     }
   }
+
+  /// The status when the file holds everything.
+  VaultSaveStatus get _savedStatus => hasPendingExportToOriginal
+      ? VaultSaveStatus.unsavedToOriginal
+      : VaultSaveStatus.saved;
 
   Future<void> _activateUnlockedSession({
     required SmrtSqliteSession session,
@@ -556,184 +686,156 @@ class LedgerController extends ChangeNotifier {
     _vaultMeta = meta;
     _isReadOnlySession = readOnly;
     _pendingConflict = null;
-    _knownFileSizeBytes = ref.sizeBytes;
-    _knownFileModifiedAt = ref.lastModified;
-    _lastSavedAt = ref.lastModified;
-    _hasPendingExportToOriginal = !ref.canWriteOriginal;
-    _saveStatus = readOnly
-        ? VaultSaveStatus.readOnly
-        : (ref.canWriteOriginal
-            ? VaultSaveStatus.saved
-            : VaultSaveStatus.unsavedToOriginal);
+    _dirty = false;
+    _saveError = null;
+    _unsavedCopyKept = false;
+    _lastSavedAt = null;
+    _saveStatus = readOnly ? VaultSaveStatus.readOnly : _savedStatus;
 
-    if (!readOnly) {
-      await VaultFileStore.writeLockMarker(
+    if (!readOnly) await _writeLockMarker(ref);
+    _reloadSnapshots();
+  }
+
+  Future<void> _writeLockMarker(VaultFileRef ref) => VaultFileStore.writeLockMarker(
         ref,
         VaultLockMarker(
           deviceName: VaultFileStore.currentDeviceName,
           openedAt: DateTime.now().toUtc(),
         ),
       );
-    }
-    _reloadSnapshots();
-  }
 
   /// Changes the master password by re-wrapping ONLY the 32-byte DEK slot without
   /// re-encrypting the SQLite payload bytes (§3.3)!
   Future<void> changeVaultPassword({
     required String currentPassword,
     required String newPassword,
-  }) async {
-    if (!isUnlocked || _activeVaultRef == null || _sessionKey == null) return;
-    if (_isReadOnlySession) {
-      throw const FinancialIntegrityException('Cannot change password in read-only mode.');
-    }
-    _ledgerDb!.authorize(const Access(owner: true));
-    _setBusy(true, 'Re-wrapping DEK slot with new Argon2id password...');
-    try {
-      final currentBytes = await VaultFileStore.readVaultBytes(_activeVaultRef!);
-      final verified = await SmrtVaultCodec.decrypt(
-        fileBytes: currentBytes,
-        passwordOrRecoveryKey: currentPassword,
-      );
-      verified.sessionKey.wipe();
-
-      final (rewrappedBytes, updatedSessionKey) =
-          await SmrtVaultCodec.rewrapKeySlotsInPlace(
-        existingV2Bytes: currentBytes,
-        currentSessionKey: _sessionKey!,
+  }) =>
+      _changeKeys(
+        currentPassword: currentPassword,
         newPassword: newPassword,
-      );
-
-      _sessionKey?.wipe();
-      _sessionKey = updatedSessionKey;
-
-      final updatedRef = await VaultFileStore.writeVaultBytes(
-        _activeVaultRef!,
-        rewrappedBytes,
-        expectedSizeBytes: _knownFileSizeBytes,
-        expectedLastModified: _knownFileModifiedAt,
-      );
-      _activeVaultRef = updatedRef;
-      _knownFileSizeBytes = updatedRef.sizeBytes;
-      _knownFileModifiedAt = updatedRef.lastModified;
-      _lastSavedAt = DateTime.now();
-
-      _ledgerDb!.recordAuditEvent(
         eventType: 'PASSWORD_CHANGED',
-        summary: 'Rotated master password (DEK re-wrapped without payload re-encryption)',
+        summary: 'Changed the file password',
       );
-      _reloadSnapshots();
-      await _persistEncryptedVault();
-    } finally {
-      _setBusy(false);
-    }
-  }
 
   /// Generates a fresh 24-word Recovery Key and re-wraps Slot 2 without re-encrypting payload.
   Future<String> regenerateRecoveryKey(String currentPassword) async {
-    if (!isUnlocked || _activeVaultRef == null || _sessionKey == null) {
-      throw StateError('Vault is locked.');
-    }
+    final phrase = VaultRecoveryKey.generatePhrase();
+    await _changeKeys(
+      currentPassword: currentPassword,
+      newPassword: currentPassword,
+      newRecoveryPhrase: phrase,
+      eventType: 'RECOVERY_KEY_ROTATED',
+      summary: 'Generated new 24-word Recovery Key slot',
+    );
+    return phrase;
+  }
+
+  /// The new keys are used only once the file holding them has been written, so a failure leaves
+  /// the old password working.
+  Future<void> _changeKeys({
+    required String currentPassword,
+    required String newPassword,
+    String? newRecoveryPhrase,
+    required String eventType,
+    required String summary,
+  }) async {
+    if (!isUnlocked || _activeVaultRef == null) throw StateError('Vault is locked.');
     if (_isReadOnlySession) {
-      throw const FinancialIntegrityException('Cannot change the recovery key in read-only mode.');
+      throw const FinancialIntegrityException('This file is open in read-only mode.');
     }
     _ledgerDb!.authorize(const Access(owner: true));
-    _setBusy(true, 'Generating new 24-word Recovery Key...');
+    _setBusy(true, 'Changing keys...');
     try {
+      if (_dirty) await _save();
+      if (_dirty) throw const UnsavedChangesException();
       final currentBytes = await VaultFileStore.readVaultBytes(_activeVaultRef!);
       final verified = await SmrtVaultCodec.decrypt(
         fileBytes: currentBytes,
         passwordOrRecoveryKey: currentPassword,
       );
       verified.sessionKey.wipe();
+      if (newRecoveryPhrase != null && verified.unlockedWithRecoveryKey) {
+        throw const FinancialIntegrityException('Enter the file password, not the recovery key.');
+      }
 
-      final phrase = VaultRecoveryKey.generatePhrase();
-      final (rewrappedBytes, updatedKey) =
-          await SmrtVaultCodec.rewrapKeySlotsInPlace(
+      final (rewrapped, newKey) = await SmrtVaultCodec.rewrapKeySlotsInPlace(
         existingV2Bytes: currentBytes,
         currentSessionKey: _sessionKey!,
-        newPassword: currentPassword,
-        newRecoveryKeyPhrase: phrase,
+        newPassword: newPassword,
+        newRecoveryKeyPhrase: newRecoveryPhrase,
       );
-      _sessionKey?.wipe();
-      _sessionKey = updatedKey;
-
-      final updatedRef = await VaultFileStore.writeVaultBytes(
-        _activeVaultRef!,
-        rewrappedBytes,
-        expectedSizeBytes: _knownFileSizeBytes,
-        expectedLastModified: _knownFileModifiedAt,
-      );
-      _activeVaultRef = updatedRef;
-      _knownFileSizeBytes = updatedRef.sizeBytes;
-      _knownFileModifiedAt = updatedRef.lastModified;
-      _ledgerDb!.recordAuditEvent(
-        eventType: 'RECOVERY_KEY_ROTATED',
-        summary: 'Generated new 24-word Recovery Key slot',
-      );
+      try {
+        _activeVaultRef = await VaultFileStore.writeVaultBytes(
+          _activeVaultRef!,
+          rewrapped,
+          expectedDigest: _knownDigest,
+        );
+      } catch (_) {
+        newKey.wipe();
+        // The write may have stopped half way. Put the file back with the keys still in use.
+        await _save();
+        rethrow;
+      }
+      _knownDigest = vaultDigest(rewrapped);
+      _sessionKey!.wipe();
+      _sessionKey = newKey;
+      _ledgerDb!.recordAuditEvent(eventType: eventType, summary: summary);
       _reloadSnapshots();
-      await _persistEncryptedVault();
-      return phrase;
+      await _save();
     } finally {
       _setBusy(false);
     }
   }
 
   // Conflict Resolution Actions (§3.4)
-  Future<void> resolveConflictOverwrite() async {
-    _pendingConflict = null;
-    await _persistEncryptedVault(forceOverwrite: true);
-  }
+  Future<void> resolveConflictOverwrite() => _save(forceOverwrite: true);
 
   Future<VaultFileRef> resolveConflictSaveAsCopy() async {
-    if (!isUnlocked || _sqliteSession == null || _sessionKey == null) {
-      throw StateError('Vault is locked.');
-    }
-    _pendingConflict = null;
-    final nextRev = (_vaultMeta?.revision ?? 1) + 1;
-    final meta = (_vaultMeta ??
-            VaultEncryptedMetadata(
-              businessName: profile.businessName,
-              schemaVersion: kLedgerSchemaVersion,
-              appVersion: '0.2.0',
-              revision: nextRev,
-              lastSavedDevice: VaultFileStore.currentDeviceName,
-              lastSavedAt: DateTime.now().toUtc(),
-              createdAt: DateTime.now().toUtc(),
-            ))
-        .copyWith(
-      businessName: profile.businessName,
-      revision: nextRev,
-      lastSavedDevice: VaultFileStore.currentDeviceName,
-      lastSavedAt: DateTime.now().toUtc(),
-    );
-    final encrypted = await SmrtVaultCodec.encryptV2(
-      sqliteBytes: _sqliteSession!.exportSqliteBytes(),
-      sessionKey: _sessionKey!,
-      metadata: meta,
-    );
+    if (!isUnlocked) throw StateError('Vault is locked.');
+    await _saving;
+    final old = _activeVaultRef!;
+    final (encrypted, meta) = await _encryptCurrent();
     final copyRef = await VaultFileStore.createVaultFile(
       baseName: '${profile.businessName}_copy',
       displayName: '${profile.businessName} (Copy)',
       encryptedBytes: encrypted,
     );
+    await VaultFileStore.dropUnsavedCopy(old);
+    await VaultFileStore.removeLockMarker(old);
+    await _writeLockMarker(copyRef);
     _activeVaultRef = copyRef;
-    _vaultMeta = meta;
-    _knownFileSizeBytes = copyRef.sizeBytes;
-    _knownFileModifiedAt = copyRef.lastModified;
-    _saveStatus = VaultSaveStatus.saved;
-    _lastSavedAt = DateTime.now();
+    _knownDigest = vaultDigest(encrypted);
+    _markSaved(meta);
     await refreshAvailableVaults();
-    notifyListeners();
     return copyRef;
   }
 
-  Future<void> resolveConflictReloadTheirs(String password) async {
+  /// Opens the version that is in the file now. The changes made here are lost.
+  Future<void> resolveConflictReloadTheirs() async {
     final ref = _activeVaultRef;
-    if (ref == null) return;
-    _pendingConflict = null;
-    await unlockVault(ref, password);
+    if (ref == null || _sessionKey == null) return;
+    _setBusy(true, 'Opening the other version...');
+    try {
+      await _saving;
+      final bytes = await VaultFileStore.readVaultBytes(ref);
+      final payload = await SmrtVaultCodec.decryptOtherVersion(
+        fileBytes: bytes,
+        current: _sessionKey!,
+      );
+      final me = _activeProfile?.id;
+      await _open(
+        ref,
+        _OpenedFile(bytes: bytes, digest: vaultDigest(bytes), payload: payload),
+        null,
+        discardCurrent: true,
+      );
+      // Same person, same device: do not ask for the PIN again if the profile still exists.
+      final same = _ledgerDb!.getProfiles().where((p) => p.id == me).firstOrNull;
+      if (same != null) _ledgerDb!.setActiveProfile(same);
+      _reloadSnapshots();
+    } finally {
+      _setBusy(false);
+    }
   }
 
   Future<void> forgetRecentVault(VaultFileRef ref) async {
@@ -742,24 +844,25 @@ class LedgerController extends ChangeNotifier {
   }
 
   Future<void> deleteLocalVault(VaultFileRef ref) async {
-    if (_activeVaultRef?.id == ref.id) {
-      await lockVault();
-    }
+    if (_activeVaultRef?.id == ref.id) await lockVault(discardUnsaved: true);
     await VaultFileStore.deleteLocalVault(ref);
     await refreshAvailableVaults();
   }
 
-  Future<String> exportEncryptedVaultCopy({bool preferSaveDialog = false}) async {
-    if (!isUnlocked || _activeVaultRef == null || _sqliteSession == null || _sessionKey == null) {
-      throw StateError('No active unlocked vault.');
-    }
+  /// The open book as it is on screen, encrypted, whether or not it could be saved.
+  Future<Uint8List> encryptedCopy() async {
+    if (!isUnlocked) throw StateError('No file is open.');
     // A copy is also how changes leave a device that cannot write to the original file, so that
     // case is always allowed. The copy is encrypted with the same password either way.
-    if (!_hasPendingExportToOriginal) _ledgerDb!.authorize(const Access(export: true));
-    if (!_isReadOnlySession && _pendingLegacyV1Bytes == null) {
-      await _persistEncryptedVault();
+    if (!hasPendingExportToOriginal && !_dirty) {
+      _ledgerDb!.authorize(const Access(export: true));
     }
-    final bytes = await VaultFileStore.readVaultBytes(_activeVaultRef!);
+    // An old-format file is handed over as it is until its upgrade is approved.
+    return _pendingLegacyV1Bytes ?? (await _encryptCurrent()).$1;
+  }
+
+  Future<String?> exportEncryptedVaultCopy({bool preferSaveDialog = false}) async {
+    final bytes = await encryptedCopy();
     final msg = await VaultFileStore.exportOrShareBytes(
       fileName: _activeVaultRef!.fileName,
       bytes: bytes,
@@ -767,18 +870,30 @@ class LedgerController extends ChangeNotifier {
       subject: '${profile.businessName} — Encrypted SMRT Ledger Vault',
       preferSaveDialog: preferSaveDialog,
     );
-    _hasPendingExportToOriginal = false;
-    if (!_isReadOnlySession) {
-      _saveStatus = VaultSaveStatus.saved;
+    final ref = _activeVaultRef;
+    if (msg != null && ref != null && ref.hasUnexportedChanges) {
+      _activeVaultRef = ref.copyWith(hasUnexportedChanges: false);
+      await VaultFileStore.rememberRecentVault(_activeVaultRef!);
+      if (_saveStatus == VaultSaveStatus.unsavedToOriginal) _saveStatus = VaultSaveStatus.saved;
+      notifyListeners();
     }
-    notifyListeners();
     return msg;
   }
 
-  Future<void> lockVault({bool silent = false}) async {
+  /// Closes the open file. Changes that cannot be written to it are kept on this device and added
+  /// the next time it is opened. Returns false, and stays open, if they cannot be kept either and
+  /// [discardUnsaved] is not set.
+  Future<bool> lockVault({bool silent = false, bool discardUnsaved = false}) async {
+    await _saving;
+    if (_dirty && !discardUnsaved) {
+      await _save();
+      if (_dirty && !_unsavedCopyKept) return false;
+    }
     final ref = _activeVaultRef;
     if (ref != null && !_isReadOnlySession) {
+      if (discardUnsaved) await VaultFileStore.dropUnsavedCopy(ref);
       await VaultFileStore.removeLockMarker(ref);
+      await VaultFileStore.clearSharedFiles();
     }
     _sqliteSession?.disposeAndWipe();
     _sqliteSession = null;
@@ -791,29 +906,108 @@ class LedgerController extends ChangeNotifier {
     _pendingLegacyV1Bytes = null;
     _pendingLegacyPassword = null;
     _isReadOnlySession = false;
-    _hasPendingExportToOriginal = false;
+    _dirty = false;
+    _saveError = null;
+    _unsavedCopyKept = false;
     _profile = null;
     _profiles = [];
     _activeProfile = null;
     _clearBookSnapshots();
-    if (!silent) notifyListeners();
+    if (!silent) await refreshAvailableVaults();
+    return true;
   }
 
-  Future<void> _persistEncryptedVault({bool forceOverwrite = false}) async {
-    if (!isUnlocked || _activeVaultRef == null || _isReadOnlySession) return;
-    if (_pendingLegacyV1Bytes != null) return;
+  Future<void> _closeCurrent({bool discardUnsaved = false}) async {
+    if (!await lockVault(silent: true, discardUnsaved: discardUnsaved)) {
+      throw const UnsavedChangesException();
+    }
+  }
 
-    _saveStatus = VaultSaveStatus.saving;
+  // ---------------------------------------------------------------------------
+  // Saving
+  // ---------------------------------------------------------------------------
+
+  /// Tries again to save changes that are not in the file yet.
+  Future<void> saveNow() async {
+    if (_dirty) await _save();
+  }
+
+  /// Writes the open book to its file. Never throws: the change is already in the book, so a
+  /// caller that saw an error would make the user enter it twice. [saveStatus] says how it went.
+  ///
+  /// Only one save runs at a time. A change made meanwhile is picked up before it finishes.
+  Future<void> _save({bool forceOverwrite = false}) {
+    if (!isUnlocked || _isReadOnlySession || _pendingLegacyV1Bytes != null) {
+      return Future.value();
+    }
+    _dirty = true;
+    _forceNextSave |= forceOverwrite;
+    return _saving ??= _saveLoop().whenComplete(() => _saving = null);
+  }
+
+  Future<void> _saveLoop() async {
+    do {
+      _dirty = false;
+      final force = _forceNextSave;
+      _forceNextSave = false;
+      _saveStatus = VaultSaveStatus.saving;
+      notifyListeners();
+
+      Uint8List? encrypted;
+      try {
+        final VaultEncryptedMetadata meta;
+        (encrypted, meta) = await _encryptCurrent();
+        _activeVaultRef = await VaultFileStore.writeVaultBytes(
+          _activeVaultRef!,
+          encrypted,
+          updatedDisplayName: profile.businessName,
+          expectedDigest: _knownDigest,
+          forceOverwrite: force,
+        );
+        _knownDigest = vaultDigest(encrypted);
+        _markSaved(meta);
+      } catch (e) {
+        _dirty = true;
+        _unsavedCopyKept = encrypted != null &&
+            await VaultFileStore.keepUnsavedCopy(
+              _activeVaultRef!,
+              UnsavedCopy(bytes: encrypted, baseDigest: _knownDigest),
+            );
+        if (e is VaultConflictException) {
+          _pendingConflict = e;
+          _saveError = null;
+          _saveStatus = VaultSaveStatus.conflict;
+        } else {
+          _pendingConflict = null;
+          _saveError = VaultFileStore.describeFileError(e);
+          _saveStatus = VaultSaveStatus.failed;
+        }
+        notifyListeners();
+        return;
+      }
+    } while (_dirty);
+    await refreshAvailableVaults();
+  }
+
+  void _markSaved(VaultEncryptedMetadata meta) {
+    _vaultMeta = meta;
+    _lastSavedAt = DateTime.now();
+    _pendingConflict = null;
+    _saveError = null;
+    _unsavedCopyKept = false;
+    _saveStatus = _savedStatus;
     notifyListeners();
+  }
 
-    final nextRev = (_vaultMeta?.revision ?? 0) + 1;
+  Future<(Uint8List, VaultEncryptedMetadata)> _encryptCurrent() async {
     final nowUtc = DateTime.now().toUtc();
-    final nextMeta = (_vaultMeta ??
+    final revision = (_vaultMeta?.revision ?? 0) + 1;
+    final meta = (_vaultMeta ??
             VaultEncryptedMetadata(
               businessName: profile.businessName,
               schemaVersion: kLedgerSchemaVersion,
               appVersion: '0.2.0',
-              revision: nextRev,
+              revision: revision,
               lastSavedDevice: VaultFileStore.currentDeviceName,
               lastSavedAt: nowUtc,
               createdAt: nowUtc,
@@ -822,44 +1016,16 @@ class LedgerController extends ChangeNotifier {
       businessName: profile.businessName,
       schemaVersion: kLedgerSchemaVersion,
       appVersion: '0.2.0',
-      revision: nextRev,
+      revision: revision,
       lastSavedDevice: VaultFileStore.currentDeviceName,
       lastSavedAt: nowUtc,
     );
-
-    final encrypted = await SmrtVaultCodec.encryptV2(
+    final bytes = await SmrtVaultCodec.encryptV2(
       sqliteBytes: _sqliteSession!.exportSqliteBytes(),
       sessionKey: _sessionKey!,
-      metadata: nextMeta,
+      metadata: meta,
     );
-
-    try {
-      final updatedRef = await VaultFileStore.writeVaultBytes(
-        _activeVaultRef!,
-        encrypted,
-        updatedDisplayName: profile.businessName,
-        expectedSizeBytes: _knownFileSizeBytes,
-        expectedLastModified: _knownFileModifiedAt,
-        forceOverwrite: forceOverwrite,
-      );
-      _activeVaultRef = updatedRef;
-      _vaultMeta = nextMeta;
-      _knownFileSizeBytes = updatedRef.sizeBytes;
-      _knownFileModifiedAt = updatedRef.lastModified;
-      _lastSavedAt = DateTime.now();
-      _pendingConflict = null;
-      _hasPendingExportToOriginal = !updatedRef.canWriteOriginal;
-      _saveStatus = updatedRef.canWriteOriginal
-          ? VaultSaveStatus.saved
-          : VaultSaveStatus.unsavedToOriginal;
-      await refreshAvailableVaults();
-      notifyListeners();
-    } on VaultConflictException catch (conflict) {
-      _pendingConflict = conflict;
-      _saveStatus = VaultSaveStatus.conflict;
-      notifyListeners();
-      rethrow;
-    }
+    return (bytes, meta);
   }
 
   void _reloadSnapshots() {
@@ -934,7 +1100,7 @@ class LedgerController extends ChangeNotifier {
     }
     final result = action(db);
     _reloadSnapshots();
-    await _persistEncryptedVault();
+    await _save();
     return result;
   }
 
@@ -1017,7 +1183,7 @@ class LedgerController extends ChangeNotifier {
       summary: '${fresh.name} (${fresh.role.label}) is now using the file',
     );
     _reloadSnapshots();
-    await _persistEncryptedVault();
+    await _save();
   }
 
   /// Hands the device to someone else without closing the file: whoever is next has to choose their
@@ -1085,7 +1251,7 @@ class LedgerController extends ChangeNotifier {
       db.resetOwnerPin(newPin);
       _pinTries.clear();
       _reloadSnapshots();
-      await _persistEncryptedVault();
+      await _save();
     } finally {
       _setBusy(false);
     }
@@ -1952,7 +2118,7 @@ class LedgerController extends ChangeNotifier {
   // Exports
   // ---------------------------------------------------------------------------
 
-  Future<String> exportPartyStatementPdf(String partyId) async {
+  Future<String?> exportPartyStatementPdf(String partyId) async {
     _reader(Access(export: true, balances: true, partyIds: [partyId]));
     final summary = getPartySummary(partyId);
     if (summary == null) throw StateError('Party not found');
@@ -1971,7 +2137,7 @@ class LedgerController extends ChangeNotifier {
     );
   }
 
-  Future<String> exportInvoicePdf(String invoiceId) async {
+  Future<String?> exportInvoicePdf(String invoiceId) async {
     _reader(Access(export: true, invoiceId: invoiceId));
     final invoice = getInvoiceById(invoiceId);
     if (invoice == null) throw StateError('Invoice not found');
@@ -1990,7 +2156,7 @@ class LedgerController extends ChangeNotifier {
     );
   }
 
-  Future<String> exportOutstandingPdf() async {
+  Future<String?> exportOutstandingPdf() async {
     _reader(const Access(export: true, balances: true));
     final bytes = await PdfExportService.generateOutstandingPdf(
       business: profile,
@@ -2005,7 +2171,7 @@ class LedgerController extends ChangeNotifier {
     );
   }
 
-  Future<String> exportPartiesCsv() async {
+  Future<String?> exportPartiesCsv() async {
     _reader(const Access(export: true, balances: true));
     final bytes = CsvExportService.exportPartiesCsv(_parties);
     return VaultFileStore.exportOrShareBytes(
@@ -2016,7 +2182,7 @@ class LedgerController extends ChangeNotifier {
     );
   }
 
-  Future<String> exportDaybookCsv({DateTime? start, DateTime? end}) async {
+  Future<String?> exportDaybookCsv({DateTime? start, DateTime? end}) async {
     _reader(const Access(export: true));
     final entries = queryEntries(startDate: start, endDate: end);
     final bytes = CsvExportService.exportDaybookCsv(entries);
@@ -2028,7 +2194,7 @@ class LedgerController extends ChangeNotifier {
     );
   }
 
-  Future<String> exportGstSummaryCsv({DateTime? start, DateTime? end}) async {
+  Future<String?> exportGstSummaryCsv({DateTime? start, DateTime? end}) async {
     _reader(const Access(export: true));
     final bytes = CsvExportService.exportGstSummaryCsv(
       getGstSummary(startDate: start, endDate: end),

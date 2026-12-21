@@ -91,3 +91,60 @@ Future<void> pumpUntil(WidgetTester tester, bool Function() done) async {
   await tester.pump(const Duration(milliseconds: 400));
   expect(done(), isTrue, reason: 'timed out waiting for the app');
 }
+
+/// Stands in for the Files app, iCloud Drive or an Android document provider.
+class FakePhoneFiles {
+  final Map<String, Uint8List> files = {};
+  bool readFails = false;
+  bool writeFails = false;
+
+  /// The app is killed after this many bytes of the next write.
+  int? dieAfter;
+
+  /// iOS hands out a new bookmark when a file is replaced.
+  String? nextHandle;
+
+  /// The file the user tapped in the Files app.
+  String? tappedFile;
+
+  void install() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('com.smrtledger/portable_file'), (call) async {
+      final args = (call.arguments as Map?) ?? const {};
+      final handle = args['handle'] as String?;
+      switch (call.method) {
+        case 'readFile':
+          if (readFails) throw PlatformException(code: 'READ', message: 'provider offline');
+          final bytes = files[handle];
+          if (bytes == null) throw PlatformException(code: 'MISSING', message: 'no such file');
+          return bytes;
+        case 'takeOpenedFile':
+          final tapped = tappedFile;
+          tappedFile = null;
+          if (tapped == null) return null;
+          return {
+            'handle': tapped,
+            'stableId': tapped,
+            'fileName': '$tapped.smrtledg',
+            'canWrite': true,
+            'bytes': files[tapped],
+          };
+        case 'writeFile':
+          if (writeFails) throw PlatformException(code: 'WRITE', message: 'no space left');
+          final bytes = args['bytes'] as Uint8List;
+          final cut = dieAfter;
+          if (cut != null) {
+            files[handle!] = Uint8List.sublistView(bytes, 0, cut);
+            dieAfter = null;
+            throw PlatformException(code: 'WRITE', message: 'killed');
+          }
+          final to = nextHandle ?? handle!;
+          files.remove(handle);
+          files[to] = Uint8List.fromList(bytes);
+          return {'handle': to};
+      }
+      return null;
+    });
+  }
+}
+
