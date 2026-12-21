@@ -151,6 +151,46 @@ END:VCARD
       expectBooksBalanced();
     });
 
+    test('goods given on credit are a sale and goods taken are a purchase; cash is untouched', () {
+      final customer = db.saveParty(name: 'Asha');
+      final supplier = db.saveParty(name: 'Mill', partyType: PartyType.supplier);
+      final cashBefore = db.getPaymentAccounts().firstWhere((a) => a.id == cash).currentBalance;
+      db.addLedgerEntry(
+        voucherType: VoucherType.youGave,
+        partyId: customer,
+        amount: rs(500),
+        paymentMode: PaymentMode.credit,
+      );
+      db.addLedgerEntry(
+        voucherType: VoucherType.youGot,
+        partyId: supplier,
+        amount: rs(300),
+        paymentMode: PaymentMode.credit,
+      );
+      final pl = db.getProfitAndLoss();
+      expect((pl.totalSales, pl.totalPurchases), (rs(500), rs(300)));
+      expect(balance(customer), rs(500));
+      expect(balance(supplier), -rs(300));
+      expect(db.getPaymentAccounts().firstWhere((a) => a.id == cash).currentBalance, cashBefore);
+      expectBooksBalanced();
+    });
+
+    test('tax on goods given on credit goes to the GST accounts, not into sales', () {
+      db.setGstEnabled(true);
+      final customer = db.saveParty(name: 'Asha');
+      db.addLedgerEntry(
+        voucherType: VoucherType.youGave,
+        partyId: customer,
+        amount: rs(100),
+        paymentMode: PaymentMode.credit,
+        gstApplied: true,
+        gstRate: const RateBps(1800),
+      );
+      expect(balance(customer), rs(118));
+      expect(db.getProfitAndLoss().totalSales, rs(100));
+      expectBooksBalanced();
+    });
+
     test('quantity and rate are kept with the entry', () {
       final p = db.saveParty(name: 'Milk home');
       db.addLedgerEntry(

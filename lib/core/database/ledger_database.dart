@@ -1989,11 +1989,26 @@ class LedgerDatabase {
     }
 
     switch (voucherType) {
+      // Without a cash or bank account, goods changed hands and not money: a sale or a purchase.
       case VoucherType.youGave:
         add(partyCtrl, gross.paise, 0, pId: partyId, note: 'You Gave (Dr)');
-        add(fallbackAcct, 0, gross.paise, note: 'Payment out');
+        if (accountId != null) {
+          add(accountId, 0, gross.paise, note: 'Payment out');
+        } else {
+          add(_systemAccountId(SystemAccountCodes.sales), 0, taxable.paise, note: 'Goods on credit');
+          add(_systemAccountId(SystemAccountCodes.outputCgst), 0, cgst.paise, note: 'Output CGST');
+          add(_systemAccountId(SystemAccountCodes.outputSgst), 0, sgst.paise, note: 'Output SGST');
+          add(_systemAccountId(SystemAccountCodes.outputIgst), 0, igst.paise, note: 'Output IGST');
+        }
       case VoucherType.youGot:
-        add(fallbackAcct, gross.paise, 0, note: 'Receipt in');
+        if (accountId != null) {
+          add(accountId, gross.paise, 0, note: 'Receipt in');
+        } else {
+          add(_systemAccountId(SystemAccountCodes.purchases), taxable.paise, 0, note: 'Goods on credit');
+          add(_systemAccountId(SystemAccountCodes.inputCgst), cgst.paise, 0, note: 'Input CGST');
+          add(_systemAccountId(SystemAccountCodes.inputSgst), sgst.paise, 0, note: 'Input SGST');
+          add(_systemAccountId(SystemAccountCodes.inputIgst), igst.paise, 0, note: 'Input IGST');
+        }
         add(partyCtrl, 0, gross.paise, pId: partyId, note: 'You Got (Cr)');
       case VoucherType.cashIn:
         add(fallbackAcct, gross.paise, 0, note: 'Cash in');

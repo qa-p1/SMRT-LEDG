@@ -339,5 +339,9 @@ class VaultFileStore {
   /// Deletes reports left behind by the share sheet.
   static Future<void> clearSharedFiles() => platform_store.clearSharedFiles();
 
+  /// Deletes the temporary copy a phone's picker made. A file outside the app's own temporary
+  /// folders is the user's and is never touched.
+  static Future<void> discardPickedCopy(String? path) => platform_store.discardPickedCopy(path);
+
   static String describeFileError(Object e) => platform_store.describeFileError(e);
 }

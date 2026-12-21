@@ -678,3 +678,11 @@ Future<void> clearSharedFiles() async {
     if (await dir.exists()) await dir.delete(recursive: true);
   } catch (_) {}
 }
+
+Future<void> discardPickedCopy(String? path) async {
+  if (path == null || !(Platform.isIOS || Platform.isAndroid)) return;
+  try {
+    final ours = [Directory.systemTemp.path, (await getTemporaryDirectory()).path];
+    if (ours.any((dir) => p.isWithin(dir, path))) await File(path).delete();
+  } catch (_) {}
+}

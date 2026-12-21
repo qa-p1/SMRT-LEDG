@@ -146,6 +146,7 @@ Future<bool> keepUnsavedCopy(VaultFileRef ref, UnsavedCopy copy) async => false;
 Future<UnsavedCopy?> readUnsavedCopy(VaultFileRef ref) async => null;
 Future<void> dropUnsavedCopy(VaultFileRef ref) async {}
 Future<void> clearSharedFiles() async {}
+Future<void> discardPickedCopy(String? path) async {}
 Future<PickedVaultFile?> takeOpenedFile() async => null;
 void onFileOpened(void Function() handler) {}
 String describeFileError(Object e) => '$e';
