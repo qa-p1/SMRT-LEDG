@@ -13,6 +13,7 @@ import '../../core/utils/date_helpers.dart';
 import '../sheets/bill_line_sheet.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/item_widgets.dart';
 import '../widgets/page_frame.dart';
 import '../widgets/party_picker.dart';
 import '../widgets/sheet_parts.dart';
@@ -77,6 +78,7 @@ class _BillEditorScreenState extends State<BillEditorScreen> {
   ItcStatus _itc = ItcStatus.eligible;
   String? _sourceId;
   String? _branchId;
+  String? _godownId;
   DateTime? _againstDate;
   DateTime? _shippingBillDate;
   PaymentMode _paidBy = PaymentMode.cash;
@@ -107,6 +109,7 @@ class _BillEditorScreenState extends State<BillEditorScreen> {
       _load(from);
     } else {
       _branchId = ctrl.activeBranchId;
+      _inclusive = _type.isSalesSide && ctrl.gstEnabled && ctrl.billSettings.pricesIncludeTax;
       if (widget.partyId != null) _chooseParty(ctrl, widget.partyId!);
     }
   }
@@ -128,6 +131,7 @@ class _BillEditorScreenState extends State<BillEditorScreen> {
     _itc = d.itc;
     _sourceId = d.sourceId;
     _branchId = d.branchId;
+    _godownId = d.godownId;
     _againstDate = d.againstDate;
     _shippingBillDate = d.shippingBillDate;
     final texts = {
@@ -231,6 +235,8 @@ class _BillEditorScreenState extends State<BillEditorScreen> {
       branchId: _branchId,
       earlyDiscountRate: pct('early'),
       earlyDiscountDays: int.tryParse(_value('earlyDays')) ?? 0,
+      godownId: _godownId,
+      isCounterSale: widget.existing?.isCounterSale ?? false,
     );
   }
 
@@ -310,7 +316,9 @@ class _BillEditorScreenState extends State<BillEditorScreen> {
       builder: (_) => BillLineSheet(
         existing: index == null ? null : _lines[index],
         isCharge: index == null ? charge : _lines[index].isCharge,
-        forSale: _type.isSalesSide,
+        type: _type,
+        partyId: _partyId,
+        godownId: _godownId ?? ctrl.godowns.firstOrNull?.id,
         withGst: ctrl.gstAppliesTo(_type, _date),
         taxInclusive: _inclusive,
         day: _date,
@@ -474,6 +482,20 @@ class _BillEditorScreenState extends State<BillEditorScreen> {
           ),
         ],
         if (_type.isReturnOrNote || _type == VoucherType.saleDebitNote) ..._noteFields(source, field, gap),
+        if (ctrl.godowns.length > 1 && _type.stockDirection != 0) ...[
+          gap(),
+          DropdownButtonFormField<String>(
+            initialValue: _godownId ?? ctrl.godowns.first.id,
+            isExpanded: true,
+            decoration: InputDecoration(labelText: _type.stockDirection > 0 ? 'Goods come to' : 'Goods leave from'),
+            items: [
+              for (final g in ctrl.allGodowns)
+                if (!g.isArchived || g.id == _godownId)
+                  DropdownMenuItem(value: g.id, child: Text(g.name, overflow: TextOverflow.ellipsis)),
+            ],
+            onChanged: (v) => _edit(() => _godownId = v),
+          ),
+        ],
         gap(18),
         Row(
           children: [
@@ -616,6 +638,23 @@ class _BillEditorScreenState extends State<BillEditorScreen> {
         field('reason', 'Reason', caps: TextCapitalization.sentences),
       ];
 
+  /// "only 3 PCS there", when a new bill takes more of an item than there is.
+  String? _shortOf(LedgerController ctrl, BillLine l) {
+    if (!_isNew || _type.stockDirection >= 0 || l.itemId == null) return null;
+    final s = ctrl
+        .itemsIn(ctrl.godowns.length > 1 ? _godownId ?? ctrl.godowns.first.id : null)
+        .where((s) => s.item.id == l.itemId)
+        .firstOrNull;
+    if (s == null || !s.item.tracksStock) return null;
+    final wanted = _lines
+        .where((e) => e.itemId == l.itemId)
+        .fold(0, (t, e) => t + s.item.inMainUnit(e.quantity, e.unit).milli);
+    final fromChallan = _sourceId != null && ctrl.getInvoiceById(_sourceId!)?.invoiceType == VoucherType.deliveryChallan;
+    return wanted <= s.onHand.milli || fromChallan
+        ? null
+        : 'only ${quantityText(s.onHand.milli < 0 ? QtyMilli.zero : s.onHand, s.item.unit)} there';
+  }
+
   Widget _lineTile(LedgerController ctrl, int index, BillLine l, InvoiceLineItem worked, bool gst) {
     final c = context.colors;
     final fmt = ctrl.formatMoney;
@@ -630,7 +669,10 @@ class _BillEditorScreenState extends State<BillEditorScreen> {
           if (l.discountRate.bps > 0) 'less ${l.discountRate.format()}',
           if (l.discountFlat.isPositive) 'less ${fmt(l.discountFlat)}',
           if (gst) tax,
+          if (l.batchNo.isNotEmpty) 'batch ${l.batchNo}',
+          if (_shortOf(ctrl, l) case final s?) s,
         ].join(' · '),
+        style: _shortOf(ctrl, l) == null ? null : TextStyle(color: c.debit),
       ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,

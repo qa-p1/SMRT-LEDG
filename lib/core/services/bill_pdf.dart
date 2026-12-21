@@ -439,6 +439,7 @@ class _Sheet {
                     pw.Text(text, style: _text(8.5, bold: true)),
                     if (of.description.isNotEmpty)
                       pw.Text(of.description, style: _text(7.5, color: BillPdf._muted)),
+                    if (of.batchText case final batch?) pw.Text(batch, style: _text(7.5, color: BillPdf._muted)),
                   ],
                 )
               : pw.Text(
@@ -805,6 +806,7 @@ class _Slip {
         _rule,
         for (final l in i.items) ...[
           if (!l.isCharge) pw.Text(l.itemName, style: _text(bold: true)),
+          if (l.batchText case final batch?) pw.Text(batch, style: _text()),
           _pair(
             [
               if (l.isCharge) l.itemName else '${l.quantity.format()} ${l.unit} × ${plain(l.unitPrice)}',

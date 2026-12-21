@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../constants/accounting_constants.dart';
+import '../utils/date_helpers.dart';
 import 'bill_draft.dart';
 import 'money.dart';
 
@@ -72,6 +73,15 @@ class InvoiceLineItem {
   });
 
   Money get totalTax => cgstAmount + sgstAmount + igstAmount + cessAmount;
+
+  /// "Batch A12, expires Jun 2027" and the serial numbers, or null when there are none.
+  String? get batchText => batchNo.isEmpty && serials.isEmpty
+      ? null
+      : [
+          if (batchNo.isNotEmpty)
+            'Batch $batchNo${batchExpiry == null ? '' : ', expires ${DateHelpers.monthYear.format(batchExpiry!)}'}',
+          if (serials.isNotEmpty) 'S/N ${serials.join(', ')}',
+        ].join(' · ');
 
   static InvoiceLineItem calculate({
     required String id,

@@ -385,6 +385,8 @@ class QtyMilli {
   static const QtyMilli one = QtyMilli(1000);
   static const QtyMilli zero = QtyMilli(0);
 
+  bool operator >(QtyMilli other) => milli > other.milli;
+
   @override
   bool operator ==(Object other) => other is QtyMilli && other.milli == milli;
 

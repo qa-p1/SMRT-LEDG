@@ -1,11 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/constants/accounting_constants.dart';
+import '../../core/device/scanner.dart';
 import '../../core/models/bill_draft.dart';
+import '../../core/models/item.dart';
 import '../../core/models/money.dart';
 import '../../core/state/ledger_controller.dart';
+import '../../core/utils/date_helpers.dart';
+import '../screens/stock_paper_screen.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/item_widgets.dart';
 import '../widgets/page_frame.dart';
 import '../widgets/sheet_parts.dart';
 
@@ -13,7 +19,11 @@ import '../widgets/sheet_parts.dart';
 class BillLineSheet extends StatefulWidget {
   final BillLine? existing;
   final bool isCharge;
-  final bool forSale;
+  final VoucherType type;
+
+  /// Whose prices to use, and where the goods are.
+  final String? partyId;
+  final String? godownId;
   final bool withGst;
   final bool taxInclusive;
 
@@ -22,11 +32,15 @@ class BillLineSheet extends StatefulWidget {
   final RateBps suggestedRate;
   final ValueChanged<BillLine> onSave;
 
+  bool get forSale => type.isSalesSide;
+
   const BillLineSheet({
     super.key,
     this.existing,
     this.isCharge = false,
-    required this.forSale,
+    required this.type,
+    this.partyId,
+    this.godownId,
     required this.withGst,
     this.taxInclusive = false,
     required this.day,
@@ -48,6 +62,10 @@ class _BillLineSheetState extends State<BillLineSheet> {
   final _cess = TextEditingController();
   final _cessPerUnit = TextEditingController();
   final _about = TextEditingController();
+  final _batch = TextEditingController();
+  final _serials = TextEditingController();
+  DateTime? _expiry;
+  bool _keepAsItem = false;
   String _unit = 'PCS';
   String? _itemId;
   bool _discountInRupees = false;
@@ -62,7 +80,7 @@ class _BillLineSheetState extends State<BillLineSheet> {
 
   @override
   void dispose() {
-    for (final c in [_name, _qty, _rate, _hsn, _discount, _cess, _cessPerUnit, _about]) {
+    for (final c in [_name, _qty, _rate, _hsn, _discount, _cess, _cessPerUnit, _about, _batch, _serials]) {
       c.dispose();
     }
     _nameFocus.dispose();
@@ -83,6 +101,9 @@ class _BillLineSheetState extends State<BillLineSheet> {
     _cessPerUnit.text = _amount(l.cessPerUnit);
     _about.text = l.description;
     if (l.unit.isNotEmpty) _unit = l.unit;
+    _batch.text = l.batchNo;
+    _expiry = l.batchExpiry;
+    _serials.text = l.serials.join('\n');
     _gst = l.gstRate;
     _kind = l.taxKind;
   }
@@ -104,10 +125,46 @@ class _BillLineSheetState extends State<BillLineSheet> {
         cessPerUnit: widget.withGst ? Money.tryParse(_cessPerUnit.text.trim()) ?? Money.zero : Money.zero,
         taxKind: widget.withGst ? _kind : LineTaxKind.taxable,
         isCharge: widget.isCharge,
+        batchNo: _batch.text.trim(),
+        batchExpiry: _expiry,
+        serials: _serials.text.split(RegExp(r'[,\n]')).map((s) => s.trim()).where((s) => s.isNotEmpty).toList(),
       );
 
-  void _save({required bool another}) {
-    final l = _line();
+  Item? _item(LedgerController ctrl) => _itemId == null ? null : ctrl.getItem(_itemId!);
+
+  bool get _comesIn => widget.type.stockDirection > 0 || widget.type == VoucherType.purchaseOrder;
+
+  void _choose(LedgerController ctrl, Item item, {String? unit, String? serial}) => setState(() {
+        final qty = _qty.text;
+        final serials = _itemId == item.id ? _serials.text.trim() : '';
+        _fill(ctrl.lineFor(
+          item,
+          forSale: widget.forSale,
+          withGst: widget.withGst,
+          taxInclusive: widget.taxInclusive,
+          unit: unit,
+          partyId: widget.partyId,
+        ));
+        _qty.text = qty;
+        if (item.tracksBatches && !_comesIn) {
+          _batch.text = ctrl.getBatches(item.id, godownId: widget.godownId).firstOrNull?.batchNo ?? '';
+        }
+        if (serial != null) {
+          _serials.text = [if (serials.isNotEmpty) serials, serial].join('\n');
+          _qty.text = '${_serials.text.split('\n').length}';
+        }
+      });
+
+  Future<void> _scan(LedgerController ctrl) async {
+    final found = await scanItem(context);
+    if (found != null && mounted) _choose(ctrl, found.item, unit: found.unit, serial: found.serial);
+  }
+
+  Future<void> _save({required bool another}) async {
+    final ctrl = LedgerScope.of(context);
+    var l = _line();
+    final item = _item(ctrl);
+    final moves = widget.type.stockDirection != 0 && (item?.tracksStock ?? false);
     final problem = l.name.isEmpty
         ? 'Write what it is.'
         : l.quantity.milli <= 0
@@ -116,11 +173,35 @@ class _BillLineSheetState extends State<BillLineSheet> {
                 ? 'Enter the ${widget.isCharge ? 'amount' : 'rate'}.'
                 : l.discountRate.bps > 10000
                     ? 'The discount cannot be more than 100%.'
-                    : null;
+                    : moves && item!.tracksBatches && l.batchNo.isEmpty
+                        ? 'Enter the batch.'
+                        : moves && item!.tracksSerials && l.serials.length * 1000 != item.inMainUnit(l.quantity, l.unit).milli
+                            ? 'Enter a serial number for each piece.'
+                            : null;
     if (problem != null) {
       showSmrtSnack(context, problem, isError: true);
       setState(() => _problem = problem);
       return;
+    }
+    if (_keepAsItem && item == null) {
+      String? id;
+      final ok = await runWithFeedback(context, () async {
+        id = await ctrl.saveItem(Item(
+          name: l.name,
+          hsn: l.hsn,
+          unit: l.unit.isEmpty ? 'PCS' : l.unit,
+          isService: l.hsn.startsWith('99'),
+          salePrice: widget.forSale ? l.rate : Money.zero,
+          purchasePrice: widget.forSale ? Money.zero : l.rate,
+          gstRate: l.gstRate,
+          cessRate: l.cessRate,
+          cessPerUnit: l.cessPerUnit,
+          taxKind: l.taxKind,
+          description: l.description,
+        ));
+      });
+      if (!ok || !mounted) return;
+      l = BillLine.fromJson({...l.toJson(), 'itemId': id});
     }
     widget.onSave(l);
     if (!another) {
@@ -132,7 +213,9 @@ class _BillLineSheetState extends State<BillLineSheet> {
       _itemId = null;
       _name.clear();
       _qty.text = '1';
-      for (final c in [_rate, _hsn, _discount, _cess, _cessPerUnit, _about]) {
+      _expiry = null;
+      _keepAsItem = false;
+      for (final c in [_rate, _hsn, _discount, _cess, _cessPerUnit, _about, _batch, _serials]) {
         c.clear();
       }
       _discountInRupees = false;
@@ -156,6 +239,14 @@ class _BillLineSheetState extends State<BillLineSheet> {
         _kind == LineTaxKind.taxable &&
         !rates.any((r) => r.bps == _gst.bps);
     void redraw(String _) => setState(() {});
+    final item = _item(ctrl);
+    final there = item == null
+        ? null
+        : ctrl.itemsIn(ctrl.godowns.length > 1 ? widget.godownId : null).where((s) => s.item.id == item.id).firstOrNull;
+    final needed = item?.inMainUnit(l.quantity, l.unit) ?? QtyMilli.zero;
+    final last = item == null || widget.partyId == null || widget.existing != null
+        ? null
+        : ctrl.lastPriceFor(item.id, widget.partyId!, forSale: widget.forSale);
 
     return SheetBody(
       title: widget.isCharge
@@ -174,32 +265,98 @@ class _BillLineSheetState extends State<BillLineSheet> {
             decoration: const InputDecoration(labelText: 'What for *', hintText: 'Delivery, packing'),
           )
         else
-          Autocomplete<BillLine>(
+          Autocomplete<Object>(
             focusNode: _nameFocus,
             textEditingController: _name,
-            displayStringForOption: (o) => o.name,
+            displayStringForOption: (o) => o is Item ? o.name : (o as BillLine).name,
             optionsBuilder: (v) {
               final q = v.text.trim().toLowerCase();
-              if (q.isEmpty) return const [];
-              return ctrl
-                  .itemsUsedBefore(forSale: widget.forSale)
-                  .where((o) => o.name.toLowerCase().contains(q) && o.name.toLowerCase() != q)
-                  .take(6);
+              if (q.isEmpty || item?.name.toLowerCase() == q) return const [];
+              final items = [for (final s in ctrl.sellableItems) if (itemMatches(s.item, q)) s.item];
+              final names = {for (final s in ctrl.items) s.item.name.toLowerCase()};
+              return [
+                ...items,
+                for (final o in ctrl.itemsUsedBefore(forSale: widget.forSale))
+                  if (o.name.toLowerCase().contains(q) && o.name.toLowerCase() != q && !names.contains(o.name.toLowerCase())) o,
+              ].take(7);
             },
-            onSelected: (o) => setState(() {
-              final qty = _qty.text;
-              _fill(o);
-              _discount.clear();
-              _qty.text = qty;
-            }),
+            onSelected: (o) {
+              if (o is Item) return _choose(ctrl, o);
+              setState(() {
+                final qty = _qty.text;
+                _fill(o as BillLine);
+                _itemId = null;
+                _discount.clear();
+                _qty.text = qty;
+              });
+            },
+            optionsViewBuilder: (_, onSelected, options) => Align(
+              alignment: Alignment.topLeft,
+              child: Material(
+                elevation: 6,
+                borderRadius: BorderRadius.circular(12),
+                color: c.surface,
+                clipBehavior: Clip.antiAlias,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 300, maxWidth: 480),
+                  child: ListView(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    children: [
+                      for (final o in options)
+                        ListTile(
+                          dense: true,
+                          title: Text(o is Item ? o.name : (o as BillLine).name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                          subtitle: Text(o is Item
+                              ? ctrl.formatMoney(widget.forSale ? o.salePrice : o.purchasePrice)
+                              : 'From an earlier bill · ${ctrl.formatMoney((o as BillLine).rate)}'),
+                          trailing: o is Item ? StockText(ctrl.stockOf(o.id)!) : null,
+                          onTap: () => onSelected(o),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
             fieldViewBuilder: (_, controller, focus, submit) => TextField(
               controller: controller,
               focusNode: focus,
               autofocus: widget.existing == null,
               textCapitalization: TextCapitalization.sentences,
-              onChanged: redraw,
-              onSubmitted: (_) => submit(),
-              decoration: const InputDecoration(labelText: 'Item or service *'),
+              onChanged: (v) => setState(() {
+                if (v.trim().isEmpty) _itemId = null;
+              }),
+              onSubmitted: (v) {
+                // A scanner that works like a keyboard types the code and presses Enter.
+                final found = ctrl.findItemByCode(v);
+                found == null ? submit() : _choose(ctrl, found.item, unit: found.unit, serial: found.serial);
+              },
+              decoration: InputDecoration(
+                labelText: 'Item or service *',
+                suffixIcon: !CodeScanner.hasCamera
+                    ? null
+                    : IconButton(
+                        tooltip: 'Scan a barcode',
+                        onPressed: () => _scan(ctrl),
+                        icon: const Icon(LucideIcons.scanBarcode, size: 18),
+                      ),
+              ),
+            ),
+          ),
+        if (there != null && item!.tracksStock)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
+            child: Text(
+              widget.type.stockDirection < 0 && needed > there.onHand
+                  ? there.onHand.milli <= 0
+                      ? 'None there'
+                      : 'Only ${quantityText(there.onHand, item.unit)} there'
+                  : '${quantityText(there.onHand, item.unit)} there',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: widget.type.stockDirection < 0 && needed > there.onHand ? c.debit : c.credit,
+              ),
             ),
           ),
         const SizedBox(height: 10),
@@ -229,9 +386,12 @@ class _BillLineSheetState extends State<BillLineSheet> {
                   isExpanded: true,
                   decoration: const InputDecoration(labelText: 'Unit'),
                   items: [
-                    for (final u in {...kItemUnits, _unit}) DropdownMenuItem(value: u, child: Text(u)),
+                    for (final u in item == null ? {...kItemUnits, _unit} : {...item.units, _unit})
+                      DropdownMenuItem(value: u, child: Text(u)),
                   ],
-                  onChanged: (v) => setState(() => _unit = v ?? _unit),
+                  onChanged: (v) => item == null || v == null
+                      ? setState(() => _unit = v ?? _unit)
+                      : _choose(ctrl, item, unit: v),
                 ),
               ),
             ],
@@ -266,6 +426,70 @@ class _BillLineSheetState extends State<BillLineSheet> {
                 ),
               ),
             ],
+          ),
+        ],
+        if (last != null && (last.rate != l.rate || last.unit != l.unit) && last.unit == l.unit)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: () => setState(() => _rate.text = _amount(last.rate)),
+              child: Text(
+                '${ctrl.formatMoney(last.rate)}${last.isTaxInclusive ? ' with GST' : ''} last time, on ${DateHelpers.shortDate.format(last.date)}',
+                style: const TextStyle(fontSize: 12.5),
+              ),
+            ),
+          ),
+        if (item != null && item.tracksBatches) ...[
+          const SizedBox(height: 10),
+          FieldRow(children: [
+            BatchField(
+              item: item,
+              godownId: widget.godownId,
+              controller: _batch,
+              canBeNew: _comesIn,
+              onChanged: () => setState(() {
+                _expiry = ctrl
+                        .getBatches(item.id, includeEmpty: true)
+                        .where((b) => b.batchNo == _batch.text.trim())
+                        .firstOrNull
+                        ?.expiry ??
+                    _expiry;
+              }),
+            ),
+            if (_comesIn)
+              DateButton(
+                label: 'Expires on',
+                date: _expiry,
+                onPicked: (d) => setState(() => _expiry = d),
+                onCleared: () => setState(() => _expiry = null),
+              ),
+          ]),
+        ],
+        if (item != null && item.tracksSerials) ...[
+          const SizedBox(height: 10),
+          TextField(
+            controller: _serials,
+            minLines: 1,
+            maxLines: 5,
+            onChanged: redraw,
+            decoration: InputDecoration(
+              labelText: 'Serial numbers *',
+              helperText: 'One on each line. ${l.serials.length} entered.',
+              suffixIcon: _comesIn
+                  ? null
+                  : PopupMenuButton<String>(
+                      tooltip: 'Numbers that are here',
+                      icon: const Icon(LucideIcons.chevronDown, size: 16),
+                      onSelected: (v) => setState(() {
+                        _serials.text = [...l.serials, v].join('\n');
+                        _qty.text = '${l.serials.length + 1}';
+                      }),
+                      itemBuilder: (_) => [
+                        for (final n in ctrl.getSerialsInStock(item.id, godownId: widget.godownId))
+                          if (!l.serials.contains(n)) PopupMenuItem(value: n, child: Text(n)),
+                      ],
+                    ),
+            ),
           ),
         ],
         if (widget.withGst) ...[
@@ -346,6 +570,15 @@ class _BillLineSheetState extends State<BillLineSheet> {
             ],
           ],
         ),
+        if (item == null && !widget.isCharge && ctrl.canCreate && l.name.isNotEmpty)
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            value: _keepAsItem,
+            onChanged: (v) => setState(() => _keepAsItem = v),
+            title: const Text('Add it to my items'),
+            subtitle: const Text('Fills in the price next time and counts the stock'),
+          ),
         AmountRow(
           widget.withGst && !widget.taxInclusive ? 'Before GST' : 'Amount',
           ctrl.formatMoney(l.net),

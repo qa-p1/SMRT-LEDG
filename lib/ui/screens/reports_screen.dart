@@ -8,6 +8,7 @@ import '../../core/utils/date_helpers.dart';
 import '../sheets/entry_detail_sheet.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
+import 'stock_reports_view.dart';
 
 /// Complete Indian Accounting & GST Reports Suite derived strictly from integer double-entry journal lines:
 /// Daybook · Aging & Outstanding (0–30 / 31–60 / 61–90 / 90+) · Profit & Loss · Trial Balance · Balance Sheet · GST Summary.
@@ -37,7 +38,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final bal = ctrl.formatBalance;
     final profitReports = ctrl.canViewProfit && ctrl.canViewBusinessTotals;
 
-    final tabs = ctrl.gstEnabled ? 6 : 5;
+    final tabs = 5 + (ctrl.gstEnabled ? 1 : 0) + (ctrl.usesItems ? 1 : 0);
 
     return DefaultTabController(
       key: ValueKey(tabs),
@@ -135,6 +136,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   const Tab(text: 'Profit & Loss'),
                   const Tab(text: 'Trial Balance'),
                   const Tab(text: 'Balance Sheet'),
+                  if (ctrl.usesItems) const Tab(text: 'Stock'),
                   if (ctrl.gstEnabled) const Tab(text: 'GST Summary'),
                 ],
               ),
@@ -158,6 +160,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 RestrictedView(what: 'The trial balance is'),
                 RestrictedView(what: 'The balance sheet is'),
               ],
+              if (ctrl.usesItems) const StockReportsView(),
               if (ctrl.gstEnabled)
                 ctrl.canViewBusinessTotals
                     ? _buildGstSummaryTab(context, ctrl, bal)
@@ -526,8 +529,12 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     Text('EXPENSES & COST OF GOODS',
                         style: Theme.of(context).textTheme.labelSmall),
                     const SizedBox(height: 8),
+                    if (!pnl.openingStock.isZero)
+                      _pnlLine('Stock at the start', fmt(pnl.openingStock), c.debit),
                     _pnlLine('Purchases (Net of GST)', fmt(pnl.totalPurchases),
                         c.debit),
+                    if (!pnl.closingStock.isZero)
+                      _pnlLine('Less stock that is left', fmt(-pnl.closingStock), c.credit),
                     _pnlLine('Operating & Cash Expenses',
                         fmt(pnl.operatingExpenses), c.debit),
                     const Divider(height: 20),

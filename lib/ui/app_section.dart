@@ -6,6 +6,8 @@ enum AppSection {
   overview('Overview', LucideIcons.layoutDashboard),
   parties('Parties', LucideIcons.users),
   bills('Bills', LucideIcons.receiptText),
+  counter('Counter', LucideIcons.store),
+  items('Items', LucideIcons.package),
   cashbook('Cashbook', LucideIcons.wallet),
   reports('Reports', LucideIcons.chartColumn),
   tax('GST returns', LucideIcons.landmark),

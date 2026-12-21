@@ -42,6 +42,13 @@ class MoreScreen extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 40),
       children: [
         group([
+          if (ctrl.canCreate)
+            row(LucideIcons.store, 'Counter', 'Sell quickly over the counter, count the cash',
+                () => onOpen(AppSection.counter)),
+          row(LucideIcons.package, 'Items and stock', 'Prices, what is left, godowns, labels',
+              () => onOpen(AppSection.items)),
+        ]),
+        group([
           row(LucideIcons.chartColumn, 'Reports', 'Daybook, who owes what, profit, balance sheet',
               () => onOpen(AppSection.reports)),
           if (showsTax(ctrl))

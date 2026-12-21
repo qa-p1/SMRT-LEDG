@@ -489,6 +489,7 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
                         l.taxKind == LineTaxKind.taxable ? 'GST ${l.gstRate.format()}' : l.taxKind.label,
                       if (l.hsnSac.isNotEmpty) 'HSN ${l.hsnSac}',
                       if (l.description.isNotEmpty) l.description,
+                      ?l.batchText,
                     ].join(' · '),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),

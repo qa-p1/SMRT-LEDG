@@ -212,7 +212,7 @@ void main() {
       final sheets = <String, Widget>{
         'Quick entry': const QuickEntrySheet(),
         'Item': BillLineSheet(
-          forSale: true, withGst: true, day: DateTime.now(), suggestedRate: const RateBps(1800), onSave: (_) {}, //
+          type: VoucherType.saleInvoice, withGst: true, day: DateTime.now(), suggestedRate: const RateBps(1800), onSave: (_) {}, //
         ),
         'Bill payment': PaymentSheet(bill: ctrl.getInvoiceById(bill)),
         'Payment': PaymentSheet(partyId: shop),

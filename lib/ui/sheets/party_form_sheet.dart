@@ -40,6 +40,8 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
   late final TextEditingController _groupCtrl;
   late final TextEditingController _categoryCtrl;
   late final TextEditingController _discountCtrl;
+  String? _priceListId;
+  bool _priceListRead = false;
   late String _photo;
   late bool _blockOverLimit;
   DateTime? _openingDate;
@@ -172,6 +174,7 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
         notes: _notesCtrl.text.trim(),
         doNotRemind: _doNotRemind,
       );
+      if (ctrl.priceListOf(savedId)?.id != _priceListId) await ctrl.setPriceListOf(savedId, _priceListId);
       if (mounted) {
         Navigator.of(context).pop(savedId);
         showSmrtSnack(
@@ -202,6 +205,10 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
   Widget build(BuildContext context) {
     final ctrl = LedgerScope.of(context);
     final symbol = ctrl.profile.currencySymbol;
+    if (!_priceListRead) {
+      _priceListRead = true;
+      _priceListId = ctrl.priceListOf(widget.existing?.id)?.id;
+    }
     final samePhone = ctrl.findPartiesByPhone(
       '${_phoneCtrl.text},${_morePhonesCtrl.text}',
       exceptPartyId: widget.existing?.id,
@@ -349,6 +356,20 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
                   suffixText: '%',
                 ),
               ),
+              if (ctrl.priceLists.isNotEmpty && _partyType != PartyType.supplier) ...[
+                gap,
+                DropdownButtonFormField<String>(
+                  initialValue: _priceListId ?? '',
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Price list'),
+                  items: [
+                    const DropdownMenuItem(value: '', child: Text('The usual prices')),
+                    for (final l in ctrl.priceLists)
+                      DropdownMenuItem(value: l.id, child: Text(l.name, overflow: TextOverflow.ellipsis)),
+                  ],
+                  onChanged: (v) => setState(() => _priceListId = (v ?? '').isEmpty ? null : v),
+                ),
+              ],
               SwitchListTile.adaptive(
                 contentPadding: EdgeInsets.zero,
                 value: _doNotRemind,

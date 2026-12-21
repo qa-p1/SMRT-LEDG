@@ -10,12 +10,17 @@ import '../app_section.dart';
 import '../theme/app_theme.dart';
 import '../widgets/bill_widgets.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/page_frame.dart';
 import '../widgets/save_status_banner.dart';
 import 'bill_editor_screen.dart';
 import 'bill_settings_screen.dart';
 import 'bills_screen.dart';
 import 'cashbook_screen.dart';
+import 'counter_cart.dart';
+import 'counter_screen.dart';
 import 'gst_screen.dart';
+import 'item_form_screen.dart';
+import 'items_screen.dart';
 import 'more_screen.dart';
 import 'overview_screen.dart';
 import 'parties_screen.dart';
@@ -35,13 +40,23 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> {
   AppSection _section = AppSection.overview;
   String? _jumpPartyId;
+  final _cart = CounterCart();
+
+  @override
+  void dispose() {
+    _cart.dispose();
+    super.dispose();
+  }
 
   void _open(AppSection section) => setState(() => _section = section);
 
   /// On a wide screen everything is in the list at the side, so there is no "More".
   List<AppSection> _sectionsAtTheSide(LedgerController ctrl) => [
         for (final s in AppSection.values)
-          if (s != AppSection.more && (s != AppSection.tax || showsTax(ctrl))) s,
+          if (s != AppSection.more &&
+              (s != AppSection.tax || showsTax(ctrl)) &&
+              (s != AppSection.counter || ctrl.canCreate))
+            s,
       ];
 
   String _titleOf(AppSection s, LedgerController ctrl) =>
@@ -64,6 +79,8 @@ class _AppShellState extends State<AppShell> {
         AppSection.overview => OverviewScreen(onOpen: _open, onOpenParty: _openPartyFromOverview),
         AppSection.parties => PartiesScreen(initialSelectedPartyId: _jumpPartyId),
         AppSection.bills => const BillsScreen(),
+        AppSection.counter => CounterScreen(cart: _cart),
+        AppSection.items => const ItemsScreen(),
         AppSection.cashbook => const CashbookScreen(),
         AppSection.reports => ReportsScreen(onOpenTax: () => _open(AppSection.tax)),
         AppSection.tax => const GstScreen(),
@@ -128,6 +145,7 @@ class _AppShellState extends State<AppShell> {
     final isDesktop = width >= 1080;
     final isTablet = width >= 720 && width < 1080;
     if (_section == AppSection.tax && !showsTax(ctrl)) _section = AppSection.overview;
+    if (_section == AppSection.counter && !ctrl.canCreate) _section = AppSection.overview;
     if (width >= 720 && _section == AppSection.more) _section = AppSection.overview;
     final atTheSide = _sectionsAtTheSide(ctrl);
 
@@ -299,6 +317,15 @@ class _AppShellState extends State<AppShell> {
               onPressed: () => chooseAndMakeDocument(context),
               icon: const Icon(LucideIcons.plus, size: 18),
               label: const Text('Bill'),
+            )
+          : ctrl.canCreate && _section == AppSection.items
+          ? FloatingActionButton.extended(
+              backgroundColor: c.brand,
+              foregroundColor: c.brandOn,
+              elevation: 2,
+              onPressed: () => openPage<String>(context, const ItemFormScreen()),
+              icon: const Icon(LucideIcons.plus, size: 18),
+              label: const Text('Item'),
             )
           : ctrl.canCreate && AppSection.onPhone.take(4).contains(_section)
           ? FloatingActionButton.extended(

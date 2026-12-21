@@ -355,6 +355,18 @@ extension StockActions on LedgerController {
         ),
       );
 
+  /// Puts a counter bill aside. Who may sell may also do this, again and again with the same bill.
+  Future<String> holdCounterBill(BillDraft d, {String? heldId}) => _commitMutation(
+        (db) => Access(
+          create: true,
+          partyIds: [d.partyId],
+          branchId: db.branchForNewEntry(d.branchId ?? _activeBranchId),
+          voucherType: d.type,
+          invoiceId: heldId,
+        ),
+        (db) => db.saveBill(d.inBranch(db.branchForNewEntry(d.branchId ?? _activeBranchId)), id: heldId, draft: true),
+      );
+
   List<Invoice> get heldBills {
     final db = _reader(const Access());
     return db?.visibleBills(db.getHeldBills()) ?? const [];

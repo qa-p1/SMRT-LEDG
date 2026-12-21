@@ -936,6 +936,7 @@ class LedgerController extends ChangeNotifier {
   /// the next time it is opened. Returns false, and stays open, if they cannot be kept either and
   /// [discardUnsaved] is not set.
   Future<bool> lockVault({bool silent = false, bool discardUnsaved = false}) async {
+    if (!discardUnsaved) await _keepOpenWork();
     await _saving;
     if (_dirty && !discardUnsaved) {
       await _save();
@@ -1241,8 +1242,22 @@ class LedgerController extends ChangeNotifier {
 
   /// Hands the device to someone else without closing the file: whoever is next has to choose their
   /// profile and enter its PIN. Does nothing when there is nobody else and no PIN to ask for.
-  void leaveProfile() {
+  /// Keeps what is on the screen but not saved yet, such as a counter bill. Set by that screen.
+  Future<void> Function()? beforeLeaving;
+
+  Future<void> _keepOpenWork() async {
+    if (_ledgerDb == null || beforeLeaving == null) return;
+    try {
+      await beforeLeaving!();
+    } catch (_) {
+      // Leaving matters more: the file must lock even when this cannot be kept.
+    }
+  }
+
+  Future<void> leaveProfile() async {
     if (_ledgerDb == null || (profiles.length < 2 && !profiles.any((p) => p.hasPin))) return;
+    await _keepOpenWork();
+    if (_ledgerDb == null) return;
     _ledgerDb!.clearActiveProfile();
     _reloadSnapshots();
     notifyListeners();

@@ -324,6 +324,15 @@ extension Billing on LedgerDatabase {
       }
 
       _syncStockOfBill(billId);
+      db.execute(
+        '''
+        UPDATE invoice_items SET batch_expiry = (
+          SELECT b.expiry_date FROM item_batches b
+          WHERE b.item_id = invoice_items.item_id AND b.batch_no = invoice_items.batch_no COLLATE NOCASE
+        ) WHERE invoice_id = ? AND batch_no != '' AND batch_expiry IS NULL;
+        ''',
+        [billId],
+      );
       if (voucherId != null) {
         _postBill(billId, voucherId, number, fy, d, t, reason: editReason);
         if (d.type == VoucherType.purchaseBill) _syncBillTds(billId, number, d, t);
