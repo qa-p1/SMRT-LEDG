@@ -667,6 +667,154 @@ extension Billing on LedgerDatabase {
           (entry: LedgerEntry.fromRow(r), amount: Money.paise(r['link_paise'] as int)),
       ];
 
+  /// Everything the GST returns from [from] to [to] need.
+  GstData getGstData(DateTime from, DateTime to) {
+    final start = _dayOf(from).toIso8601String();
+    final end = DateTime(to.year, to.month, to.day + 1).toIso8601String();
+    const posted = "i.status != 'draft' AND i.doc_type IN ('sale_invoice', 'sale_debit_note', "
+        "'credit_note', 'sales_return', 'purchase_bill', 'purchase_return', 'debit_note')";
+    const period = 'i.invoice_date >= ? AND i.invoice_date < ?';
+    final items = <String, List<InvoiceLineItem>>{};
+    for (final r in db.select(
+      'SELECT it.* FROM invoice_items it INNER JOIN invoices i ON i.id = it.invoice_id '
+      'WHERE $posted AND $period ORDER BY it.sort_order;',
+      [start, end],
+    )) {
+      (items[r['invoice_id'] as String] ??= []).add(InvoiceLineItem.fromRow(r));
+    }
+    final documents = [
+      for (final r in db.select(
+        '''
+        SELECT i.*, p.name AS party_name, p.gstin AS party_gstin
+        FROM invoices i LEFT JOIN parties p ON p.id = i.party_id
+        WHERE $posted AND $period ORDER BY i.invoice_date, i.created_at;
+        ''',
+        [start, end],
+      ))
+        Invoice.fromRow(r, items: items[r['id']] ?? const []),
+    ];
+    final sources = {for (final d in documents) if (d.invoiceType.isReturnOrNote) ?d.sourceDocId};
+    return GstData(
+      business: getBusinessProfile(),
+      from: from,
+      to: to,
+      documents: documents,
+      sources: {for (final id in sources) id: ?getInvoiceById(id)},
+      entriesWithoutBill: [
+        for (final r in db.select(
+          '''
+          SELECT v.*, p.name AS party_name FROM vouchers v LEFT JOIN parties p ON p.id = v.party_id
+          WHERE v.gst_applied = 1 AND v.invoice_id IS NULL AND v.deleted_at IS NULL AND v.status != 'cancelled'
+            AND v.cgst_paise + v.sgst_paise + v.igst_paise > 0
+            AND (v.voucher_type IN ('cash_in', 'cash_out')
+              OR (v.voucher_type IN ('you_gave', 'you_got') AND v.account_id IS NULL))
+            AND v.entry_date >= ? AND v.entry_date < ?
+          ORDER BY v.entry_date, v.entry_seq;
+          ''',
+          [start, end],
+        ))
+          LedgerEntry.fromRow(r),
+      ],
+      parties: {
+        for (final r in db.select('SELECT id, gstin, state_code FROM parties;'))
+          r['id'] as String: (gstin: r['gstin'] as String, state: r['state_code'] as String),
+      },
+    );
+  }
+
+  /// Keeps the lines of a GSTR-2B file, in place of an earlier one for the same month.
+  void saveGstr2b(String period, List<Gstr2bLine> lines) => _runInTransaction(() {
+        db.execute('DELETE FROM gstr2b_lines WHERE period = ?;', [period]);
+        for (final l in lines) {
+          _insertRow('gstr2b_lines', {
+            'id': newUuid(),
+            'period': period,
+            'kind': l.isCreditNote ? 'credit_note' : 'invoice',
+            'supplier_gstin': l.supplierGstin,
+            'supplier_name': l.supplierName,
+            'doc_no': l.docNo,
+            'doc_date': l.docDate.toIso8601String(),
+            'total_paise': l.total.paise,
+            'taxable_paise': l.taxable.paise,
+            'cgst_paise': l.cgst.paise,
+            'sgst_paise': l.sgst.paise,
+            'igst_paise': l.igst.paise,
+            'cess_paise': l.cess.paise,
+            'itc_available': l.itcAvailable ? 1 : 0,
+            'reverse_charge': l.reverseCharge ? 1 : 0,
+          });
+        }
+        recordAuditEvent(
+          eventType: 'GSTR2B_IMPORTED',
+          summary: 'Imported ${lines.length} supplier bills from GSTR-2B for $period',
+        );
+      });
+
+  List<Gstr2bLine> getGstr2b(String period) => [
+        for (final r in db.select(
+          'SELECT * FROM gstr2b_lines WHERE period = ? ORDER BY supplier_name, doc_date;',
+          [period],
+        ))
+          Gstr2bLine(
+            supplierGstin: r['supplier_gstin'] as String,
+            supplierName: r['supplier_name'] as String,
+            docNo: r['doc_no'] as String,
+            docDate: DateTime.parse(r['doc_date'] as String),
+            isCreditNote: r['kind'] == 'credit_note',
+            total: Money.paise(r['total_paise'] as int),
+            taxable: Money.paise(r['taxable_paise'] as int),
+            cgst: Money.paise(r['cgst_paise'] as int),
+            sgst: Money.paise(r['sgst_paise'] as int),
+            igst: Money.paise(r['igst_paise'] as int),
+            cess: Money.paise(r['cess_paise'] as int),
+            itcAvailable: r['itc_available'] == 1,
+            reverseCharge: r['reverse_charge'] == 1,
+          ),
+      ];
+
+  /// TDS and TCS of a period: kept back from us, kept back by us, collected and paid.
+  List<TaxAtSourceRow> getTaxAtSource(DateTime from, DateTime to) {
+    final start = _dayOf(from).toIso8601String();
+    final end = DateTime(to.year, to.month, to.day + 1).toIso8601String();
+    return [
+      for (final r in db.select(
+        '''
+        SELECT p.name, p.pan, p.gstin, v.voucher_no AS doc, v.entry_date AS day, v.tax_section AS section,
+          v.tax_rate_bps AS rate, v.tax_base_paise AS base, v.amount_paise AS tax,
+          CASE WHEN v.credit_paise > 0 THEN 'tds_receivable' ELSE 'tds_payable' END AS kind
+        FROM vouchers v INNER JOIN parties p ON p.id = v.party_id
+        WHERE v.voucher_type = 'tds' AND v.deleted_at IS NULL AND v.status != 'cancelled'
+          AND v.entry_date >= ?1 AND v.entry_date < ?2
+        UNION ALL
+        SELECT p.name, p.pan, p.gstin, i.invoice_no, i.invoice_date, i.tax_section, i.tcs_bps,
+          i.grand_total_paise - i.tcs_paise - i.round_off_paise,
+          CASE WHEN i.doc_type IN ('sales_return', 'credit_note', 'purchase_return', 'debit_note')
+            THEN -i.tcs_paise ELSE i.tcs_paise END,
+          CASE WHEN i.doc_type IN ('sale_invoice', 'sale_debit_note', 'sales_return', 'credit_note')
+            THEN 'tcs_payable' ELSE 'tcs_receivable' END
+        FROM invoices i INNER JOIN parties p ON p.id = i.party_id
+        WHERE i.tcs_paise > 0 AND i.ledger_entry_id IS NOT NULL AND i.deleted_at IS NULL
+          AND i.status != 'cancelled' AND i.invoice_date >= ?1 AND i.invoice_date < ?2
+        ORDER BY day;
+        ''',
+        [start, end],
+      ))
+        TaxAtSourceRow(
+          kind: r['kind'] as String,
+          partyName: r['name'] as String,
+          pan: (r['pan'] as String).isNotEmpty
+              ? r['pan'] as String
+              : GstinValidator.extractPan(r['gstin'] as String) ?? '',
+          document: r['doc'] as String,
+          date: DateTime.parse(r['day'] as String),
+          section: r['section'] as String,
+          rate: RateBps(r['rate'] as int),
+          base: Money.paise(r['base'] as int),
+          tax: Money.paise(r['tax'] as int),
+        ),
+    ];
+  }
+
   // ---------------------------------------------------------------------------
   // Taking documents back
   // ---------------------------------------------------------------------------

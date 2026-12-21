@@ -312,3 +312,30 @@ class AuditLogEntry {
     );
   }
 }
+
+/// One line of the TDS and TCS summary.
+class TaxAtSourceRow {
+  /// 'tds_receivable' (kept back from us), 'tds_payable' (kept back by us), 'tcs_payable' or
+  /// 'tcs_receivable'.
+  final String kind;
+  final String partyName;
+  final String pan;
+  final String document;
+  final DateTime date;
+  final String section;
+  final RateBps rate;
+  final Money base;
+  final Money tax;
+
+  const TaxAtSourceRow({
+    required this.kind,
+    required this.partyName,
+    required this.pan,
+    required this.document,
+    required this.date,
+    required this.section,
+    required this.rate,
+    required this.base,
+    required this.tax,
+  });
+}
