@@ -83,7 +83,7 @@ Future<VaultFileRef> createVaultFile({
     id: id,
     fileName: fileName,
     displayName: displayName,
-    locationHint: 'Browser Encrypted Storage',
+    locationHint: 'In this browser. Download a copy to keep it safe.',
     sizeBytes: encryptedBytes.length,
     lastModified: DateTime.now(),
     encryptionLabel: encLabel,
@@ -222,3 +222,7 @@ Future<String?> exportOrShareBytes({
   );
   return 'Downloaded $fileName';
 }
+
+bool canShowInFolder(VaultFileRef ref) => false;
+
+Future<void> showInFolder(VaultFileRef ref) async {}

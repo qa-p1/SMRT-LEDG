@@ -128,7 +128,7 @@ Future<List<VaultFileRef>> listLocalVaults() async {
           fileName: p.basename(entity.path),
           displayName: displayName,
           locationHint: Platform.isIOS
-              ? 'On My iPhone · SMRT Ledger'
+              ? 'Files app · On My iPhone · SMRT Ledger'
               : Platform.isAndroid
                   ? 'On this device'
                   : entity.parent.path,
@@ -177,7 +177,7 @@ Future<VaultFileRef> createVaultFile({
     fileName: p.basename(candidate),
     displayName: displayName,
     locationHint: Platform.isIOS
-        ? 'On My iPhone · SMRT Ledger'
+        ? 'Files app · On My iPhone · SMRT Ledger'
         : Platform.isAndroid
             ? 'On this device'
             : dir.path,
@@ -580,8 +580,8 @@ Future<VaultFileRef> registerOrImportExternalVault({
       fileName: picked.fileName,
       displayName: displayName,
       locationHint: Platform.isIOS
-          ? 'Files / iCloud Drive (In-Place)'
-          : 'Storage Access Framework (In-Place)',
+          ? 'Files app or iCloud Drive'
+          : 'Your file, where you opened it',
       sizeBytes: picked.bytes.length,
       lastModified: DateTime.now(),
       encryptionLabel: encLabel,
@@ -687,3 +687,18 @@ Future<void> discardPickedCopy(String? path) async {
     if (ours.any((dir) => p.isWithin(dir, path))) await File(path).delete();
   } catch (_) {}
 }
+
+bool canShowInFolder(VaultFileRef ref) =>
+    !ref.isInFileProvider && (Platform.isMacOS || Platform.isWindows || Platform.isLinux);
+
+Future<void> showInFolder(VaultFileRef ref) async {
+  final (command, arguments) = showInFolderCommand(Platform.operatingSystem, ref.id);
+  await Process.start(command, arguments, mode: ProcessStartMode.detached);
+}
+
+/// The Linux file managers have no common way to select a file, so its folder is opened.
+(String, List<String>) showInFolderCommand(String os, String path) => switch (os) {
+      'macos' => ('open', ['-R', path]),
+      'windows' => ('explorer.exe', ['/select,', path]),
+      _ => ('xdg-open', [p.dirname(path)]),
+    };

@@ -2,7 +2,7 @@
 
 **Branch:** `goat/gifted-franklin-c7bvh3` (from `main` at `c7fdb4c`). Spec: `docs/SPEC.md`. Status per item: `docs/AUDIT.md`.
 
-**State:** step 1 (16 bug fixes in the foundations) is done, each with a test that failed on the old code. Phase 2 screens are next.
+**State:** step 1 (16 bug fixes) and Phase 2 (khata, parties, collections) are done. Phase 3 (billing, payments, GST) is next.
 
 ---
 
@@ -17,6 +17,8 @@
 | Tables and upgrades of older files | `lib/core/database/schema.dart` |
 | Reading and writing the file on each platform | `lib/core/storage/vault_file_store*.dart`, `AppDelegate.swift`, `MainActivity.kt` |
 | Open file, saving, locking | `lib/core/state/ledger_controller.dart` |
+| Camera, voice, contacts, phone notifications | `lib/core/device/` |
+| Building blocks for sheets (header, notes, dates, party picker, attachments) | `lib/ui/widgets/sheet_parts.dart`, `party_picker.dart`, `attachments.dart` |
 | "Not saved" and conflict messages | `lib/ui/widgets/save_status_banner.dart` |
 
 ### How to add a change to the books
@@ -25,7 +27,7 @@ Write it in the database layer inside `runInTransaction` (it can be nested), rec
 ### Tests
 - `test/support/app_harness.dart` opens a real encrypted vault in a temporary folder, switches profiles, and has `FakePhoneFiles`, which stands in for iCloud Drive or an Android provider.
 - `test/layout_test.dart` opens every screen and sheet at four sizes and fails on any overflow. Add new sheets to it. To look at them: `SMRT_SHOTS=/some/folder flutter test test/layout_test.dart --update-goldens`.
-- In widget tests, wait until `!ctrl.isSaving` before the test ends, or closing the file hangs.
+- `test/phase2_flows_test.dart` taps through the real app. A save finishes in real time, not in the test's pretend time, so after a tap that saves use its `tapAndWait`; otherwise the test hangs.
 
 ---
 
@@ -61,38 +63,27 @@ Write it in the database layer inside `runInTransaction` (it can be nested), rec
 **Recurring entries**
 - All missed dates are posted, with their own dates. If one date of a rule cannot be posted (for example, the period is locked), none of that rule is.
 
+**Khata**
+- Goods or services given or taken without money go to Sales or Purchases (with GST accounts when GST applies). Entries made by older versions stay in Suspense until they are edited.
+- The opening balance always comes first in a running balance, whatever its date.
+- Interest never charges the same days twice, and is refused if what is owed changed since it was worked out.
+- A payment made after a promise settles it for "Collect today", whatever the amount.
+- Merging archives the duplicate; it is never deleted.
+- Journal, interest and bad debt are not kinds in the quick entry form. Debit and credit notes are there in Accountant mode only.
+
+**Phone features**
+- A photo is made smaller (longest side 1600) and kept only in the encrypted file. The picker's temporary copy is deleted at once. PDFs may be up to 5 MB, because every save encrypts the whole file.
+- Voice notes work on iPhone, Android and Mac, up to 2 minutes, recorded and played in memory. The recorder on the other systems needs a file on disk.
+- Contacts come from the system's picker, so the app never sees the whole address book. Other systems use a `.vcf` file.
+- Notifications are off until switched on for a file, and hold no names, amounts or business name, because they are stored outside the encrypted file.
+
+**Words on screen**
+- Plain words: "Settings", "Lock", "business", "file". Technical details are in one place at the bottom of the file card in Settings.
+- The GST label was removed from the phone's top bar; GST is switched in Settings.
+
 ---
 
 ## 3. What is left
-
-### Finish Phase 2 (UI + Tests → commit `phase 2: ...`)
-1. **Create Phase 2 UI Sheets**:
-   - `lib/ui/sheets/profiles_and_branches_sheets.dart`:
-     - `ProfilesManagerSheet` (Owner + Staff/Partner/Accountant/Read-only/Custom PIN profiles, granular permission toggles, **explicit shared-device security notice** per §4 Phase 2, PIN switcher).
-     - `BranchesManagerSheet` (CRUD + active branch filter).
-     - `QuickVaultSwitcherSheet` (switch across recent `.smrtledg` files from the app bar).
-   - `lib/ui/sheets/khata_tools_sheets.dart`:
-     - `CollectTodaySheet` (route-grouped overdue list, Promise-to-Pay / Call-Visit log quick actions).
-     - `PartyFollowupSheet` (log Call/Visit/WhatsApp/Promise-to-Pay + view history).
-     - `OverdueInterestSheet` (simple vs monthly compound calculator + explicit Post Interest Entry).
-     - `MergePartiesSheet` (select duplicate party to merge into target).
-     - `RecurringAndTemplatesSheet` (manage recurring rules, 1-tap Post Due, manage entry templates).
-2. **Wire Phase 2 into Existing Screens/Sheets**:
-   - `PartyFormSheet`: expose `secondaryPhones`, `shippingAddress`, `partyGroup`, `openingBalanceDate`, `creditLimitAction` (`warn`/`block`), `discountRate`, party photo picker.
-   - `QuickEntrySheet`: add Entry Template chips, Qty × Rate toggle, Split Payment toggle (Cash + UPI/Bank), bill photo / voice file attachment picker, branch dropdown.
-   - `PartyDetailScreen`: add **Chat-style timeline vs Running Table view toggle**, Payment Behaviour Score badge, Merge / Overdue Interest / Bad-Debt Write-Off / Call-Visit Follow-up menu actions, attachment indicator.
-   - `PartiesScreen`: add Archived Parties filter + unarchive, "Collect Today" button, Import Contacts (`.vcf`) button.
-   - `PaymentReminderSheet` (`vault_security_sheets.dart`): embed `OfflineQrCodeWidget` for UPI link, direct `wa.me` / `sms:` / `mailto:` buttons via `url_launcher`, and "Share with Statement PDF" button via `SharePlus`.
-   - `AppShell` & `VaultSettingsScreen`: add active Operator Profile switcher + Quick Vault Switcher + Logo/Signature image pickers + Manage Profiles & Branches cards.
-   - `EntryDetailSheet`: display & preview/delete `entry_attachments`.
-3. **Write `test/phase2_khata_parties_test.dart`**:
-   - §5 #6: duplicate phone numbers, phone number change, merging parties keeps all history & Trial Balance balanced.
-   - Profiles PIN verification & permission enforcement.
-   - Credit limit `block` vs `warn`.
-   - Split payment multi-leg balanced journal lines.
-   - Simple & compound overdue interest with grace days + explicit posting + bad-debt write-off.
-   - Quantity-based khata, recurring khata posting, templates, attachments, Collect Today ordering & `doNotRemind`, payment score, `.vcf` import.
-4. Run `flutter analyze --no-fatal-infos && flutter test`, update `docs/AUDIT.md` & `CHANGELOG.md`, commit `phase 2: ...`.
 
 ### Remaining Phases (in order per Build Spec §2)
 - **Phase 3 — Billing, Payments & GST** (multi-invoice allocation & advance auto-apply §5 #3, Cheque register with bounce auto-reversal §5 #4, full document suite & conversion chain, partial return on partly paid invoice §5 #5, thermal 58/80mm + A4 + A5 PDF templates, GSTR-1 portal JSON + GSTR-3B + GSTR-2B reconciliation + CMP-08, effective-dated GST rates §5 #13, TDS/TCS, GST OFF→ON & FY start-month guard §5 #14).

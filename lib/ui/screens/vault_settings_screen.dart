@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../core/constants/accounting_constants.dart';
 import '../../core/constants/indian_states.dart';
 import '../../core/device/due_reminders.dart';
+import '../../core/storage/vault_file_store.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
 import '../sheets/profiles_and_branches_sheets.dart';
@@ -596,6 +597,11 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                                 ].join(' · '),
                                 style: Theme.of(context).textTheme.bodySmall,
                               ),
+                              if (vaultRef != null)
+                                Text(
+                                  vaultRef.locationHint,
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
                             ],
                           ),
                         ),
@@ -642,6 +648,15 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                           icon: const Icon(LucideIcons.share2, size: 16),
                           label: const Text('Save or send a copy'),
                         ),
+                        if (vaultRef != null && VaultFileStore.canShowInFolder(vaultRef))
+                          OutlinedButton.icon(
+                            onPressed: () => runWithFeedback(
+                              context,
+                              () => VaultFileStore.showInFolder(vaultRef),
+                            ),
+                            icon: const Icon(LucideIcons.folderOpen, size: 16),
+                            label: const Text('Show in folder'),
+                          ),
                         if (ctrl.isOwner) OutlinedButton.icon(
                           onPressed: () => showSmrtSheet(
                             context: context,

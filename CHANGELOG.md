@@ -52,3 +52,18 @@ All notable changes to **SMRT Ledger** are documented in this file.
 
 ## [0.1.0] - 2026-12-21
 - Initial cross-platform Flutter release with encrypted `.smrtledg` v1 container (PBKDF2-HMAC-SHA256 + AES-256-GCM + GZip + in-memory SQLite 3 VFS), Party Khata, Cashbook, GST ON/OFF billing, PDF/CSV exports, and responsive mobile/tablet/desktop UI.
+
+### Phase 2 — Khata, parties and collections
+- **Adding an entry** takes goods by quantity × rate, part cash and part UPI, a photo, a PDF or a voice note, a branch, and saved templates. It warns while typing when a credit limit is passed.
+- **A party's khata** is a chat-style timeline or a table. The party shows how late it is, how reliably it pays and its last promise.
+- **Collecting:** a "Collect today" list by area, promises and call notes, interest on late payment, bad-debt write-off, and reminders by WhatsApp, SMS or email with a UPI code and the statement.
+- **Recurring entries** such as daily milk are added with one tap when due.
+- **People and branches** can be managed in the app, with a PIN and permissions for each person.
+- **Switch business** by tapping its name. Parties can be added from the phone's contacts, merged, archived and brought back.
+- Reminders on the phone when payments are due, off until you switch them on. They show no names or amounts.
+- Goods given or taken on credit count as sales and purchases, and cash entries with GST count that GST.
+
+**Fixed**
+- The running balance ends at the party's balance even when the old balance is dated after some entries.
+- Restoring a bill no longer brings back a payment that was deleted on its own at the same moment.
+- Technical words were replaced with plain ones throughout.

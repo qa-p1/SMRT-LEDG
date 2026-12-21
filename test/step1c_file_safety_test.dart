@@ -12,6 +12,12 @@ import 'package:smrt_ledger/core/storage/vault_file_store_io.dart' as io_store;
 import 'support/app_harness.dart';
 
 void main() {
+  test('the file is shown in its folder with the right program', () {
+    expect(io_store.showInFolderCommand('macos', '/a/b.smrtledg').$2, ['-R', '/a/b.smrtledg']);
+    expect(io_store.showInFolderCommand('windows', r'C:\a\b.smrtledg').$2, ['/select,', r'C:\a\b.smrtledg']);
+    expect(io_store.showInFolderCommand('linux', '/a/b.smrtledg').$2, [p.dirname('/a/b.smrtledg')]);
+  });
+
   late Directory docs;
   setUp(() => docs = useTempDocuments());
 

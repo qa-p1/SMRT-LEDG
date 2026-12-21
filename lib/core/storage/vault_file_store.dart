@@ -343,6 +343,12 @@ class VaultFileStore {
   /// Deletes reports left behind by the share sheet.
   static Future<void> clearSharedFiles() => platform_store.clearSharedFiles();
 
+  /// Whether [showInFolder] can show this file. Phones and browsers have no such thing.
+  static bool canShowInFolder(VaultFileRef ref) => platform_store.canShowInFolder(ref);
+
+  /// Opens Finder, Explorer or the Linux file manager at the file.
+  static Future<void> showInFolder(VaultFileRef ref) => platform_store.showInFolder(ref);
+
   /// Deletes the temporary copy a phone's picker made. A file outside the app's own temporary
   /// folders is the user's and is never touched.
   static Future<void> discardPickedCopy(String? path) => platform_store.discardPickedCopy(path);
