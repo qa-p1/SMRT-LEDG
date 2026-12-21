@@ -126,9 +126,14 @@ class _ItemImportScreenState extends State<ItemImportScreen> {
             ],
           ),
         ] else ...[
-          Text('Which column is what?', style: text.titleSmall),
-          const SizedBox(height: 8),
-          FieldRow(minWidth: 170, children: [
+          SheetNote('Found: ${[for (final col in ItemColumn.values) if (_columns.containsKey(col)) col.label].join(', ')}.'),
+          MoreOptions(
+            key: ValueKey(_columns.containsKey(ItemColumn.name)),
+            title: 'Which column is what?',
+            initiallyOpen: !_columns.containsKey(ItemColumn.name),
+            children: [
+              const SizedBox(height: 4),
+              FieldRow(minWidth: 170, children: [
             for (final col in ItemColumn.values)
               DropdownButtonFormField<int>(
                 key: ValueKey('$col${_columns[col]}'),
@@ -145,6 +150,8 @@ class _ItemImportScreenState extends State<ItemImportScreen> {
                 }),
               ),
           ]),
+            ],
+          ),
           if (_columns.containsKey(ItemColumn.stock)) ...[
             const SizedBox(height: 10),
             DateButton(

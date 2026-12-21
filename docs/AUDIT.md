@@ -1,6 +1,6 @@
 # SMRT Ledger — Codebase Audit (Build Spec v0.2 Progress)
 
-**Audit Updated:** 2026-12-21, after Phase 3  
+**Audit Updated:** 2026-12-21, after Phase 4  
 **Baseline Commit:** `f04de5b` (`v0.1.0+1`)  
 **Legend:** `DONE` = the code does it and a test proves it | `PARTIAL` = backend/partial UI implemented | `MISSING` = not yet implemented | `DEFERRED` = intentionally deferred with reason
 
@@ -11,14 +11,14 @@
 | Section | Total Items | DONE | PARTIAL | MISSING |
 | --- | ---: | ---: | ---: | ---: |
 | **§3 Phase 1 — Foundations** | 9 | 6 | 3 | 0 |
-| **§4 Phase 2 — Core Khata, Parties, Collections** | 37 | 36 | 1 | 0 |
+| **§4 Phase 2 — Core Khata, Parties, Collections** | 37 | 37 | 0 | 0 |
 | **§4 Phase 3 — Billing, Payments & GST** | 26 | 24 | 2 | 0 |
-| **§4 Phase 4 — Items & Inventory + POS** | 15 | 0 | 0 | 15 |
+| **§4 Phase 4 — Items & Inventory + POS** | 15 | 15 | 0 | 0 |
 | **§4 Phase 5 — Accounting, Banking, Expenses, Reports** | 25 | 1 | 10 | 14 |
 | **§4 Phase 6 — Data Safety, Import/Export, Security** | 10 | 1 | 4 | 5 |
 | **§4 Phase 7 — Platform Polish, UX, Localization** | 12 | 1 | 4 | 7 |
-| **§5 Edge-Case Test Matrix** | 16 | 13 | 0 | 3 |
-| **TOTAL** | **150** | **82** | **24** | **44** |
+| **§5 Edge-Case Test Matrix** | 16 | 14 | 0 | 2 |
+| **TOTAL** | **150** | **99** | **23** | **28** |
 
 ---
 
@@ -70,7 +70,7 @@ Tests named here: `phase2_khata_parties_test` (books and rules), `phase2_flows_t
 | Groups, tags, area/route, category | `DONE` | `party_form_sheet.dart`, `parties_screen.dart` |
 | Opening balance (receivable/payable) with as-of date | `DONE` | `phase2_khata_parties_test` (running balance ends at the balance whatever the date), `step1a_wrong_money_test` |
 | Credit limit (warn or block, configurable) & default payment terms | `DONE` | `phase2_khata_parties_test`, warning while typing in `quick_entry_sheet.dart` |
-| Party-level discount / price list | `PARTIAL` | The discount is filled in on every new bill (`phase3_flows_test`). **Missing:** price lists (Phase 4) |
+| Party-level discount / price list | `DONE` | The discount is filled in on every new bill (`phase3_flows_test`), and a price list gives the prices (`phase4_flows_test`) |
 | Merge duplicate parties (moves all history, audit-logged) | `DONE` | `MergePartiesSheet`. `phase2_khata_parties_test`, `phase2_flows_test` |
 | Archive (never hard delete when history exists) | `DONE` | Archived filter and "Bring back". `phase2_flows_test` |
 | Payment behaviour score (on-time %, average delay) | `DONE` | `step1d_overdue_recurring_test`, shown on the party |
@@ -149,23 +149,25 @@ Code: `core/database/billing.dart`, `core/database/payments.dart`, `core/models/
 
 ## §4 Phase 4 — Items & Inventory + POS
 
-| Spec Item | Status | File(s) |
+Tests named here: `phase4_stock_test` (stock and money), `phase4_app_test` (prices, files, labels), `phase4_flows_test` (taps through the real app), `layout_test` (every screen at four sizes).
+
+| Spec Item | Status | Where, and what proves it |
 | --- | --- | --- |
-| Items master (name, SKU, barcode, HSN, unit, purchase/sale/MRP, GST rate, images, category) | `MISSING` | — |
-| Variants (size/colour) & multiple units with conversion | `MISSING` | — |
-| Stock in/out, adjustments with reason, negative stock allow/block setting | `MISSING` | — |
-| Low-stock alerts & reorder level | `MISSING` | — |
-| Multiple godowns & stock transfers | `MISSING` | — |
-| Batch & expiry; serial/IMEI tracking | `MISSING` | — |
-| Inventory valuation: FIFO & weighted average | `MISSING` | — |
-| Bill of materials (BOM) / assembly | `MISSING` | — |
-| Price lists (retail, wholesale, per party) | `MISSING` | — |
-| Barcode scan & barcode label generator/print | `MISSING` | — |
-| Physical stock count mode | `MISSING` | — |
-| Stock reports (summary, ledger, valuation, dead stock, fast movers, item-wise profit) | `MISSING` | — |
-| Bulk import/edit of items (CSV/Excel) | `MISSING` | — |
-| POS screen (product grid, quick search, hold/resume, keyboard billing, thermal print, day open/close cash denomination count) | `MISSING` | — |
-| Delete-item guard when stock movements exist (archive instead) | `MISSING` | — |
+| Items master (name, SKU, barcode, HSN, unit, purchase/sale/MRP, GST rate, images, category) | `DONE` | `item_form_screen.dart`, `items.dart`. `phase4_flows_test`, `phase4_stock_test` |
+| Variants (size/colour) & multiple units with conversion | `DONE` | `addSizes`, `ItemUnit`. `phase4_stock_test`, `phase4_app_test` (a box has its own price) |
+| Stock in/out, adjustments with reason, negative stock allow/block setting | `DONE` | `stock.dart`, `stock_paper_screen.dart`, "Stock settings". `phase4_stock_test`, `phase4_flows_test` |
+| Low-stock alerts & reorder level | `DONE` | Notice on the overview, "Running low" and the report "To buy". `phase4_stock_test`, `layout_test` |
+| Multiple godowns & stock transfers | `DONE` | `GodownsSheet`, a godown on each bill. `phase4_stock_test`, `phase4_flows_test` |
+| Batch & expiry; serial/IMEI tracking | `DONE` | On purchases, sales, stock papers and printed bills. `phase4_stock_test`, `phase4_flows_test` |
+| Inventory valuation: FIFO & weighted average | `DONE` | `stock_costs.dart`. `phase4_stock_test`, with 200 random days where nothing may be lost |
+| Bill of materials (BOM) / assembly | `DONE` | "Made from other items" and "Make some". `phase4_stock_test`, `phase4_flows_test` |
+| Price lists (retail, wholesale, per party) | `DONE` | `price_lists_screen.dart`, chosen in the party form. `phase4_app_test`, `phase4_flows_test` |
+| Barcode scan & barcode label generator/print | `DONE` | `scanner.dart`, `label_pdf.dart`. USB and Bluetooth scanners type into any search field (`phase4_flows_test`). **Real device:** the camera scanner and a label printer. The camera is not offered in the browser, on Windows or on Linux |
+| Physical stock count mode | `DONE` | "Count the stock". `phase4_stock_test`, `phase4_flows_test` |
+| Stock reports (summary, ledger, valuation, dead stock, fast movers, item-wise profit) | `DONE` | `stock_reports_view.dart`, with PDF, Excel, CSV and print. `phase4_stock_test`, `phase4_app_test`, `phase4_flows_test` |
+| Bulk import/edit of items (CSV/Excel) | `DONE` | `item_import.dart`, `item_import_screen.dart`. Export the list, change it in Excel, import it again. `phase4_app_test`, `phase4_flows_test` |
+| POS screen (product grid, quick search, hold/resume, keyboard billing, thermal print, day open/close cash denomination count) | `DONE` | `counter_screen.dart`, `counter_sheets.dart`, `counter.dart`. `phase4_flows_test` (by touch, and with the keyboard only). **Real device:** a receipt printer |
+| Delete-item guard when stock movements exist (archive instead) | `DONE` | `phase4_stock_test` |
 
 ---
 
@@ -260,7 +262,7 @@ Code: `core/database/billing.dart`, `core/database/payments.dart`, `core/models/
 | 4 | Bounced cheque flips previously paid invoice back to unpaid/partly paid | `DONE` | `phase3_billing_test`, `phase3_flows_test` |
 | 5 | Partial return on a partly paid invoice | `DONE` | `phase3_billing_test`, `phase3_flows_test` |
 | 6 | Duplicate phone numbers, number change, merging parties keeps history | `DONE` | `phase2_khata_parties_test`, `phase2_flows_test` |
-| 7 | Deleting item with stock movements refused (archive instead) | `MISSING` | Phase 4 |
+| 7 | Deleting item with stock movements refused (archive instead) | `DONE` | `phase4_stock_test` |
 | 8 | Concurrent open triggers conflict detection & `.smrtlock` lock flow | `DONE` | `step1c_file_safety_test` (conflict, missing file, cannot check, reload/copy/overwrite). Lock marker on desktop; deferred on phones, see 3.4 |
 | 9 | Restoring old backup opens as separate file without overwriting newer data | `MISSING` | Phase 6 |
 | 10 | Crash mid-save preserves previous file intact (atomic write test) | `DONE` | `step1c_file_safety_test`, on Linux and Windows; includes a phone write cut off half way |

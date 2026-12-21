@@ -72,5 +72,20 @@ All notable changes to **SMRT Ledger** are documented in this file.
 - A bill counts as paid from what was really paid, also after a payment is changed, deleted or returned.
 - Cancelling a bill no longer has to cancel the money received for it.
 
+### Phase 4 — Items, stock and the counter
+- **Items** with photo, codes, category, sizes and colours, more than one unit (a box of 10 with its own price), MRP, and GST. Fill the list from your old bills, or from an Excel or CSV file.
+- **Stock** changes with every bill, challan and return. Add or take away with a reason, count the shelves, move goods between godowns, and make goods from parts. A wrong stock paper can be cancelled.
+- **Batches** with expiry dates and **serial numbers**, on bills and on paper.
+- **Bills** know your items: price, GST, stock left, and what this customer paid last time. Price lists give a customer their own prices.
+- **Counter:** tap, type or scan, then take cash (it says what to give back), UPI with a code, card, a split, or put it on the khata. Bills can be put aside. On a computer it works with the keyboard only. Open and close the day by counting notes and coins.
+- **Reports:** in and out, what stock is worth, profit by item, best sellers, what does not sell, what to buy, what expires. As PDF, Excel, CSV or print.
+- **Profit** now counts the goods that are left, by average cost or first in, first out.
+- Barcode labels for A4 sheets and label printers. Items without a barcode get one.
+- A setting for prices that include GST, as in most shops.
+
+**Fixed**
+- A message at the bottom no longer covers the buttons after a mistake is put right.
+- The list at the side scrolls when the window is low.
+
 ## [0.1.0] - 2026-12-21
 - Initial cross-platform Flutter release with encrypted `.smrtledg` v1 container (PBKDF2-HMAC-SHA256 + AES-256-GCM + GZip + in-memory SQLite 3 VFS), Party Khata, Cashbook, GST ON/OFF billing, PDF/CSV exports, and responsive mobile/tablet/desktop UI.

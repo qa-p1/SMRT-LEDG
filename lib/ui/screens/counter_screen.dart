@@ -71,26 +71,16 @@ class _CounterScreenState extends State<CounterScreen> {
       ];
 
   Future<void> _add(LedgerController ctrl, Item item, {String? unit, String? serial}) async {
+    // An old message must not cover the buttons at the bottom.
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
     final quantity = _typed.quantity;
     _search.clear();
     _marked = 0;
-    if (item.tracksSerials && serial == null) {
-      // Which piece it is must be known, so the line opens.
+    if ((item.tracksSerials && serial == null) || !item.salePrice.isPositive) {
+      // Which piece it is, or what it costs, must be known, so the line opens.
       await _editLine(ctrl, _cart.lineOf(ctrl, item, unit: unit, quantity: quantity));
     } else {
       _cart.add(ctrl, item, unit: unit, quantity: serial != null ? QtyMilli.one : quantity, serial: serial);
-      final s = ctrl.stockOf(item.id);
-      final sold = _cart.lines
-          .where((l) => l.itemId == item.id)
-          .fold(0, (t, l) => t + item.inMainUnit(l.quantity, l.unit).milli);
-      if (s != null && item.tracksStock && sold > s.onHand.milli && mounted) {
-        showSmrtSnack(
-          context,
-          s.onHand.milli <= 0
-              ? 'Your stock says there is no ${item.name} left.'
-              : 'Your stock says only ${quantityText(s.onHand, item.unit)} of ${item.name} is left.',
-        );
-      }
     }
     if (mounted) setState(() {});
     _focus.requestFocus();
@@ -113,6 +103,20 @@ class _CounterScreenState extends State<CounterScreen> {
     } else {
       unawaited(_add(ctrl, list[_marked.clamp(0, list.length - 1)].item));
     }
+  }
+
+  /// "only 3 PCS left", when the bill takes more of an item than there is.
+  String? _shortOf(LedgerController ctrl, String? itemId) {
+    final s = itemId == null ? null : ctrl.stockOf(itemId);
+    if (s == null || !s.item.tracksStock) return null;
+    final sold = _cart.lines
+        .where((l) => l.itemId == itemId)
+        .fold(0, (t, l) => t + s.item.inMainUnit(l.quantity, l.unit).milli);
+    return sold <= s.onHand.milli
+        ? null
+        : s.onHand.milli <= 0
+            ? 'none left'
+            : 'only ${quantityText(s.onHand, s.item.unit)} left';
   }
 
   Future<void> _scan(LedgerController ctrl) => CodeScanner.scanMany(context, (code) {
@@ -212,7 +216,7 @@ class _CounterScreenState extends State<CounterScreen> {
               children: [
                 Expanded(child: items),
                 VerticalDivider(width: 1, color: c.border),
-                SizedBox(width: 380, child: ColoredBox(color: c.surface, child: _bill(ctrl))),
+                SizedBox(width: 380, child: Material(color: c.surface, child: _bill(ctrl))),
               ],
             );
           }
@@ -392,6 +396,14 @@ class _CounterScreenState extends State<CounterScreen> {
                 children: [
                   Text(ctrl.formatMoney(_cart.totals(ctrl).grandTotal), style: SmrtTheme.numeric(size: 18)),
                   Text('$n ${n == 1 ? 'item' : 'items'} · see the bill', style: TextStyle(fontSize: 12.5, color: c.brand)),
+                  for (final l in _cart.lines)
+                    if (_shortOf(ctrl, l.itemId) case final short? when l == _cart.lines.elementAtOrNull(_cart.selected))
+                      Text(
+                        '${l.name}: $short',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.debit),
+                      ),
                 ],
               ),
             ),
@@ -539,6 +551,11 @@ class _CounterScreenState extends State<CounterScreen> {
                       '${quantityText(l.quantity, l.unit)} × ${ctrl.formatMoney(l.rate)} = ${ctrl.formatMoney(total)}',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
+                    if (_shortOf(ctrl, l.itemId) case final short?)
+                      Text(
+                        'Your stock says $short',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.debit),
+                      ),
                   ],
                 ),
               ),

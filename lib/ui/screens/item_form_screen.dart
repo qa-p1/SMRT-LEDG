@@ -425,7 +425,7 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
           if (_tracksStock && isNew) ...[
             gap(4),
             FieldRow(children: [
-              field('opening', 'How many are there now', keyboard: decimal, suffix: _unit),
+              field('opening', 'In stock now', keyboard: decimal, suffix: _unit),
               field('openingCost', 'What one cost', keyboard: decimal, prefix: symbol, hint: _value('purchase')),
             ]),
             if (_quantity('opening').milli > 0) ...[
@@ -457,7 +457,7 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
           if (_tracksStock) ...[
             gap(),
             FieldRow(children: [
-              field('reorder', 'Warn when only … are left', keyboard: decimal, suffix: _unit),
+              field('reorder', 'Warn at', keyboard: decimal, suffix: _unit),
               field('reorderQty', 'Then buy', keyboard: decimal, suffix: _unit),
             ]),
           ],

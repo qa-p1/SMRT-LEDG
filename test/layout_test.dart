@@ -10,7 +10,9 @@ import 'package:smrt_ledger/core/crypto/recovery_key.dart';
 import 'package:smrt_ledger/core/crypto/smrt_vault_codec.dart';
 import 'package:smrt_ledger/core/device/printer.dart';
 import 'package:smrt_ledger/core/models/bill_draft.dart';
+import 'package:smrt_ledger/core/models/item.dart';
 import 'package:smrt_ledger/core/models/money.dart';
+import 'package:smrt_ledger/core/models/stock.dart';
 import 'package:smrt_ledger/core/models/vault_entities.dart';
 import 'package:smrt_ledger/core/services/vcf_contact_parser.dart';
 import 'package:smrt_ledger/core/state/ledger_controller.dart';
@@ -21,7 +23,18 @@ import 'package:smrt_ledger/ui/screens/bill_editor_screen.dart';
 import 'package:smrt_ledger/ui/screens/bill_settings_screen.dart';
 import 'package:smrt_ledger/ui/screens/cheques_screen.dart';
 import 'package:smrt_ledger/ui/screens/collect_today_screen.dart';
+import 'package:smrt_ledger/ui/screens/counter_cart.dart';
+import 'package:smrt_ledger/ui/screens/item_detail_screen.dart';
+import 'package:smrt_ledger/ui/screens/item_form_screen.dart';
+import 'package:smrt_ledger/ui/screens/item_import_screen.dart';
+import 'package:smrt_ledger/ui/screens/labels_screen.dart';
 import 'package:smrt_ledger/ui/screens/party_detail_screen.dart';
+import 'package:smrt_ledger/ui/screens/price_lists_screen.dart';
+import 'package:smrt_ledger/ui/screens/stock_paper_screen.dart';
+import 'package:smrt_ledger/ui/screens/stock_reports_view.dart';
+import 'package:smrt_ledger/ui/sheets/counter_sheets.dart';
+import 'package:smrt_ledger/ui/sheets/stock_sheets.dart';
+import 'package:smrt_ledger/ui/widgets/item_widgets.dart';
 import 'package:smrt_ledger/ui/sheets/contact_import_sheet.dart';
 import 'package:smrt_ledger/ui/sheets/entry_detail_sheet.dart';
 import 'package:smrt_ledger/ui/sheets/bill_line_sheet.dart';
@@ -61,7 +74,7 @@ void main() {
   };
 
   for (final MapEntry(key: name, value: size) in sizes.entries) {
-    testWidgets('all screens fit on a $name', (tester) async {
+    Future<void> openEverything(WidgetTester tester) async {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -75,7 +88,7 @@ void main() {
       addTearDown(() => FlutterError.onError = before);
       final ctrl = LedgerController();
       addTearDown(() => ctrl.lockVault(silent: true));
-      late String shop, bill;
+      late String shop, bill, godown, medicine, phone, kit;
       final pictures = Printer.pictures;
       addTearDown(() => Printer.pictures = pictures);
       Printer.pictures = (_) async => [img.encodePng(img.Image(width: 60, height: 85))];
@@ -168,14 +181,63 @@ void main() {
           type: VoucherType.creditNote, partyId: shop, date: DateTime.now(), sourceId: bill,
           lines: const [BillLine(name: 'Steel container', rate: Money.rupees(64), gstRate: RateBps(1800))], //
         ));
+        godown = await ctrl.saveGodown(name: 'Market Yard godown number 14, first floor');
+        medicine = await ctrl.saveItem(
+          const Item(
+            name: 'Paracetamol 650 mg tablets, strip of 15, with a long name', sku: 'PCM-650-15', barcode: '8901234567894',
+            category: 'Medicines and first aid', unit: 'STRIP', hsn: '3004', salePrice: Money.rupees(30),
+            purchasePrice: Money.rupees(21), mrp: Money.rupees(34), gstRate: RateBps(500), tracksBatches: true,
+            reorderLevel: QtyMilli(500000), reorderQty: QtyMilli(1000000),
+            otherUnits: [ItemUnit(unit: 'BOX', holds: QtyMilli(20000), salePrice: Money.rupees(570))], //
+          ),
+          opening: (
+            date: DateTime.now().subtract(const Duration(days: 3)),
+            lines: [
+              StockLine(
+                itemId: '', quantity: const QtyMilli(120000), unitCost: const Money.rupees(21), batchNo: 'PCM2611A',
+                batchExpiry: DateTime.now().add(const Duration(days: 30)), //
+              ),
+            ],
+          ),
+        );
+        phone = await ctrl.saveItem(
+          const Item(name: 'Mobile phone', tracksSerials: true, salePrice: Money.rupees(14999), purchasePrice: Money.rupees(12000)),
+          opening: (
+            date: DateTime.now().subtract(const Duration(days: 3)),
+            lines: const [
+              StockLine(itemId: '', quantity: QtyMilli(2000), serials: ['356938035643809', '356938035643817'], unitCost: Money.rupees(12000)),
+            ],
+          ),
+        );
+        await ctrl.saveStockPaper(
+          kind: StockPaperKind.transfer, date: DateTime.now(), toGodownId: godown, reason: 'For the festival sale',
+          lines: [StockLine(itemId: medicine, quantity: const QtyMilli(40000), batchNo: 'PCM2611A')], //
+        );
+        kit = await ctrl.saveItem(
+          const Item(name: 'First aid kit', salePrice: Money.rupees(250), recipeExtraCost: Money.rupees(12)),
+          recipe: [(itemId: medicine, quantity: const QtyMilli(2000))],
+        );
+        await ctrl.saveItem(const Item(name: 'Cotton shirt', isGroup: true, tracksStock: false, salePrice: Money.rupees(799)), sizes: ['M / Blue', 'L / Blue', 'XL / Red']);
+        await ctrl.savePriceList(const PriceList(id: '', name: 'Wholesale and institutions', adjust: RateBps(-1250)));
+        await ctrl.prepareCounter();
+        await ctrl.holdCounterBill(BillDraft(
+          type: VoucherType.saleInvoice, partyId: ctrl.walkInPartyId!, date: DateTime.now(), isCounterSale: true,
+          lines: [ctrl.lineFor(ctrl.getItem(kit)!, forSale: true, withGst: true, taxInclusive: false)], //
+        ));
         await ctrl.saveBranch(name: 'Main shop', isDefault: true);
         await ctrl.changeOwnPin(newPin: '4321');
         await ctrl.saveLocalProfile(name: 'Ravi', role: ProfileRole.staff, pin: '1111');
       });
+      expect(problems, isEmpty, reason: 'setting up');
       await tester.pumpAndSettle();
       await shot(tester, '$name-Overview');
       Future<void> open(String tab) async {
         screen = tab;
+        // "More" on a small phone is longer than the screen.
+        if (find.text(tab).evaluate().isEmpty) {
+          await tester.drag(find.byType(ListView).first, const Offset(0, -600));
+          await tester.pumpAndSettle();
+        }
         await tester.ensureVisible(find.text(tab).last);
         await tester.pumpAndSettle();
         await tester.tap(find.text(tab).last);
@@ -186,9 +248,9 @@ void main() {
       for (final tab in ['Parties', 'Bills', 'Cashbook']) {
         await open(tab);
       }
-      for (final tab in ['Reports', 'GST returns', 'Settings']) {
+      for (final tab in ['Counter', 'Items', 'Reports', 'GST returns', 'Settings']) {
         if (size.width < 720) await open('More');
-        await open(tab);
+        await open(size.width < 720 && tab == 'Items' ? 'Items and stock' : tab);
       }
       screen = 'GST returns';
       if (size.width < 720) await open('More');
@@ -207,9 +269,46 @@ void main() {
         await shot(tester, '$name-$form');
       }
 
+      screen = 'Stock reports';
+      if (size.width < 720) await open('More');
+      await open('Reports');
+      await tester.ensureVisible(find.widgetWithText(Tab, 'Stock'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(Tab, 'Stock'));
+      await tester.pumpAndSettle();
+      for (final r in StockReport.values) {
+        await tester.ensureVisible(find.widgetWithText(ChoiceChip, r.label));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(ChoiceChip, r.label));
+        await tester.pumpAndSettle();
+        // Nothing in the demo lies there for 90 days.
+        if (r != StockReport.idle) expect(find.text('Nothing to show'), findsNothing, reason: r.label);
+        await shot(tester, '$name-Stock-${r.name}');
+      }
+
       final party = ctrl.parties.firstWhere((p) => p.isReceivable && p.hasOverdue);
       final withPhoto = ctrl.recentEntries.firstWhere((e) => e.attachmentCount > 0);
+      final cart = CounterCart()
+        ..add(ctrl, ctrl.getItem(kit)!, quantity: const QtyMilli(1250000))
+        ..add(ctrl, ctrl.getItem(medicine)!, unit: 'BOX');
+      addTearDown(cart.dispose);
       final sheets = <String, Widget>{
+        'Pay at the counter': CounterPaySheet(cart: cart),
+        'Put aside': HeldBillsSheet(cart: cart),
+        'Day': const CounterDaySheet(),
+        'Godowns': const GodownsSheet(),
+        'Stock settings': const StockSettingsSheet(),
+        'Choose item': const ItemPickerSheet(),
+        'Medicine line': BillLineSheet(
+          existing: ctrl.lineFor(ctrl.getItem(medicine)!, forSale: true, withGst: true, taxInclusive: false),
+          type: VoucherType.saleInvoice, partyId: shop, withGst: true, day: DateTime.now(),
+          suggestedRate: const RateBps(500), onSave: (_) {}, //
+        ),
+        'Phone line': BillLineSheet(
+          existing: ctrl.lineFor(ctrl.getItem(phone)!, forSale: false, withGst: true, taxInclusive: false),
+          type: VoucherType.purchaseBill, withGst: true, day: DateTime.now(),
+          suggestedRate: const RateBps(1800), onSave: (_) {}, //
+        ),
         'Quick entry': const QuickEntrySheet(),
         'Item': BillLineSheet(
           type: VoucherType.saleInvoice, withGst: true, day: DateTime.now(), suggestedRate: const RateBps(1800), onSave: (_) {}, //
@@ -273,6 +372,19 @@ void main() {
         'Bill': BillDetailScreen(billId: bill),
         'Cheques': const ChequesScreen(),
         'Bill settings': const BillSettingsScreen(),
+        'New item': const ItemFormScreen(),
+        'Change item': ItemFormScreen(existing: ctrl.getItem(medicine)),
+        'Medicine': ItemDetailScreen(itemId: medicine),
+        'Phone': ItemDetailScreen(itemId: phone),
+        'Adjust': StockPaperScreen(kind: StockPaperKind.adjustment, itemId: medicine),
+        'Move': StockPaperScreen(kind: StockPaperKind.transfer, itemId: phone),
+        'Make': StockPaperScreen(kind: StockPaperKind.production, itemId: kit),
+        'Count': StockPaperScreen(kind: StockPaperKind.count, itemId: medicine),
+        'Stock papers': const StockPapersScreen(),
+        'Labels': LabelsScreen(itemId: medicine),
+        'Price lists': const PriceListsScreen(),
+        'Price list': PriceListEditor(existing: ctrl.priceLists.first),
+        'Import': const ItemImportScreen(),
       }.entries) {
         screen = label;
         final context = tester.element(find.byType(AppShell));
@@ -306,6 +418,16 @@ void main() {
       await shot(tester, '$name-Table');
       FlutterError.onError = before;
       expect(problems.toSet(), isEmpty);
+    }
+
+    testWidgets('all screens fit on a $name', (tester) async {
+      final before = FlutterError.onError;
+      try {
+        await openEverything(tester);
+      } finally {
+        // Otherwise a failure in the middle hides its own message.
+        FlutterError.onError = before;
+      }
     });
   }
 }

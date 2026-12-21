@@ -418,6 +418,10 @@ class _AppShellState extends State<AppShell> {
           ),
           const SizedBox(height: 18),
 
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.zero,
+              children: [
           ..._sectionsAtTheSide(ctrl).map((item) {
             final active = _section == item;
             return Padding(
@@ -457,9 +461,10 @@ class _AppShellState extends State<AppShell> {
               ),
             );
           }),
-
-          const Spacer(),
-
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
           SmrtSurface(
             color: c.surfaceElevated,
             padding: const EdgeInsets.all(12),

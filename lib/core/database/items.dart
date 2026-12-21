@@ -329,7 +329,9 @@ extension Items on LedgerDatabase {
       });
 
   /// Makes items of the goods on earlier bills, so nobody has to type them again. Returns how many.
-  int addItemsFromBills({required bool tracksStock}) => _runInTransaction(() {
+  /// With stock, old bills are left out unless [oldBillsMoveStock]: what was there before them is not
+  /// in the file, so the stock would be wrong. It starts with the opening stock instead.
+  int addItemsFromBills({required bool tracksStock, bool oldBillsMoveStock = false}) => _runInTransaction(() {
         final known = {
           for (final r in db.select('SELECT name FROM items;')) (r['name'] as String).toLowerCase(),
         };
@@ -339,7 +341,7 @@ extension Items on LedgerDatabase {
         for (final key in {...sold.keys, ...bought.keys}) {
           if (!known.add(key)) continue;
           final l = sold[key] ?? bought[key]!;
-          saveItem(Item(
+          final id = saveItem(Item(
             name: l.name,
             hsn: l.hsn,
             unit: l.unit.isEmpty ? 'PCS' : l.unit,
@@ -352,10 +354,34 @@ extension Items on LedgerDatabase {
             taxKind: l.taxKind,
             tracksStock: tracksStock,
           ));
+          if (!tracksStock || oldBillsMoveStock) _useItemOnOldBills(id);
           added++;
         }
         return added;
       });
+
+  /// Bills from before the item existed count for it too. Lines in another unit are left alone, as nobody said how many fit in one.
+  void _useItemOnOldBills(String itemId) {
+    final item = getItem(itemId)!;
+    final bills = [
+      for (final r in db.select(
+        '''
+        SELECT DISTINCT invoice_id FROM invoice_items
+        WHERE item_id IS NULL AND is_charge = 0 AND unit = ? AND LOWER(TRIM(item_name)) = ?;
+        ''',
+        [item.unit, item.name.toLowerCase()],
+      ))
+        r['invoice_id'] as String,
+    ];
+    db.execute(
+      '''
+      UPDATE invoice_items SET item_id = ?, main_qty_milli = quantity_milli
+      WHERE item_id IS NULL AND is_charge = 0 AND unit = ? AND LOWER(TRIM(item_name)) = ?;
+      ''',
+      [itemId, item.unit, item.name.toLowerCase()],
+    );
+    if (item.tracksStock) bills.forEach(_syncStockOfBill);
+  }
 
   int countItemsOnBillsOnly() {
     final known = {for (final r in db.select('SELECT name FROM items;')) (r['name'] as String).toLowerCase()};

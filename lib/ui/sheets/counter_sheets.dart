@@ -301,9 +301,7 @@ class HeldBillsSheet extends StatelessWidget {
             contentPadding: EdgeInsets.zero,
             title: Text(b.partyId == ctrl.walkInPartyId ? 'Cash customer' : b.partyName,
                 maxLines: 1, overflow: TextOverflow.ellipsis),
-            subtitle: Text(
-              '${b.items.length} ${b.items.length == 1 ? 'item' : 'items'} · ${DateHelpers.shortDate.format(b.invoiceDate)}',
-            ),
+            subtitle: Text(DateHelpers.shortDate.format(b.invoiceDate)),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -415,7 +413,7 @@ class _CounterDaySheetState extends State<CounterDaySheet> {
             controller: _loose,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             onChanged: (_) => setState(() {}),
-            decoration: const InputDecoration(labelText: 'Or an amount', isDense: true),
+            decoration: const InputDecoration(labelText: 'Other', isDense: true),
           ),
         ]),
         const SizedBox(height: 14),

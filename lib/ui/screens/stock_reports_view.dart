@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../core/models/item.dart';
 import '../../core/models/money.dart';
 import '../../core/models/report_table.dart';
 import '../../core/state/ledger_controller.dart';
@@ -119,6 +120,28 @@ ReportTable stockReport(LedgerController ctrl, StockReport report, DateTimeRange
         ids: [for (final (i, _) in rows) i.id],
       );
   }
+}
+
+/// Everything that came in and went out of one item, oldest first, with what was left after it.
+ReportTable stockLedger(LedgerController ctrl, Item item) {
+  var there = 0;
+  return ReportTable(
+    title: 'Stock ledger ${item.name}',
+    about: 'In ${item.unit}, on ${DateHelpers.shortDate.format(DateTime.now())}',
+    columns: const [
+      ReportColumn('Date', kind: ColumnKind.date), ReportColumn('Number'), ReportColumn('What', flex: 1.6),
+      ReportColumn('Batch'), ReportColumn('In', kind: ColumnKind.quantity), ReportColumn('Out', kind: ColumnKind.quantity),
+      ReportColumn('Left', kind: ColumnKind.quantity), //
+    ],
+    rows: [
+      for (final m in ctrl.getStockMoves(item.id))
+        [
+          m.day, m.docNo, [m.kind.label, if (m.about.isNotEmpty) m.about].join(' · '), m.batchNo,
+          m.quantity.milli > 0 ? m.quantity : null, m.quantity.milli < 0 ? QtyMilli(-m.quantity.milli) : null,
+          QtyMilli(there += m.quantity.milli), //
+        ],
+    ],
+  );
 }
 
 /// The stock part of the reports.

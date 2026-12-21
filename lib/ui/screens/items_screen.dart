@@ -54,7 +54,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
         title: Text('Add $count items from your bills?'),
         content: const Text(
           'They get the last price, unit and GST rate you used. Do you also want to count their stock? '
-          'You can then type in how many are there now.',
+          'Then open each item and enter how many are there now.',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),

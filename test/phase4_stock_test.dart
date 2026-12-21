@@ -272,6 +272,17 @@ void main() {
       expect(db.addItemsFromBills(tracksStock: true), 0);
     });
 
+    test('without stock, old sales count for the new item in the reports', () {
+      db.saveBill(BillDraft(type: VoucherType.saleInvoice, partyId: asha, date: day, lines: [
+        BillLine(name: 'Rice', unit: 'KG', quantity: n(3), rate: rs(50)),
+        BillLine(name: 'rice ', unit: 'BAG', rate: rs(900)),
+      ]));
+      db.addItemsFromBills(tracksStock: false);
+      final sold = db.getItemProfits(day, day).where((r) => r.name.trim().toLowerCase() == 'rice');
+      expect(sold.map((r) => r.sales), [rs(50 * 3)]);
+      expect(db.getStockMoves(sold.single.itemId), isEmpty);
+    });
+
     test('price lists: a percentage off, or a price of its own', () {
       final sugar = db.saveItem(Item(name: 'Sugar', salePrice: rs(50)));
       final list = db.savePriceList(PriceList(id: '', name: 'Wholesale', adjust: const RateBps(-1000), prices: {tea: rs(85)}));

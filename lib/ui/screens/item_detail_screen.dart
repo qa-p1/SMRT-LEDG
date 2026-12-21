@@ -10,11 +10,13 @@ import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/item_widgets.dart';
 import '../widgets/page_frame.dart';
+import '../widgets/report_view.dart';
 import '../widgets/sheet_parts.dart';
 import 'bill_detail_screen.dart';
 import 'item_form_screen.dart';
 import 'labels_screen.dart';
 import 'stock_paper_screen.dart';
+import 'stock_reports_view.dart';
 
 Future<void> openItem(BuildContext context, String id) => openPage<void>(context, ItemDetailScreen(itemId: id));
 
@@ -256,7 +258,14 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
           ),
         ],
         if (item.tracksStock) ...[
-          head('In and out'),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(child: head('In and out')),
+              if (rows.isNotEmpty)
+                Padding(padding: const EdgeInsets.only(top: 14, bottom: 6), child: ReportExportButton(stockLedger(ctrl, item))),
+            ],
+          ),
           if (rows.isEmpty)
             const SheetNote('Nothing yet. Bills with this item show here, and so does every change you make.')
           else

@@ -203,6 +203,8 @@ class _BillLineSheetState extends State<BillLineSheet> {
       if (!ok || !mounted) return;
       l = BillLine.fromJson({...l.toJson(), 'itemId': id});
     }
+    // "Enter the batch" must not cover the buttons below once it is entered.
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
     widget.onSave(l);
     if (!another) {
       Navigator.of(context).pop();

@@ -2,7 +2,9 @@ import 'package:uuid/uuid.dart';
 
 import '../constants/accounting_constants.dart';
 import '../models/invoice.dart';
+import '../models/item.dart';
 import '../models/money.dart';
+import '../models/stock.dart';
 import 'ledger_database.dart';
 
 /// Populates a realistic Indian wholesale & trading business demo ledger using
@@ -428,5 +430,53 @@ class SampleVaultSeeder {
       category: 'General',
       narration: 'Cash deposit into HDFC Bank',
     );
+
+    _addItems(ledger, now);
+  }
+
+  /// The goods on the bills above, with stock, and a few more to try the counter with.
+  static void _addItems(LedgerDatabase ledger, DateTime now) {
+    ledger.addItemsFromBills(tracksStock: true, oldBillsMoveStock: true);
+    final start = now.subtract(const Duration(days: 45));
+    const more = {
+      'Havells 18W LED Panel Light': ('Lighting', 60, 20, 610),
+      'Polycab 2.5 sqmm FR Copper Wire (90m)': ('Wires', 40, 12, 1980),
+      'Anchor Roma Modular Switch Pack (20u)': ('Switches', 90, 30, 610),
+      'Crompton High-Speed Ceiling Fan 1200mm': ('Fans', 45, 10, 1420),
+      'Syska 9W LED Bulb (Pack of 10)': ('Lighting', 26, 10, 470),
+      'Legrand MCB 32A Double Pole': ('Switches', 80, 25, 395),
+    };
+    for (final item in [for (final s in ledger.getItems()) s.item]) {
+      if (more[item.name] case (final category, final stock, final reorder, final cost)?) {
+        ledger.saveItem(item.copyWith(
+          category: category,
+          purchasePrice: Money.rupees(cost),
+          reorderLevel: QtyMilli(reorder * 1000),
+          reorderQty: QtyMilli(reorder * 2000),
+        ));
+        ledger.setOpeningStock(item.id, date: start, lines: [
+          StockLine(itemId: item.id, quantity: QtyMilli(stock * 1000), unitCost: Money.rupees(cost)),
+        ]);
+      }
+    }
+    final battery = ledger.saveItem(const Item(
+      name: 'Eveready AA battery (pack of 4)', sku: 'EVR-AA4', barcode: '8901691000117', hsn: '8506', category: 'Everyday',
+      unit: 'PKT', salePrice: Money.rupees(80), purchasePrice: Money.rupees(58), mrp: Money.rupees(96),
+      gstRate: RateBps(1800), tracksBatches: true, reorderLevel: QtyMilli(20000), //
+    ));
+    ledger.setOpeningStock(battery, date: start, lines: [
+      StockLine(
+        itemId: battery, quantity: const QtyMilli(30000), unitCost: const Money.rupees(58), batchNo: 'B-1125',
+        batchExpiry: now.add(const Duration(days: 40)), //
+      ),
+      StockLine(
+        itemId: battery, quantity: const QtyMilli(70000), unitCost: const Money.rupees(58), batchNo: 'B-0426',
+        batchExpiry: now.add(const Duration(days: 540)), //
+      ),
+    ]);
+    ledger.saveItem(const Item(
+      name: 'Fitting and installation', sku: 'SRV-FIT', hsn: '998739', category: 'Services', isService: true, unit: 'NOS',
+      tracksStock: false, salePrice: Money.rupees(350), gstRate: RateBps(1800), //
+    ));
   }
 }

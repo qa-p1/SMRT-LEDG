@@ -2,7 +2,7 @@
 
 **Branch:** `goat/gifted-franklin-c7bvh3` (from `main` at `c7fdb4c`). Spec: `docs/SPEC.md`. Status per item: `docs/AUDIT.md`.
 
-**State:** step 1 (16 bug fixes), Phase 2 (khata, parties, collections) and Phase 3 (bills, payments, GST) are done. Phase 4 (items, stock, counter sales) is next.
+**State:** step 1 (16 bug fixes), Phase 2 (khata, parties, collections), Phase 3 (bills, payments, GST) and Phase 4 (items, stock, counter) are done. Phase 5 (accounting, banking, expenses, reports) is next.
 
 ---
 
@@ -19,6 +19,10 @@
 | GST returns | `lib/core/services/gst_returns.dart`, `gstr2b.dart` |
 | Bills on paper, print window | `lib/core/services/bill_pdf.dart`, `lib/core/device/printer.dart` |
 | Full-page forms, bill tiles | `lib/ui/widgets/page_frame.dart`, `bill_widgets.dart` |
+| Items, price lists, godowns | `lib/core/database/items.dart`, called through `lib/core/state/stock_actions.dart` |
+| Stock and what it cost | `lib/core/database/stock.dart`, `lib/core/services/stock_costs.dart` |
+| Counter sales and the day | `lib/core/database/counter.dart`, `lib/ui/screens/counter_*.dart` |
+| Any report as a table, PDF, Excel or CSV | `ReportTable` in `report_table.dart`, `report_export.dart`, `lib/ui/widgets/report_view.dart` |
 | Tables and upgrades of older files | `lib/core/database/schema.dart` |
 | Reading and writing the file on each platform | `lib/core/storage/vault_file_store*.dart`, `AppDelegate.swift`, `MainActivity.kt` |
 | Open file, saving, locking | `lib/core/state/ledger_controller.dart` |
@@ -34,7 +38,7 @@ Write it in the database layer inside `runInTransaction` (it can be nested), rec
 - `test/layout_test.dart` opens every screen and sheet at four sizes and fails on any overflow. Add new sheets to it. To look at them: `SMRT_SHOTS=/some/folder flutter test test/layout_test.dart --update-goldens`.
 - `test/bill_pdf_test.dart` makes a bill on every paper. To look at them: `SMRT_PDFS=/some/folder flutter test test/bill_pdf_test.dart`.
 - Never leave an endless animation on a screen the tests open: `pumpAndSettle` waits for it.
-- `test/phase2_flows_test.dart` and `phase3_flows_test.dart` tap through the real app. A save finishes in real time, not in the test's pretend time, so after a tap that saves use its `tapAndWait`; otherwise the test hangs.
+- `test/phase2_flows_test.dart`, `phase3_flows_test.dart` and `phase4_flows_test.dart` tap through the real app. A save finishes in real time, not in the test's pretend time, so after a tap that saves use its `tapAndWait`; otherwise the test hangs.
 
 ---
 
@@ -75,6 +79,26 @@ Write it in the database layer inside `runInTransaction` (it can be nested), rec
 - The portal's JSON layouts for GSTR-1 and GSTR-2B are not officially published. They follow the offline tool. Test one file there before a first real filing.
 - Advances received before a bill (GSTR-1 table 11) are not reported. Since November 2017 this matters for services only.
 - The person types the TDS and TCS section and amount, because these rules change often. With GST off, the TDS and TCS list shows in Accountant mode only.
+
+**Items and stock**
+- Stock is never typed over. It is the sum of what bills and stock papers did, and is worked out again when one of them changes.
+- A challan takes the goods out on its day. The bill made from it does not take them out twice, also when only a part is billed. Credit and debit notes move no goods; returns do.
+- Within one day, goods come in before they go out, because people often enter the purchase after the sale. A purchase entered later puts the cost of earlier sales right.
+- Stock is not posted to the journal. Profit and the balance sheet add it when shown. Opening stock counts as the owner's capital, not as profit.
+- The cost of goods has the freight on the purchase in it, and GST that cannot be claimed.
+- Average cost is the default; first in, first out is a setting. Changing it changes earlier profits too, and the app says so.
+- Selling more than there is gives a warning. A setting refuses it.
+- A stock paper is cancelled and made again, not edited.
+- When no batch is chosen, the one that expires first is used.
+- The unit, batches and serial numbers of an item cannot change once it has stock.
+- Items made from old bills: with stock, old bills are left out, because what was there before them is not in the file; enter what is there now. Without stock, old sales count in the reports.
+- Barcodes made by the app are EAN-13 numbers that start with 2, the range kept for use inside a shop.
+- The camera scanner is off in the browser, on Windows and on Linux. The Android app asks for no internet permission, although the scanner library wants it.
+
+**Counter**
+- Sales without a name go to one party, "Cash customer". It cannot buy on credit.
+- A bill put aside is a draft: no number, no stock, no money. An unfinished bill is put aside by itself when the file locks or the person changes.
+- Closing the day compares the counted cash with the opening amount plus all cash since. The difference can be booked as an expense or income.
 
 **Profiles**
 - With more than one profile, every owner needs a PIN. At least one owner always remains.
@@ -119,7 +143,6 @@ Write it in the database layer inside `runInTransaction` (it can be nested), rec
 ## 3. What is left
 
 ### Remaining Phases (in order per Build Spec §2)
-- **Phase 4 — Items, Inventory & POS** (items, variants, multi-unit conversion, stock movements + negative-stock guard, low-stock alerts, godowns & transfers, batch/expiry/serial, FIFO & weighted average valuation, BOM, price lists, barcode scan/labels, physical count, stock reports, bulk CSV import, POS screen with hold/resume & cash denomination count, item-delete guard §5 #7).
 - **Phase 5 — Accounting, Banking, Expenses & Reports** (multi-line Accountant vouchers, cost centres, fixed asset register & WDV/SLM depreciation, loans & EMI, prepaid/accrued, optional multi-currency, bank CSV import & auto-match reconciliation, expense categories/recurring/approval flow, MSME 45-day tracker, sales/purchase registers, period-comparison P&L, Cash Flow statement, custom report builder + presets, dashboard cash-flow forecast).
 - **Phase 6 — Data Safety, Import/Export & Security Extras** (automatic rolling encrypted snapshots + restore as separate file §5 #9, open encrypted ZIP export of CSV+JSON, Import wizard for Tally XML/Vyapar/Khatabook/OkCredit/myBillBook/CSV with batch undo, Tally XML export, opt-in biometric/PIN unlock helper, Data Health Check & fix-up wizard).
 - **Phase 7 — Platform Polish, UX, Localization, Benchmark & v0.2.0 Release** (desktop keyboard shortcuts & Ctrl/Cmd+K command palette, global search including amounts, English + Hindi ARB/intl architecture, large-text/high-contrast/a11y, custom fields & module toggles, printer setup, optional Staff & Payroll module, **100k entries + 5k parties benchmark §5 #15** recorded in `docs/AUDIT.md`, bump `pubspec.yaml` to `0.2.0+2`, regenerate `README.md` from final audit).

@@ -144,6 +144,8 @@ class Item {
       );
 
   Item copyWith({
+    QtyMilli? reorderLevel,
+    QtyMilli? reorderQty,
     String? id,
     String? name,
     String? sku,
@@ -183,8 +185,8 @@ class Item {
         tracksStock: tracksStock ?? this.tracksStock,
         tracksBatches: tracksBatches,
         tracksSerials: tracksSerials,
-        reorderLevel: reorderLevel,
-        reorderQty: reorderQty,
+        reorderLevel: reorderLevel ?? this.reorderLevel,
+        reorderQty: reorderQty ?? this.reorderQty,
         groupId: groupId ?? this.groupId,
         variant: variant ?? this.variant,
         isGroup: isGroup ?? this.isGroup,

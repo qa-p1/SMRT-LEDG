@@ -19,6 +19,7 @@ import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 import 'bill_editor_screen.dart';
 import 'collect_today_screen.dart';
+import 'items_screen.dart';
 
 class OverviewScreen extends StatelessWidget {
   final ValueChanged<AppSection> onOpen;
@@ -142,6 +143,16 @@ class OverviewScreen extends StatelessWidget {
                   review: const RecurringBillsSheet(),
                   action: 'Make',
                   onAction: () => makeDueBills(context),
+                ),
+                const SizedBox(height: 14),
+              ],
+              if (itemsRunningLow(ctrl) case final low when low.isNotEmpty) ...[
+                _dueBanner(
+                  context,
+                  low.length == 1 ? '${low.single.item.name} is running low' : '${low.length} items are running low',
+                  icon: LucideIcons.package,
+                  action: 'See',
+                  onAction: () => onOpen(AppSection.items),
                 ),
                 const SizedBox(height: 14),
               ],
@@ -322,7 +333,8 @@ class OverviewScreen extends StatelessWidget {
   Widget _dueBanner(
     BuildContext context,
     String text, {
-    required Widget review,
+    Widget? review,
+    IconData icon = LucideIcons.repeat,
     required String action,
     required VoidCallback onAction,
   }) {
@@ -332,7 +344,7 @@ class OverviewScreen extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
       child: Row(
         children: [
-          Icon(LucideIcons.repeat, size: 17, color: c.brass),
+          Icon(icon, size: 17, color: c.brass),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
@@ -342,10 +354,11 @@ class OverviewScreen extends StatelessWidget {
               style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
             ),
           ),
-          TextButton(
-            onPressed: () => showSmrtSheet<void>(context: context, builder: (_) => review),
-            child: const Text('Review'),
-          ),
+          if (review != null)
+            TextButton(
+              onPressed: () => showSmrtSheet<void>(context: context, builder: (_) => review),
+              child: const Text('Review'),
+            ),
           FilledButton(onPressed: onAction, child: Text(action)),
         ],
       ),
