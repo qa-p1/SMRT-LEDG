@@ -1,6 +1,6 @@
 # SMRT Ledger — Codebase Audit (Build Spec v0.2 Progress)
 
-**Audit Updated:** 2026-12-21, after Phase 2  
+**Audit Updated:** 2026-12-21, after Phase 3  
 **Baseline Commit:** `f04de5b` (`v0.1.0+1`)  
 **Legend:** `DONE` = the code does it and a test proves it | `PARTIAL` = backend/partial UI implemented | `MISSING` = not yet implemented | `DEFERRED` = intentionally deferred with reason
 
@@ -10,15 +10,15 @@
 
 | Section | Total Items | DONE | PARTIAL | MISSING |
 | --- | ---: | ---: | ---: | ---: |
-| **§3 Phase 1 — Foundations** | 9 | 4 | 5 | 0 |
+| **§3 Phase 1 — Foundations** | 9 | 6 | 3 | 0 |
 | **§4 Phase 2 — Core Khata, Parties, Collections** | 37 | 36 | 1 | 0 |
-| **§4 Phase 3 — Billing, Payments & GST** | 26 | 1 | 10 | 15 |
+| **§4 Phase 3 — Billing, Payments & GST** | 26 | 24 | 2 | 0 |
 | **§4 Phase 4 — Items & Inventory + POS** | 15 | 0 | 0 | 15 |
 | **§4 Phase 5 — Accounting, Banking, Expenses, Reports** | 25 | 1 | 10 | 14 |
 | **§4 Phase 6 — Data Safety, Import/Export, Security** | 10 | 1 | 4 | 5 |
 | **§4 Phase 7 — Platform Polish, UX, Localization** | 12 | 1 | 4 | 7 |
-| **§5 Edge-Case Test Matrix** | 16 | 7 | 2 | 7 |
-| **TOTAL** | **150** | **51** | **36** | **63** |
+| **§5 Edge-Case Test Matrix** | 16 | 13 | 0 | 3 |
+| **TOTAL** | **150** | **82** | **24** | **44** |
 
 ---
 
@@ -27,10 +27,10 @@
 | # | Spec Item | Status | Implementation File(s) & Verification |
 | --- | --- | --- | --- |
 | 3.1 | Money as integer paise (`Money` value type, milli-units qty, bps rates, no `double`, v1→v2 migration & total verification) | `DONE` | `money.dart`, `schema.dart`. `double` is only used to read v0.1 files. Tests: `phase1_foundations_test`, `older_files_test` (opens real v1 and v2 files) |
-| 3.2 | Nothing financial destroyed (`RESTRICT`, party Archive, `entity_versions` edit history, soft-delete Recycle Bin, full audit log, period lock guard) | `PARTIAL` | Restrict, archive, versions, Recycle Bin, audit log with exports, lock checks on every change: done and tested in `phase1_foundations_test`, `step1b_history_permissions_test`. **Missing:** editing a bill (only cancel and create again), planned with Phase 3 billing |
+| 3.2 | Nothing financial destroyed (`RESTRICT`, party Archive, `entity_versions` edit history, soft-delete Recycle Bin, full audit log, period lock guard) | `DONE` | Restrict, archive, versions, Recycle Bin, audit log with exports, lock checks on every change, and editing a bill with its old versions kept. `phase1_foundations_test`, `step1b_history_permissions_test`, `phase3_billing_test` |
 | 3.3 | File format v2 (`.smrtledg`: Argon2id KDF, random 256-bit DEK key wrapping + Recovery Key slot, zero-leak encrypted metadata, v1→v2 upgrade w/ `.v1.bak`, revision/device/timestamp) | `DONE` | `smrt_vault_codec.dart`, `recovery_key.dart`. Tests: `phase1_foundations_test`. **Needs a real phone:** the unlock time (32 MiB, t=3 was only timed on a desktop CPU) |
 | 3.4 | "Carry one file" real write-back (Desktop in-place, Android SAF persistable URI, iOS security-scoped bookmark, Web File System Access API, unsaved banner, conflict detection, `.smrtlock` lock marker, saved status chip) | `PARTIAL` | Desktop, app storage, conflict check by content, unsaved-change recovery, save status: done and tested in `step1c_file_safety_test`, `save_banner_test`, `open_from_files_test`, also run on Windows in CI. iPhone and Android file access is tested up to the native call; **the native part needs a real device**. **Web:** download/upload with a banner; writing back through the browser File System Access API is not built (Phase 7). **Lock marker on phones: `DEFERRED`**, because iOS and Android give access to the one chosen file only, so no marker can be put beside it. The check before every save covers that case |
-| 3.5 | Remove hardcoded defaults (no default state `27` or FY `2026-27`, wizard asks state/FY/GST, gap-free FY-resetting ≤16-char series, cancelled invoice number retention) | `PARTIAL` | Defaults, wizard and numbering done and tested. **Missing:** a setting for prefix and yearly reset (stored, no UI), planned with Phase 3 |
+| 3.5 | Remove hardcoded defaults (no default state `27` or FY `2026-27`, wizard asks state/FY/GST, gap-free FY-resetting ≤16-char series, cancelled invoice number retention) | `DONE` | Prefixes and the yearly restart are in "Bills and GST". `phase1_foundations_test`, `phase3_app_test`, `phase3_flows_test` |
 | 3.6 | Financial years & period lock (multiple FYs, year-end close carry-forward, lock period up to date X, owner-profile unlock with audit reason) | `DONE` | `ledger_database.dart`, `vault_settings_screen.dart`. A lock only moves forward; only an owner can unlock, with a reason. Tests: `phase1_foundations_test`, `step1b_history_permissions_test` |
 | 3.7 | Real double-entry underneath (editable Indian Chart of Accounts, balanced `journal_lines` with ΣDr = ΣCr enforcement, derived balances/TB/P&L/BS, Simple vs Accountant mode toggle) | `PARTIAL` | Balanced journal and derived reports done and tested. Accounts can be added. **Missing:** editing, archiving and sub-grouping accounts (Phase 5) |
 | 3.8 | CI builds all 6 platforms (iOS unsigned IPA, Android APK + AAB, macOS zip, Windows zip, Linux tar.gz, Web) gated by `flutter analyze` + `flutter test` | `PARTIAL` | `release.yml` has all jobs, but no complete run of it exists yet. `ci.yml` runs analyze and tests on Linux and Windows on every push; `preview-builds.yml` makes an unsigned IPA and an APK without a release |
@@ -70,7 +70,7 @@ Tests named here: `phase2_khata_parties_test` (books and rules), `phase2_flows_t
 | Groups, tags, area/route, category | `DONE` | `party_form_sheet.dart`, `parties_screen.dart` |
 | Opening balance (receivable/payable) with as-of date | `DONE` | `phase2_khata_parties_test` (running balance ends at the balance whatever the date), `step1a_wrong_money_test` |
 | Credit limit (warn or block, configurable) & default payment terms | `DONE` | `phase2_khata_parties_test`, warning while typing in `quick_entry_sheet.dart` |
-| Party-level discount / price list | `PARTIAL` | The discount is stored and editable. **Missing:** using it on bills (Phase 3) and price lists (Phase 4) |
+| Party-level discount / price list | `PARTIAL` | The discount is filled in on every new bill (`phase3_flows_test`). **Missing:** price lists (Phase 4) |
 | Merge duplicate parties (moves all history, audit-logged) | `DONE` | `MergePartiesSheet`. `phase2_khata_parties_test`, `phase2_flows_test` |
 | Archive (never hard delete when history exists) | `DONE` | Archived filter and "Bring back". `phase2_flows_test` |
 | Payment behaviour score (on-time %, average delay) | `DONE` | `step1d_overdue_recurring_test`, shown on the party |
@@ -104,43 +104,46 @@ Tests named here: `phase2_khata_parties_test` (books and rules), `phase2_flows_t
 
 ## §4 Phase 3 — Billing, Payments & GST
 
+Tests named here: `phase3_billing_test` (books and rules), `phase3_tax_test` (tax arithmetic), `phase3_gst_test` (returns), `phase3_app_test` (controller, permissions, settings), `phase3_flows_test` (taps through the real app), `bill_pdf_test` (paper), `layout_test`.
+Code: `core/database/billing.dart`, `core/services/tax_calculator.dart`, `gst_returns.dart`, `gstr2b.dart`, `bill_pdf.dart`, `core/state/billing_actions.dart`, and the screens in `ui/screens` and `ui/sheets`.
+
 ### Payments
-| Spec Item | Status | File(s) |
+| Spec Item | Status | Where, and what proves it |
 | --- | --- | --- |
-| Payment modes: cash, UPI, bank transfer, cheque, card, wallet, custom | `PARTIAL` | `lib/core/constants/accounting_constants.dart` (no wallet/custom) |
-| Partial payments, advances, overpayments; allocate 1 receipt across multiple invoices (manual + oldest-first) | `MISSING` | — |
-| Cheque register (PDC → deposited → cleared/bounced with auto-reversal & bounce charge) | `MISSING` | — |
-| Refunds & cash discount for early payment | `MISSING` | — |
-| Payment receipts (PDF) with share | `MISSING` | — |
-| Business UPI QR printed on invoices and statements | `MISSING` | — |
+| Payment modes: cash, UPI, bank transfer, cheque, card, wallet, custom | `DONE` | `payment_sheet.dart`, `quick_entry_sheet.dart` |
+| Partial payments, advances, overpayments; allocate 1 receipt across multiple invoices (manual + oldest-first) | `DONE` | `phase3_billing_test`, `phase3_flows_test` |
+| Cheque register (PDC → deposited → cleared/bounced with auto-reversal & bounce charge) | `DONE` | `cheques_screen.dart`. `phase3_billing_test`, `phase3_flows_test`. A cheque that is one part of a split payment is not listed |
+| Refunds & cash discount for early payment | `DONE` | `phase3_app_test` (refund), `phase3_billing_test` (discount) |
+| Payment receipts (PDF) with share | `DONE` | `bill_pdf_test`. **Real device:** the share sheet |
+| Business UPI QR printed on invoices and statements | `DONE` | `bill_pdf_test`. **Real device:** a UPI app reading it from paper |
 
 ### Documents
-| Spec Item | Status | File(s) |
+| Spec Item | Status | Where, and what proves it |
 | --- | --- | --- |
-| Full document suite (Sale Invoice, Estimate/Quote, Proforma, Sales Order, Delivery Challan, Purchase Bill, PO, Credit/Debit Note, Sales/Purchase Return, Payment/Receipt Vouchers) | `PARTIAL` | `lib/core/models/invoice.dart` (Sale Invoice & Purchase Bill only) |
-| Document conversion chain (Quote → Order → Challan → Invoice keeping links) | `MISSING` | — |
-| Bill of supply (exempt/composition) & Export invoice (LUT, zero-rated) | `PARTIAL` | `lib/core/services/pdf_export_service.dart` (non-GST Bill of Supply label only; no LUT/export) |
-| Line items: item, HSN/SAC, qty, unit, rate, discount (% or flat), GST, cess; invoice discount; extra charges w/ tax; round-off | `PARTIAL` | `lib/core/models/invoice.dart`, `lib/ui/sheets/invoice_builder_sheet.dart` (no flat discount or extra charges w/ tax) |
-| Tax-inclusive or exclusive per invoice | `DONE` | `lib/core/models/invoice.dart`, `lib/ui/sheets/invoice_builder_sheet.dart` |
-| Amount in words (Indian lakh/crore style) | `PARTIAL` | `lib/core/utils/indian_currency.dart` (needs int-paise migration) |
-| Status lifecycle (draft, sent, partly paid, paid, overdue, cancelled keeping number) | `MISSING` | — |
-| Recurring invoices & duplicate invoice | `MISSING` | — |
-| Transport details (vehicle no., LR no., transporter) | `MISSING` | — |
-| Print templates (Thermal 58/80mm, A4, A5, letterhead; custom fields, logo, signature, preview) | `PARTIAL` | `lib/core/services/pdf_export_service.dart` (A4 only) |
-| Share as PDF & print (system print + thermal) | `PARTIAL` | `lib/core/services/pdf_export_service.dart` (PDF share/save only) |
+| Full document suite (Sale Invoice, Estimate/Quote, Proforma, Sales Order, Delivery Challan, Purchase Bill, PO, Credit/Debit Note, Sales/Purchase Return, Payment/Receipt Vouchers) | `DONE` | `bill_editor_screen.dart`. `phase3_billing_test`, `bill_pdf_test` |
+| Document conversion chain (Quote → Order → Challan → Invoice keeping links) | `DONE` | `phase3_billing_test`, `phase3_flows_test`. The whole document is converted, not a part of an order |
+| Bill of supply (exempt/composition) & Export invoice (LUT, zero-rated) | `DONE` | `bill_pdf_test` (titles and sentences), `phase3_tax_test` |
+| Line items: item, HSN/SAC, qty, unit, rate, discount (% or flat), GST, cess; invoice discount; extra charges w/ tax; round-off | `DONE` | `bill_line_sheet.dart`. `phase3_tax_test`, `phase3_flows_test` |
+| Tax-inclusive or exclusive per invoice | `DONE` | `phase3_tax_test` |
+| Amount in words (Indian lakh/crore style) | `DONE` | `indian_currency.dart`. `phase1_foundations_test`, `bill_pdf_test` |
+| Status lifecycle (draft, sent, partly paid, paid, overdue, cancelled keeping number) | `DONE` | Worked out from what is really unpaid. `phase3_billing_test` |
+| Recurring invoices & duplicate invoice | `DONE` | `recurring_bill_sheet.dart`. `phase3_billing_test`, `phase3_flows_test` |
+| Transport details (vehicle no., LR no., transporter) | `DONE` | `bill_editor_screen.dart`, printed by `bill_pdf.dart` |
+| Print templates (Thermal 58/80mm, A4, A5, letterhead; custom fields, logo, signature, preview) | `DONE` | `bill_settings_screen.dart`. `bill_pdf_test`, `phase3_flows_test`. No preview in the browser version |
+| Share as PDF & print (system print + thermal) | `DONE` | `printer.dart`. `bill_pdf_test`. **Real device:** the print window and a thermal printer. Thermal printers are used through the system's print window; direct Bluetooth is Phase 7 |
 
 ### GST (when GST is ON)
-| Spec Item | Status | File(s) |
+| Spec Item | Status | Where, and what proves it |
 | --- | --- | --- |
-| Place of supply → CGST+SGST / UTGST / IGST + Cess automatically | `PARTIAL` | `lib/core/models/invoice.dart` (CGST+SGST & IGST done; missing UTGST for UTs & cess input) |
-| Reverse charge & Composition scheme mode | `MISSING` | — |
-| ITC tracking: eligible / ineligible / blocked | `MISSING` | — |
-| GSTR-1 (B2B, B2C large/small, CDNR, HSN, docs issued), GSTR-3B, GSTR-2B JSON/Excel reconciliation, CMP-08/GSTR-4 | `PARTIAL` | `lib/core/database/ledger_database.dart`, `lib/ui/screens/reports_screen.dart` (basic B2B/B2C + HSN only) |
-| Export GSTR-1 as portal-compatible JSON + Excel | `MISSING` | — |
-| E-invoice / e-way bill fields (IRN, ack no., e-way bill no., QR string) stored & printed | `MISSING` | — |
-| TDS/TCS fields on vouchers + summary report | `MISSING` | — |
-| Versioned GST rate config with effective dates | `MISSING` | `lib/core/constants/accounting_constants.dart` (hardcoded array) |
-| GST OFF hides all GST UI; switching ON starts from chosen effective date | `PARTIAL` | `lib/ui/screens/app_shell.dart`, `lib/ui/screens/vault_settings_screen.dart` (toggle exists; no effective start date) |
+| Place of supply → CGST+SGST / UTGST / IGST + Cess automatically | `DONE` | `phase3_tax_test`, `phase3_billing_test` |
+| Reverse charge & Composition scheme mode | `DONE` | `phase3_billing_test`, `phase3_tax_test` |
+| ITC tracking: eligible / ineligible / blocked | `DONE` | `phase3_billing_test` (blocked GST is part of the cost), `phase3_gst_test` |
+| GSTR-1 (B2B, B2C large/small, CDNR, HSN, docs issued), GSTR-3B, GSTR-2B JSON/Excel reconciliation, CMP-08/GSTR-4 | `PARTIAL` | `gst_screen.dart`. `phase3_gst_test`. **Missing:** advances received before a bill (GSTR-1 table 11). **To check:** GSTR-2B with a file downloaded from the portal; its field names are not published |
+| Export GSTR-1 as portal-compatible JSON + Excel | `PARTIAL` | `phase3_gst_test` checks the layout. **To check:** the file in the government's offline tool or on the portal, before a first real filing |
+| E-invoice / e-way bill fields (IRN, ack no., e-way bill no., QR string) stored & printed | `DONE` | `bill_editor_screen.dart`, `bill_pdf_test` |
+| TDS/TCS fields on vouchers + summary report | `DONE` | `phase3_billing_test`, `phase3_gst_test`. The person types the section and amount |
+| Versioned GST rate config with effective dates | `DONE` | Table `gst_rates`. `phase3_tax_test`, `phase3_billing_test` |
+| GST OFF hides all GST UI; switching ON starts from chosen effective date | `DONE` | `phase3_flows_test`, `phase3_billing_test`, `phase3_app_test` |
 
 ---
 
@@ -252,10 +255,10 @@ Tests named here: `phase2_khata_parties_test` (books and rules), `phase2_flows_t
 | # | Edge Case | Status | Notes |
 | --- | --- | --- | --- |
 | 1 | Per-line GST rounding vs invoice total (odd amounts like ₹99.99 @ 18%) | `DONE` | Verified in `test/phase1_foundations_test.dart` (`₹99.99`, `₹100.03`, `₹33.33`, tax-inclusive & round-off) |
-| 2 | Back-dated edit inside locked period blocked + offered credit/debit note | `PARTIAL` | Blocking is tested. The credit/debit note offer needs credit notes (Phase 3) |
-| 3 | Advance payment arriving before invoice auto-applied when invoice created | `MISSING` | Phase 3 |
-| 4 | Bounced cheque flips previously paid invoice back to unpaid/partly paid | `MISSING` | Phase 3 |
-| 5 | Partial return on a partly paid invoice | `MISSING` | Phase 3 |
+| 2 | Back-dated edit inside locked period blocked + offered credit/debit note | `DONE` | `step1b_history_permissions_test`, `phase3_flows_test` |
+| 3 | Advance payment arriving before invoice auto-applied when invoice created | `DONE` | `phase3_billing_test` |
+| 4 | Bounced cheque flips previously paid invoice back to unpaid/partly paid | `DONE` | `phase3_billing_test`, `phase3_flows_test` |
+| 5 | Partial return on a partly paid invoice | `DONE` | `phase3_billing_test`, `phase3_flows_test` |
 | 6 | Duplicate phone numbers, number change, merging parties keeps history | `DONE` | `phase2_khata_parties_test`, `phase2_flows_test` |
 | 7 | Deleting item with stock movements refused (archive instead) | `MISSING` | Phase 4 |
 | 8 | Concurrent open triggers conflict detection & `.smrtlock` lock flow | `DONE` | `step1c_file_safety_test` (conflict, missing file, cannot check, reload/copy/overwrite). Lock marker on desktop; deferred on phones, see 3.4 |
@@ -263,8 +266,8 @@ Tests named here: `phase2_khata_parties_test` (books and rules), `phase2_flows_t
 | 10 | Crash mid-save preserves previous file intact (atomic write test) | `DONE` | `step1c_file_safety_test`, on Linux and Windows; includes a phone write cut off half way |
 | 11 | Double-tapping Save creates one entry, not two (idempotent commit) | `DONE` | Verified in `test/phase1_foundations_test.dart` (`idempotency_key` UNIQUE) |
 | 12 | Wrong/changed device clock: ordering uses entry date + internal monotonic sequence | `DONE` | Verified in `test/phase1_foundations_test.dart` (`entry_seq`) |
-| 13 | Effective-dated GST rate change never alters older invoices | `MISSING` | Phase 3 |
-| 14 | Switching GST OFF→ON mid-year; switching FY start month on populated file | `PARTIAL` | Basic toggle + effective date persisted; FY start-month guard in Phase 3 |
+| 13 | Effective-dated GST rate change never alters older invoices | `DONE` | `phase3_billing_test` |
+| 14 | Switching GST OFF→ON mid-year; switching FY start month on populated file | `DONE` | `phase3_billing_test`, `phase3_app_test` (the month cannot change once there are bills) |
 | 15 | Large vault benchmark (100k entries + 5k parties unlock & query performance) | `MISSING` | To be benchmarked & logged in Phase 7 |
 | 16 | Wrong password, truncated file, renamed random file, newer format version | `DONE` | All 4 error cases verified without crashing in `test/phase1_foundations_test.dart` |
 

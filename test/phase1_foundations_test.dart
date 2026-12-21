@@ -847,7 +847,7 @@ void main() {
           );
         } else if (op == 4) {
           final isInter = rng.nextBool();
-          final rate = RateBps(kStandardGstRatesBps[rng.nextInt(kStandardGstRatesBps.length)]);
+          final rate = RateBps(const [0, 500, 1200, 1800, 2800][rng.nextInt(5)]);
           ledger.createInvoice(
             invoiceType: VoucherType.saleInvoice,
             partyId: pId,

@@ -57,6 +57,7 @@ void main() {
       );
       await ctrl.savePaymentAccount(name: 'State Bank', accountType: AccountType.bank);
       asha = await ctrl.saveParty(name: 'Asha', stateCode: '27', creditDays: 10);
+      await ctrl.saveParty(name: 'Regular', stateCode: '27', discountRate: const RateBps(750));
       supplier = await ctrl.saveParty(name: 'Mill', partyType: PartyType.supplier, stateCode: '24', gstin: '24BBCPP7182E1Z9');
     });
     await tester.pumpAndSettle();
@@ -180,6 +181,17 @@ void main() {
     await tapText(tester, 'Close');
     expect(find.byType(BillEditorScreen), findsNothing);
     expect(bills(), isEmpty);
+  });
+
+  testWidgets('the usual discount of a party is on the bill at once', (tester) async {
+    await openApp(tester);
+    final regular = ctrl.parties.firstWhere((s) => s.party.name == 'Regular').party.id;
+    unawaited(openBillEditor(tester.element(find.byType(AppShell)), partyId: regular));
+    await tester.pumpAndSettle();
+    await addItem(tester, 'Rice', '1', '100');
+    await tapAndWait(tester, find.text('Save'), () => bills().isNotEmpty);
+    // 100 less 7.5%, and 18% on 92.50 is 109.15, rounded to a rupee.
+    expect(balance(regular), rs(109));
   });
 
   testWidgets('a quotation becomes a bill, and both show each other', (tester) async {

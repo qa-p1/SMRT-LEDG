@@ -297,9 +297,6 @@ class SystemAccountCodes {
   static const String discountAllowed = '5108';
 }
 
-/// Standard Indian GST rate slabs in basis points (18% = 1800 bps).
-const List<int> kStandardGstRatesBps = [0, 500, 1200, 1800, 2800];
-
 const List<String> kItemUnits = [
   'PCS', 'NOS', 'KG', 'GM', 'BOX', 'PKT', 'LTR', 'MTR', 'SET', 'DOZ', 'BAG', 'HRS', 'JOB',
 ];

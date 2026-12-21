@@ -162,6 +162,20 @@ void main() {
     expect(ctrl.getPartySummary(asha)!.netBalance, -rs(40));
   });
 
+  test('money given back to a customer uses up their advance, not a later bill', () async {
+    final p = await ctrl.saveParty(name: 'Refund');
+    await ctrl.recordPayment(partyId: p, received: true, amount: const Money.rupees(300));
+    await ctrl.recordPayment(partyId: p, received: false, amount: const Money.rupees(200));
+    expect(ctrl.getPartySummary(p)!.netBalance, -const Money.rupees(100));
+    final bill = await ctrl.saveBill(BillDraft(
+      type: VoucherType.saleInvoice,
+      partyId: p,
+      date: DateTime.now(),
+      lines: [const BillLine(name: 'Tea', rate: Money.rupees(250))],
+    ));
+    expect(ctrl.getInvoiceById(bill)!.balanceDue, const Money.rupees(150));
+  });
+
   test('a quote goes to the Recycle Bin and comes back', () async {
     final id = await ctrl.saveBill(draft(asha, type: VoucherType.estimate));
     await ctrl.deleteBill(id);

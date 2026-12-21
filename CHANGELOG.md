@@ -43,16 +43,6 @@ All notable changes to **SMRT Ledger** are documented in this file.
 **Screens**
 - Fixed overflowing and cut-off text on phones and tablets. A test now opens every screen at four sizes.
 
-### Phase 2 — Core Khata, Parties & Collections (WIP — Backend, Schema & Services Ready)
-- Extended Schema v2 with `branches`, `entry_attachments`, `entry_templates`, `recurring_khata`, and `party_followups` tables plus idempotent column upgrades (`parties.photo_base64`, `vouchers.branch_id/qty_milli/unit/rate_paise`, `invoices.branch_id`).
-- Added modular database extension `lib/core/database/phase2_khata_ops.dart` implementing shared-device profile permission enforcement, branches, encrypted attachments, templates, recurring khata posting, split-payment balanced multi-leg vouchers, simple/compound overdue interest calculation & explicit posting, bad-debt write-off, party follow-ups & Collect Today route queue, payment behaviour scoring, and vCard contact import.
-- Enhanced `mergeParties` to preserve distinct phone numbers and transfer follow-ups & recurring rules; enforced configurable party credit-limit blocking in `addLedgerEntry`.
-- Added offline vCard parser (`vcf_contact_parser.dart`), WhatsApp/SMS/Email URI intent builders & Hindi/English/Hinglish due-date reminders (`reminder_service.dart`), offline vector UPI QR widget (`upi_qr_widget.dart`), and `LedgerController` wiring.
-- Added `docs/HANDOFF.md` for continuation (Phase 2 UI sheets + Phase 2 tests, followed by Phases 3–7).
-
-## [0.1.0] - 2026-12-21
-- Initial cross-platform Flutter release with encrypted `.smrtledg` v1 container (PBKDF2-HMAC-SHA256 + AES-256-GCM + GZip + in-memory SQLite 3 VFS), Party Khata, Cashbook, GST ON/OFF billing, PDF/CSV exports, and responsive mobile/tablet/desktop UI.
-
 ### Phase 2 — Khata, parties and collections
 - **Adding an entry** takes goods by quantity × rate, part cash and part UPI, a photo, a PDF or a voice note, a branch, and saved templates. It warns while typing when a credit limit is passed.
 - **A party's khata** is a chat-style timeline or a table. The party shows how late it is, how reliably it pays and its last promise.
@@ -67,3 +57,20 @@ All notable changes to **SMRT Ledger** are documented in this file.
 - The running balance ends at the party's balance even when the old balance is dated after some entries.
 - Restoring a bill no longer brings back a payment that was deleted on its own at the same moment.
 - Technical words were replaced with plain ones throughout.
+
+### Phase 3 — Bills, payments and GST
+- **Documents:** sale and purchase bills, quotations, proforma, orders, delivery challans, returns, credit and debit notes. A quotation can become an order, a challan and a bill, and each shows the others.
+- **Bills** can be saved as a draft, changed (the old version is kept), copied, repeated every week, month, quarter or year, cancelled or returned in part. They take discounts, delivery and packing charges, cess, prices with tax included, transport and e-invoice details, and your own fields.
+- **Paper:** A4, A5, your letterhead, and 58 and 80 mm receipt printers, with logo, signature, bank details and a UPI code. See a sample while choosing, then print or share.
+- **Payments** go to the oldest bill or to the bills you choose. An advance settles the next bill by itself. Early-payment discount and TDS settle the rest of a bill. Receipts can be sent or printed.
+- **Cheques:** a cheque for a later date counts only when deposited. A returned one makes the bill unpaid again and can add a charge.
+- **GST:** CGST, SGST, UTGST or IGST from the place of supply, reverse charge, composition, exports, and rates that each have a start date. GSTR-1 for the portal and in Excel, GSTR-3B, CMP-08, matching with GSTR-2B, and a TDS and TCS list. It names what to put right before filing.
+- **GST switched on later** starts on the day you choose and leaves older bills alone. Without GST the app does not mention it.
+- The phone has five tabs: Overview, Parties, Bills, Cashbook and More.
+
+**Fixed**
+- A bill counts as paid from what was really paid, also after a payment is changed, deleted or returned.
+- Cancelling a bill no longer has to cancel the money received for it.
+
+## [0.1.0] - 2026-12-21
+- Initial cross-platform Flutter release with encrypted `.smrtledg` v1 container (PBKDF2-HMAC-SHA256 + AES-256-GCM + GZip + in-memory SQLite 3 VFS), Party Khata, Cashbook, GST ON/OFF billing, PDF/CSV exports, and responsive mobile/tablet/desktop UI.

@@ -2,7 +2,7 @@
 
 **Branch:** `goat/gifted-franklin-c7bvh3` (from `main` at `c7fdb4c`). Spec: `docs/SPEC.md`. Status per item: `docs/AUDIT.md`.
 
-**State:** step 1 (16 bug fixes) and Phase 2 (khata, parties, collections) are done. Phase 3 (billing, payments, GST) is next.
+**State:** step 1 (16 bug fixes), Phase 2 (khata, parties, collections) and Phase 3 (bills, payments, GST) are done. Phase 4 (items, stock, counter sales) is next.
 
 ---
 
@@ -14,6 +14,11 @@
 | What is still unpaid, for every overdue figure | `lib/core/database/open_items.dart` |
 | Entries, bills, parties, versions, Recycle Bin | `lib/core/database/ledger_database.dart` |
 | Khata tools: recurring, templates, follow-ups, interest | `lib/core/database/phase2_khata_ops.dart` |
+| Bills, payments over bills, cheques, recurring bills | `lib/core/database/billing.dart`, called through `lib/core/state/billing_actions.dart` |
+| Tax of one bill (no database) | `lib/core/services/tax_calculator.dart` |
+| GST returns | `lib/core/services/gst_returns.dart`, `gstr2b.dart` |
+| Bills on paper, print window | `lib/core/services/bill_pdf.dart`, `lib/core/device/printer.dart` |
+| Full-page forms, bill tiles | `lib/ui/widgets/page_frame.dart`, `bill_widgets.dart` |
 | Tables and upgrades of older files | `lib/core/database/schema.dart` |
 | Reading and writing the file on each platform | `lib/core/storage/vault_file_store*.dart`, `AppDelegate.swift`, `MainActivity.kt` |
 | Open file, saving, locking | `lib/core/state/ledger_controller.dart` |
@@ -27,7 +32,9 @@ Write it in the database layer inside `runInTransaction` (it can be nested), rec
 ### Tests
 - `test/support/app_harness.dart` opens a real encrypted vault in a temporary folder, switches profiles, and has `FakePhoneFiles`, which stands in for iCloud Drive or an Android provider.
 - `test/layout_test.dart` opens every screen and sheet at four sizes and fails on any overflow. Add new sheets to it. To look at them: `SMRT_SHOTS=/some/folder flutter test test/layout_test.dart --update-goldens`.
-- `test/phase2_flows_test.dart` taps through the real app. A save finishes in real time, not in the test's pretend time, so after a tap that saves use its `tapAndWait`; otherwise the test hangs.
+- `test/bill_pdf_test.dart` makes a bill on every paper. To look at them: `SMRT_PDFS=/some/folder flutter test test/bill_pdf_test.dart`.
+- Never leave an endless animation on a screen the tests open: `pumpAndSettle` waits for it.
+- `test/phase2_flows_test.dart` and `phase3_flows_test.dart` tap through the real app. A save finishes in real time, not in the test's pretend time, so after a tap that saves use its `tapAndWait`; otherwise the test hangs.
 
 ---
 
@@ -39,9 +46,35 @@ Write it in the database layer inside `runInTransaction` (it can be nested), rec
 - A split payment can be edited, but its parts must add up to the total.
 - A bill number must be unique per series. Two suppliers may use the same number.
 - Payments settle the bill they were recorded against, then the oldest items. No due date means entry date plus the party's credit days.
-- Cancelling a bill also cancels the payment recorded with it. Phase 3 should offer to keep it as an advance.
+- Cancelling a bill keeps the money received for it as an advance, unless told otherwise.
 - Opening balances are vouchers with versions and the period lock. They cannot go to the Recycle Bin; set the amount to zero instead.
 - A payment recorded with a bill can be deleted on its own.
+
+**Bills**
+- Paid and unpaid are worked out again after every change, from what is still open. "Overdue" is worked out when shown.
+- A discount for early payment and TDS are entries of their own, linked to the bills they settle.
+- A changed bill keeps its number and its old versions. A change is refused in a locked period, across financial years, and when the bill has an e-invoice number; a credit note is offered instead.
+- A draft has no number, so a deleted draft leaves no gap. A cancelled bill keeps its number.
+- Returns against a bill cannot add up to more than the bill. A bill with a live return cannot be cancelled or deleted first.
+- A post-dated cheque is not in the books until it is deposited. A returned cheque is an opposite entry; both stay visible.
+- A cheque that is one part of a split payment is not in the cheque list.
+- An order is converted as a whole. Partly delivered orders are not tracked.
+- Bill settings are one row in `app_settings`, so they needed no table change.
+- Prefixes are 1 to 4 letters and unique per kind of document, to fit the 16 characters GST allows.
+- A sale without GST prints "INVOICE". Bill of supply, export and reverse-charge sentences follow the GST rules.
+- Printing uses the `printing` package and the system's print window. The browser version has no sample picture, because the package would load a viewer from the internet.
+
+**GST**
+- Rates, limits and forms were looked up in December 2026: notifications 9/2025 and 19/2025 for rates (0, 5, 18, 40 and the special ones), and one lakh rupees for listing interstate bills without a GSTIN one by one. Rates live in `gst_rates` with a start date; add a row, never change one.
+- A new file with GST has it on every date. Switched on later, it starts on the chosen day.
+- Whether a purchase is interstate follows the supplier's state.
+- Under reverse charge the tax is owed to the government, not the supplier. Blocked credit is part of the cost. A composition dealer charges no GST and claims none.
+- A recurring bill stops with a message if its GST rate has ended, instead of charging the wrong tax.
+- In GSTR-3B, sales under reverse charge are shown apart. Credit is used in the order of section 49.
+- GSTR-2B looks back 12 months, because suppliers report late.
+- The portal's JSON layouts for GSTR-1 and GSTR-2B are not officially published. They follow the offline tool. Test one file there before a first real filing.
+- Advances received before a bill (GSTR-1 table 11) are not reported. Since November 2017 this matters for services only.
+- The person types the TDS and TCS section and amount, because these rules change often. With GST off, the TDS and TCS list shows in Accountant mode only.
 
 **Profiles**
 - With more than one profile, every owner needs a PIN. At least one owner always remains.
@@ -69,7 +102,7 @@ Write it in the database layer inside `runInTransaction` (it can be nested), rec
 - Interest never charges the same days twice, and is refused if what is owed changed since it was worked out.
 - A payment made after a promise settles it for "Collect today", whatever the amount.
 - Merging archives the duplicate; it is never deleted.
-- Journal, interest and bad debt are not kinds in the quick entry form. Debit and credit notes are there in Accountant mode only.
+- Journal, interest and bad debt are not kinds in the quick entry form. Credit and debit notes are documents of their own, made from a bill or from Bills.
 
 **Phone features**
 - A photo is made smaller (longest side 1600) and kept only in the encrypted file. The picker's temporary copy is deleted at once. PDFs may be up to 5 MB, because every save encrypts the whole file.
@@ -86,7 +119,6 @@ Write it in the database layer inside `runInTransaction` (it can be nested), rec
 ## 3. What is left
 
 ### Remaining Phases (in order per Build Spec §2)
-- **Phase 3 — Billing, Payments & GST** (multi-invoice allocation & advance auto-apply §5 #3, Cheque register with bounce auto-reversal §5 #4, full document suite & conversion chain, partial return on partly paid invoice §5 #5, thermal 58/80mm + A4 + A5 PDF templates, GSTR-1 portal JSON + GSTR-3B + GSTR-2B reconciliation + CMP-08, effective-dated GST rates §5 #13, TDS/TCS, GST OFF→ON & FY start-month guard §5 #14).
 - **Phase 4 — Items, Inventory & POS** (items, variants, multi-unit conversion, stock movements + negative-stock guard, low-stock alerts, godowns & transfers, batch/expiry/serial, FIFO & weighted average valuation, BOM, price lists, barcode scan/labels, physical count, stock reports, bulk CSV import, POS screen with hold/resume & cash denomination count, item-delete guard §5 #7).
 - **Phase 5 — Accounting, Banking, Expenses & Reports** (multi-line Accountant vouchers, cost centres, fixed asset register & WDV/SLM depreciation, loans & EMI, prepaid/accrued, optional multi-currency, bank CSV import & auto-match reconciliation, expense categories/recurring/approval flow, MSME 45-day tracker, sales/purchase registers, period-comparison P&L, Cash Flow statement, custom report builder + presets, dashboard cash-flow forecast).
 - **Phase 6 — Data Safety, Import/Export & Security Extras** (automatic rolling encrypted snapshots + restore as separate file §5 #9, open encrypted ZIP export of CSV+JSON, Import wizard for Tally XML/Vyapar/Khatabook/OkCredit/myBillBook/CSV with batch undo, Tally XML export, opt-in biometric/PIN unlock helper, Data Health Check & fix-up wizard).

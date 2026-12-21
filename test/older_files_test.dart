@@ -99,6 +99,8 @@ void main() {
     ) as Map<String, dynamic>;
     final ledger = await openFixture('v2_schema3.smrtledg');
     expect(LedgerSchema.detectSchemaVersion(ledger.db), kLedgerSchemaVersion);
+    expect(ledger.getBusinessProfile().gstEnabled, isTrue);
+    expect(ledger.getBusinessProfile().gstEffectiveDate, isNull, reason: 'the day the file was made is not a start');
     expect(
       {for (final s in ledger.getPartySummaries()) s.party.name: s.netBalance.paise},
       expected['parties'],
