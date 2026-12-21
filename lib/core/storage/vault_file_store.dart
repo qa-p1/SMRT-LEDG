@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import 'vault_file_store_io.dart'
     if (dart.library.js_interop) 'vault_file_store_web.dart' as platform_store;
@@ -215,6 +216,14 @@ class PickedVaultFile {
   });
 }
 
+typedef ExportHandler = Future<String?> Function({
+  required String fileName,
+  required Uint8List bytes,
+  required String mimeType,
+  String? subject,
+  bool preferSaveDialog,
+});
+
 class VaultFileStore {
   static String get currentDeviceName => platform_store.currentDeviceName();
 
@@ -307,6 +316,10 @@ class VaultFileStore {
         displayName: displayName,
       );
 
+  /// Hands a file to the system's save or share dialog. Replaced in tests, which have no dialogs.
+  @visibleForTesting
+  static ExportHandler exportHandler = platform_store.exportOrShareBytes;
+
   /// Returns what happened, or null if the user backed out.
   static Future<String?> exportOrShareBytes({
     required String fileName,
@@ -315,7 +328,7 @@ class VaultFileStore {
     String? subject,
     bool preferSaveDialog = false,
   }) =>
-      platform_store.exportOrShareBytes(
+      exportHandler(
         fileName: fileName,
         bytes: bytes,
         mimeType: mimeType,

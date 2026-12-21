@@ -333,6 +333,65 @@ void main() {
       expect(ctrl.isUnlocked, isTrue);
     });
   });
+
+  group('Taking data out of the file', () {
+    final sent = <String>[];
+    setUp(() {
+      sent.clear();
+      final real = VaultFileStore.exportHandler;
+      addTearDown(() => VaultFileStore.exportHandler = real);
+      VaultFileStore.exportHandler = ({
+        required fileName,
+        required bytes,
+        required mimeType,
+        subject,
+        preferSaveDialog = false,
+      }) async {
+        if (fileName.contains('Daybook')) return null; // The user cancels this one.
+        sent.add(fileName);
+        return 'Saved $fileName';
+      };
+    });
+
+    List<String> exports(LedgerController ctrl) => [
+          for (final l in ctrl.getAuditLogs())
+            if (l.eventType == 'EXPORTED') l.summary,
+        ];
+
+    test('every export is in the audit log, a cancelled one is not', () async {
+      final ctrl = await openTestApp();
+      final ref = ctrl.activeVaultRef!;
+      await ctrl.exportPartiesCsv();
+      await ctrl.exportDaybookCsv();
+      await ctrl.exportEncryptedVaultCopy();
+      expect(sent, ['SMRT_Parties.csv', ref.fileName]);
+      expect(exports(ctrl).length, 2);
+      await ctrl.lockVault();
+      expect(exports(await openAgain(ref)).length, 2);
+    });
+
+    test('a file this device cannot write to asks for an export until one is made', () async {
+      final maker = await openTestApp();
+      final bytes = File(maker.activeVaultRef!.id).readAsBytesSync();
+      await maker.lockVault();
+      final ctrl = LedgerController();
+      addTearDown(() => ctrl.lockVault(silent: true));
+      await ctrl.unlockPickedExternalVault(
+        picked: PickedVaultFile(fileName: 'mail.smrtledg', bytes: bytes),
+        passwordOrRecoveryKey: kTestPassword,
+      );
+      expect(ctrl.saveStatus, VaultSaveStatus.saved, reason: 'nothing changed yet');
+      await ctrl.saveParty(name: 'Desai');
+      expect(ctrl.saveStatus, VaultSaveStatus.unsavedToOriginal);
+
+      final ref = ctrl.activeVaultRef!;
+      await ctrl.lockVault();
+      final again = await openAgain(ref);
+      expect(again.saveStatus, VaultSaveStatus.unsavedToOriginal, reason: 'still true tomorrow');
+      await again.exportEncryptedVaultCopy();
+      expect(again.saveStatus, VaultSaveStatus.saved);
+    });
+  });
 }
 
 File _plainFile(String path) => Zone.root.run(() => File(path));

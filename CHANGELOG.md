@@ -18,6 +18,31 @@ All notable changes to **SMRT Ledger** are documented in this file.
 - **Native `:memory:` SQLite Engine:** Switched native platforms to C `:memory:` with synchronous RAM VFS backup/restore for zero disk writes and zero GC finalizer crashes.
 - **6-Platform CI (§3.8) & Foundation Tests (§3.9):** Expanded `.github/workflows/release.yml` to build iOS unsigned `.ipa`, Android `.apk` + `.aab`, macOS `.zip`, Windows `.zip`, Linux `.tar.gz`, and Web `.zip` gated by `flutter analyze` + `flutter test` (16/16 passing including 1,000-voucher randomized property test).
 
+### Step 1 — Corrections to the foundations
+**Money**
+- Editing a party, bank account or ledger account no longer changes its opening balance or other fields by accident. Changing a party's type moves its balance to the right account.
+- Editing a split payment keeps its parts, and merging parties keeps every amount.
+- Bill numbers are unique per series. Files from newer app versions are refused with a clear message.
+
+**History, locks and permissions**
+- The period lock, version history and profile permissions now cover every change, including restore, purge, cancel and opening balances.
+- Staff cannot raise their own role, the last owner cannot be removed, and balances and profit are hidden from profiles that may not see them.
+- A file used by several people asks who is using it.
+- Exports are in the audit log.
+
+**Saving**
+- The original file is never deleted before the new one is in place, on any platform.
+- A failed save says "Not saved" and offers to try again or export. The change is kept on the device and finished the next time the file opens.
+- If the file changed elsewhere, is missing, or cannot be checked, the app asks: reload theirs, save mine as a copy, or overwrite.
+- Tapping a `.smrtledg` file in Files opens it in the app.
+
+**Collections**
+- "Overdue" counts only what is really unpaid, oldest first, and includes opening balances.
+- Recurring entries keep their month-end day, catch up on missed dates and never post twice.
+
+**Screens**
+- Fixed overflowing and cut-off text on phones and tablets. A test now opens every screen at four sizes.
+
 ### Phase 2 — Core Khata, Parties & Collections (WIP — Backend, Schema & Services Ready)
 - Extended Schema v2 with `branches`, `entry_attachments`, `entry_templates`, `recurring_khata`, and `party_followups` tables plus idempotent column upgrades (`parties.photo_base64`, `vouchers.branch_id/qty_milli/unit/rate_paise`, `invoices.branch_id`).
 - Added modular database extension `lib/core/database/phase2_khata_ops.dart` implementing shared-device profile permission enforcement, branches, encrypted attachments, templates, recurring khata posting, split-payment balanced multi-leg vouchers, simple/compound overdue interest calculation & explicit posting, bad-debt write-off, party follow-ups & Collect Today route queue, payment behaviour scoring, and vCard contact import.

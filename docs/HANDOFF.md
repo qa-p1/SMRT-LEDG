@@ -1,67 +1,69 @@
-# SMRT Ledger — Handoff & Continuation Guide (Build Spec v0.2)
+# SMRT Ledger: handoff
 
-**Last Updated:** 2026-12-21  
-**Branch:** `goat/gifted-franklin-c7bvh3` (from `main` at `c7fdb4c`)  
-**Current State:** **Phase 1 (`§3 Foundations`) 100% COMPLETE & TESTED** (`0f9e035`); **Phase 2 Backend / Schema / Services / Controller WIP COMPLETE & COMPILING** (committed as WIP right after Phase 1).
+**Branch:** `goat/gifted-franklin-c7bvh3` (from `main` at `c7fdb4c`). Spec: `docs/SPEC.md`. Status per item: `docs/AUDIT.md`.
 
----
-
-## 1. Completed & Verified Work
-
-### Phase 1 — Foundations (`§3.1 – §3.9`) — **DONE (16/16 tests passing)**
-- **Integer Money & Rounding (`§3.1`)**:
-  - `lib/core/models/money.dart`: `Money` (integer paise), `QtyMilli` (milli-units, scale 3), `RateBps` (basis points, 18% = 1800), `BigInt` round-half-up arithmetic, string parser (zero `double`), per-line `calculateGst()` guaranteeing `cgst + sgst == totalTax` to the exact paisa, Indian lakh/crore formatter & Indian words converter.
-  - `lib/core/database/schema.dart`: `migrateV1ToV2(db)` upgrades legacy v0.1 `REAL` vaults to Schema v2 integer paise + balanced `journal_lines`, verifies pre/post totals and every party balance to the exact paisa, and rolls back with `VaultMigrationException` on mismatch.
-- **Non-Destructive Financial Architecture (`§3.2`)**:
-  - `ON DELETE RESTRICT` across all financial foreign keys (zero financial `CASCADE`).
-  - Hard-deleting parties with any history throws `FinancialIntegrityException`; archiving preserves full reports & history.
-  - Edits create immutable snapshots in `entity_versions` (`Edited N× · view history` in `EntryDetailSheet`).
-  - Deletes soft-delete into Recycle Bin (`deleted_at`, `deleted_by`, `delete_reason`) with 1-tap Restore and typed `"PURGE"` confirmation (still writes an audit row).
-- **File Format v2 `.smrtledg` (`§3.3`)**:
-  - `lib/core/crypto/smrt_vault_codec.dart` + `lib/core/crypto/recovery_key.dart`.
-  - **KDF**: Argon2id default `32 MiB, t=3, p=1` (Dart AOT benchmark: **744 ms** on x86_64; see `docs/AUDIT.md` for full calibration table).
-  - **Key Wrapping**: random 256-bit DEK wrapped in 96-byte slots (Slot 1 = Master Password, Slot 2 = 24-word 192-bit printable Recovery Key). `rewrapKeySlotsInPlace()` rotates password or recovery slot **without re-encrypting payload bytes** (verified bit-for-bit in tests).
-  - **Zero-Leak Header**: business name, schema version, app version, revision counter, last-saved device, and timestamps live strictly inside the encrypted `"SMV2"` payload envelope.
-  - **Backward Compatibility**: opens v1 PBKDF2 files in read-only mode and upgrades on user approval after saving `.v1.bak`.
-- **Carry One File (`§3.4`)**:
-  - `lib/core/storage/vault_file_store_io.dart`, `vault_file_store_web.dart`, `android/.../MainActivity.kt` (SAF persistable URI channel), `ios/Runner/AppDelegate.swift` (security-scoped bookmark channel).
-  - Atomic temp-file write + flush + rename (`atomicWriteFile`), conflict detection (`VaultConflictException` + Reload/Save-Copy/Overwrite UI in `AppShell`), `.smrtlock` single-writer markers, live save status chip, and persistent "Unsaved to original — Export now" banner when write-back is unavailable.
-- **Native `:memory:` SQLite Engine (`lib/core/storage/sqlite_engine_io.dart`)**:
-  - Uses pure C-native `sqlite3.openInMemory()` while unlocked, and copies via synchronous C online backup (`_nativeDb.backup()` / `sqlite3.copyIntoMemory()`) to/from a short-lived RAM `InMemoryFileSystem` ONLY during serialize/deserialize (closed & zero-wiped synchronously in `finally`).
-  - **Why this matters**: avoids `sqlite3 3.9.3` Dart FFI `InMemoryFileSystem` GC finalizer `SIGABRT: Native callbacks must be invoked on the mutator thread`, guarantees zero plaintext disk I/O, and delivers native C RAM speed for 100k+ row queries.
-- **Dynamic FY, Series & Period Locks (`§3.5`, `§3.6`)**:
-  - Zero hardcoded state (`27`) or FY (`2026-27`); dynamic `DateHelpers.financialYearForDate()`.
-  - Gap-free FY-resetting ≤16-char series per voucher type (`INV/26-27/0001`); cancelled invoices permanently keep their number as `CANCELLED`.
-  - Multiple FYs (`financial_years`), year-end close carry-forward, Owner-gated period lock (`PeriodLockedException`).
-- **True Double-Entry Ledger (`§3.7`)**:
-  - Editable Indian Chart of Accounts (`accounts`) + balanced `journal_lines` (`Σdebit_paise == Σcredit_paise` enforced in DB + tested across 1,000 randomized mixed vouchers).
-  - Party balances, Trial Balance, P&L, and Balance Sheet derived strictly from `journal_lines`. Simple Khata vs Accountant Mode switch in `VaultSettingsScreen`.
-- **6-Platform CI (`§3.8`)**:
-  - `.github/workflows/release.yml` builds iOS unsigned `.ipa`, Android `.apk` + `.aab`, macOS `.zip`, Windows `.zip`, Linux `.tar.gz`, and Web `.zip`, gated by `flutter analyze --no-fatal-infos` + `flutter test`.
+**State:** step 1 (16 bug fixes in the foundations) is done, each with a test that failed on the old code. Phase 2 screens are next.
 
 ---
 
-### Phase 2 — WIP Already Committed (Backend / Schema / Services / Controller)
-All Phase 2 data layer, schema additions, business logic, and controller wiring are **implemented, analyzed, and compiling cleanly**:
-- **Schema (`lib/core/database/schema.dart`)**:
-  - Added tables: `branches`, `entry_attachments`, `entry_templates`, `recurring_khata`, `party_followups`.
-  - Added idempotent `LedgerSchema.ensureColumn()` upgrades: `parties.photo_base64`, `vouchers.branch_id`, `vouchers.qty_milli`, `vouchers.unit`, `vouchers.rate_paise`, `invoices.branch_id`.
-- **Models (`lib/core/models/vault_entities.dart`, `party.dart`, `ledger_entry.dart`)**:
-  - Added `restrictedPartyIds` to `ProfilePermissions`; added `BranchRecord`, `EntryAttachment`, `EntryTemplate`, `RecurringKhataRule`, `PartyFollowup`, `PartyPaymentScore`, `CollectTodayItem`, `SplitPaymentPart`, `InterestCalculationResult`; added `photoBase64` on `Party`; added `branchId`, `quantity`, `unit`, `unitRate`, `attachmentCount` on `LedgerEntry`.
-- **Database Extension (`lib/core/database/phase2_khata_ops.dart`)** + `lib/core/database/ledger_database.dart`:
-  - Exposed modular public primitives on `LedgerDatabase` (`runInTransaction`, `newUuid`, `nextEntrySeq`, `systemAccountId`, `nextVoucherNumber`, `assertDateNotLocked`, `partyControlAccountId`, `postBalancedJournalLines`) so Phases 2–7 stay modular instead of bloating one file.
-  - Implemented `assertPermission(...)`, Branches CRUD, encrypted-at-rest Attachments CRUD, Entry Templates CRUD, Recurring Khata CRUD + `postDueRecurringKhataRules()`, `addSplitPaymentEntry()` (multi-leg balanced `journal_lines`), exact `BigInt` `calculateOverdueInterest()` (simple + monthly compound + grace days) + `postOverdueInterestEntry()`, `postBadDebtWriteOff()`, `addPartyFollowup()` / `getPartyFollowups()`, `getCollectTodayList()` (route-grouped, overdue-sorted, excludes `doNotRemind`), `getPartyPaymentScore()`, `importPartiesFromContacts()`, `mergeParties()` (transfers vouchers, invoices, journal lines, follow-ups, recurring rules, and merges phone numbers), and credit-limit `'block'` enforcement in `addLedgerEntry()`.
-- **Services & Widgets**:
-  - `lib/core/services/vcf_contact_parser.dart`: cross-platform offline RFC 6350 vCard (`.vcf`) parser.
-  - `lib/core/services/reminder_service.dart`: added `buildWhatsAppUri`, `buildSmsUri`, `buildMailtoUri`, due-date placeholders (English/Hindi/Hinglish), and custom template rendering.
-  - `lib/ui/widgets/upi_qr_widget.dart`: pure offline vector QR widget (`package:qr`, works on all 6 platforms).
-  - `pubspec.yaml`: added direct dependencies `crypto`, `qr`, `url_launcher`.
-- **Controller (`lib/core/state/ledger_controller.dart`)**:
-  - Wired all Phase 2 reactive snapshots (`branches`, `activeBranchId`, `entryTemplates`, `recurringRules`, `archivedParties`, `activePermissions`), permission checks on mutations, and all Phase 2 controller methods.
+## 1. Where things are
+
+| What | File |
+| --- | --- |
+| Rules for who may do what | `lib/core/database/access_control.dart` |
+| What is still unpaid, for every overdue figure | `lib/core/database/open_items.dart` |
+| Entries, bills, parties, versions, Recycle Bin | `lib/core/database/ledger_database.dart` |
+| Khata tools: recurring, templates, follow-ups, interest | `lib/core/database/phase2_khata_ops.dart` |
+| Tables and upgrades of older files | `lib/core/database/schema.dart` |
+| Reading and writing the file on each platform | `lib/core/storage/vault_file_store*.dart`, `AppDelegate.swift`, `MainActivity.kt` |
+| Open file, saving, locking | `lib/core/state/ledger_controller.dart` |
+| "Not saved" and conflict messages | `lib/ui/widgets/save_status_banner.dart` |
+
+### How to add a change to the books
+Write it in the database layer inside `runInTransaction` (it can be nested), record an audit event, and call it from the controller through `_commitMutation(access, action)`. `access` says which permission it needs and which parties, vouchers or bills it touches; the period lock and profile limits are checked from that. Never save directly: `_commitMutation` does it, and a failed save must not throw, because the change is already in the book and the user would enter it twice.
+
+### Tests
+- `test/support/app_harness.dart` opens a real encrypted vault in a temporary folder, switches profiles, and has `FakePhoneFiles`, which stands in for iCloud Drive or an Android provider.
+- `test/layout_test.dart` opens every screen and sheet at four sizes and fails on any overflow. Add new sheets to it. To look at them: `SMRT_SHOTS=/some/folder flutter test test/layout_test.dart --update-goldens`.
+- In widget tests, wait until `!ctrl.isSaving` before the test ends, or closing the file hangs.
 
 ---
 
-## 2. Exact Next Steps for the Next Model
+## 2. Decisions
+
+**Money**
+- A party's lines always sit in the control account of its type (Debtors or Creditors). Changing the type moves them.
+- Merging two parties with different GSTINs is refused.
+- A split payment can be edited, but its parts must add up to the total.
+- A bill number must be unique per series. Two suppliers may use the same number.
+- Payments settle the bill they were recorded against, then the oldest items. No due date means entry date plus the party's credit days.
+- Cancelling a bill also cancels the payment recorded with it. Phase 3 should offer to keep it as an advance.
+- Opening balances are vouchers with versions and the period lock. They cannot go to the Recycle Bin; set the amount to zero instead.
+- A payment recorded with a bill can be deleted on its own.
+
+**Profiles**
+- With more than one profile, every owner needs a PIN. At least one owner always remains.
+- Opening a file with several profiles, or an owner PIN, asks who is using it.
+- After 5 wrong PINs there is a wait that doubles each time.
+- A forgotten owner PIN can only be reset with the recovery key, because everyone who uses the file knows its password.
+- Permissions: bank and ledger accounts need *edit*; delete, restore and cancel need *delete*; purge needs *delete* and *settings*; bad debt needs *create* and *edit*. Password, recovery key, unlocking a period and closing a year are for owners.
+- Profiles organise a shared device. They do not encrypt data between users: anyone with the file password can read the file with other tools.
+
+**Files**
+- The period lock only moves forward. Only an owner can unlock, with a reason.
+- Before each save the file's content is compared, not its size and date, which providers get wrong.
+- Changes that cannot be saved are kept encrypted in the app's private folder (`SMRT_Unsaved`) and finished on the next open.
+- Opening a file does not write to it, so looking at it on one device cannot make a conflict on another.
+- Old files are upgraded in memory and written with the first real change.
+- The macOS app is not sandboxed. A sandboxed app cannot write a temporary file beside the chosen one.
+- No lock marker for files picked on a phone: the system gives access to that one file only.
+
+**Recurring entries**
+- All missed dates are posted, with their own dates. If one date of a rule cannot be posted (for example, the period is locked), none of that rule is.
+
+---
+
+## 3. What is left
 
 ### Finish Phase 2 (UI + Tests → commit `phase 2: ...`)
 1. **Create Phase 2 UI Sheets**:
@@ -101,9 +103,10 @@ All Phase 2 data layer, schema additions, business logic, and controller wiring 
 
 ---
 
-## 3. Environment & Gotchas
-- **Flutter SDK**: `3.50.0` / Dart `3.14.0`. Always run `flutter analyze --no-fatal-infos` (Flutter 3.50 emits a deprecation `info` on `package:flutter/material.dart`; `0 errors, 0 warnings` is clean).
-- **Commit and push the working branch at every meaningful checkpoint.** Work happens in cloud sessions, so unpushed work can be lost. `.github/workflows/ci.yml` runs analyze and tests on every branch push. Do not merge to `main`, tag, or publish a release without asking the owner.
-- **The build spec is `docs/SPEC.md`.**
-- **Never build §6 server features** — they are tracked in `docs/LATER.md`.
-- **Never leave dead UI buttons**; mark any genuinely platform-blocked extras explicitly as `DEFERRED` with reason in `docs/AUDIT.md`.
+## 4. Working notes
+- Flutter 3.50.0, Dart 3.14.0. `flutter analyze --no-fatal-infos`: zero errors and warnings is clean.
+- Commit and push at every checkpoint. `ci.yml` runs analyze and tests on Linux and Windows. `preview-builds.yml` makes an unsigned IPA and an APK when native code or `.github/preview-build` changes; it never publishes.
+- Do not merge to `main`, tag or publish a release without asking the owner.
+- Any table change needs a new schema version, an upgrade step and a test that opens an older file (`test/older_files_test.dart`).
+- While unlocked the database is a native `:memory:` one, copied in and out through a short-lived in-memory file system. Keep it that way: it avoids a crash in the sqlite3 package's finalizer and never touches the disk.
+- Server features (§6) go to `docs/LATER.md`. No dead buttons.

@@ -871,6 +871,12 @@ class LedgerController extends ChangeNotifier {
       preferSaveDialog: preferSaveDialog,
     );
     final ref = _activeVaultRef;
+    if (msg != null && ref != null) {
+      _ledgerDb!.recordAuditEvent(eventType: 'EXPORTED', summary: 'Exported an encrypted copy');
+      // Where the user's own file cannot be written, saving this note would make the copy they
+      // just took look out of date. It goes along with the next change instead.
+      if (ref.canWriteOriginal) await _save();
+    }
     if (msg != null && ref != null && ref.hasUnexportedChanges) {
       _activeVaultRef = ref.copyWith(hasUnexportedChanges: false);
       await VaultFileStore.rememberRecentVault(_activeVaultRef!);
@@ -2122,6 +2128,26 @@ class LedgerController extends ChangeNotifier {
   // Exports
   // ---------------------------------------------------------------------------
 
+  /// Hands a report to the user and notes in the audit log who took what out of the file.
+  Future<String?> _export({
+    required String fileName,
+    required Uint8List bytes,
+    required String mimeType,
+    required String subject,
+  }) async {
+    final message = await VaultFileStore.exportOrShareBytes(
+      fileName: fileName,
+      bytes: bytes,
+      mimeType: mimeType,
+      subject: subject,
+    );
+    if (message != null) {
+      _ledgerDb?.recordAuditEvent(eventType: 'EXPORTED', summary: 'Exported $subject ($fileName)');
+      await _save();
+    }
+    return message;
+  }
+
   Future<String?> exportPartyStatementPdf(String partyId) async {
     _reader(Access(export: true, balances: true, partyIds: [partyId]));
     final summary = getPartySummary(partyId);
@@ -2133,7 +2159,7 @@ class LedgerController extends ChangeNotifier {
       rows: rows,
     );
     final safeName = summary.party.name.replaceAll(RegExp(r'[^a-zA-Z0-9]+'), '_');
-    return VaultFileStore.exportOrShareBytes(
+    return _export(
       fileName: 'Ledger_$safeName.pdf',
       bytes: bytes,
       mimeType: 'application/pdf',
@@ -2152,7 +2178,7 @@ class LedgerController extends ChangeNotifier {
       party: party,
     );
     final safeNo = invoice.invoiceNo.replaceAll(RegExp(r'[^a-zA-Z0-9]+'), '_');
-    return VaultFileStore.exportOrShareBytes(
+    return _export(
       fileName: '$safeNo.pdf',
       bytes: bytes,
       mimeType: 'application/pdf',
@@ -2167,7 +2193,7 @@ class LedgerController extends ChangeNotifier {
       receivables: getAgingReport(receivables: true),
       payables: getAgingReport(receivables: false),
     );
-    return VaultFileStore.exportOrShareBytes(
+    return _export(
       fileName: 'SMRT_Outstanding_Report.pdf',
       bytes: bytes,
       mimeType: 'application/pdf',
@@ -2178,7 +2204,7 @@ class LedgerController extends ChangeNotifier {
   Future<String?> exportPartiesCsv() async {
     _reader(const Access(export: true, balances: true));
     final bytes = CsvExportService.exportPartiesCsv(_parties);
-    return VaultFileStore.exportOrShareBytes(
+    return _export(
       fileName: 'SMRT_Parties.csv',
       bytes: bytes,
       mimeType: 'text/csv',
@@ -2190,7 +2216,7 @@ class LedgerController extends ChangeNotifier {
     _reader(const Access(export: true));
     final entries = queryEntries(startDate: start, endDate: end);
     final bytes = CsvExportService.exportDaybookCsv(entries);
-    return VaultFileStore.exportOrShareBytes(
+    return _export(
       fileName: 'SMRT_Daybook.csv',
       bytes: bytes,
       mimeType: 'text/csv',
@@ -2203,7 +2229,7 @@ class LedgerController extends ChangeNotifier {
     final bytes = CsvExportService.exportGstSummaryCsv(
       getGstSummary(startDate: start, endDate: end),
     );
-    return VaultFileStore.exportOrShareBytes(
+    return _export(
       fileName: 'SMRT_GST_Summary.csv',
       bytes: bytes,
       mimeType: 'text/csv',

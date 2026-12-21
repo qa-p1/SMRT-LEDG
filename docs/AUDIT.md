@@ -1,24 +1,24 @@
 # SMRT Ledger — Codebase Audit (Build Spec v0.2 Progress)
 
-**Audit Updated:** 2026-12-21 (Phase 1 Done + Phase 2 Backend/Controller WIP Committed — see `docs/HANDOFF.md`)  
+**Audit Updated:** 2026-12-21, after step 1 (16 bug fixes) and a re-check of §3 against the code  
 **Baseline Commit:** `f04de5b` (`v0.1.0+1`)  
-**Legend:** `DONE` = fully meets Build Spec v0.2 | `PARTIAL` = backend/partial UI implemented | `MISSING` = not yet implemented | `DEFERRED` = intentionally deferred with reason
+**Legend:** `DONE` = the code does it and a test proves it | `PARTIAL` = backend/partial UI implemented | `MISSING` = not yet implemented | `DEFERRED` = intentionally deferred with reason
 
 ---
 
-## Summary Counts (Post-Phase 1 + Phase 2 Backend WIP)
+## Summary Counts
 
 | Section | Total Items | DONE | PARTIAL | MISSING |
 | --- | ---: | ---: | ---: | ---: |
-| **§3 Phase 1 — Foundations** | 9 | 9 | 0 | 0 |
+| **§3 Phase 1 — Foundations** | 9 | 4 | 5 | 0 |
 | **§4 Phase 2 — Core Khata, Parties, Collections** | 37 | 8 | 27 | 2 |
-| **§4 Phase 3 — Billing, Payments & GST** | 25 | 4 | 9 | 12 |
+| **§4 Phase 3 — Billing, Payments & GST** | 26 | 1 | 10 | 15 |
 | **§4 Phase 4 — Items & Inventory + POS** | 15 | 0 | 0 | 15 |
-| **§4 Phase 5 — Accounting, Banking, Expenses, Reports** | 25 | 2 | 10 | 13 |
-| **§4 Phase 6 — Data Safety, Import/Export, Security** | 10 | 4 | 2 | 4 |
+| **§4 Phase 5 — Accounting, Banking, Expenses, Reports** | 25 | 1 | 10 | 14 |
+| **§4 Phase 6 — Data Safety, Import/Export, Security** | 10 | 1 | 4 | 5 |
 | **§4 Phase 7 — Platform Polish, UX, Localization** | 12 | 1 | 4 | 7 |
-| **§5 Edge-Case Test Matrix** | 16 | 7 | 2 | 7 |
-| **TOTAL** | **149** | **35** | **54** | **60** |
+| **§5 Edge-Case Test Matrix** | 16 | 6 | 2 | 8 |
+| **TOTAL** | **150** | **22** | **62** | **66** |
 
 ---
 
@@ -26,15 +26,15 @@
 
 | # | Spec Item | Status | Implementation File(s) & Verification |
 | --- | --- | --- | --- |
-| 3.1 | Money as integer paise (`Money` value type, milli-units qty, bps rates, no `double`, v1→v2 migration & total verification) | `DONE` | `lib/core/models/money.dart`, `lib/core/database/schema.dart` (`migrateV1ToV2`), `lib/core/database/ledger_database.dart`, `test/phase1_foundations_test.dart` |
-| 3.2 | Nothing financial destroyed (`RESTRICT`, party Archive, `entity_versions` edit history, soft-delete Recycle Bin, full audit log, period lock guard) | `DONE` | `lib/core/database/schema.dart`, `lib/core/database/ledger_database.dart`, `lib/ui/sheets/entry_detail_sheet.dart`, `lib/ui/screens/vault_settings_screen.dart` |
-| 3.3 | File format v2 (`.smrtledg`: Argon2id KDF, random 256-bit DEK key wrapping + Recovery Key slot, zero-leak encrypted metadata, v1→v2 upgrade w/ `.v1.bak`, revision/device/timestamp) | `DONE` | `lib/core/crypto/smrt_vault_codec.dart`, `lib/core/crypto/recovery_key.dart`, `lib/ui/sheets/vault_security_sheets.dart`, `lib/ui/screens/app_shell.dart` |
-| 3.4 | "Carry one file" real write-back (Desktop in-place, Android SAF persistable URI, iOS security-scoped bookmark, Web File System Access API, unsaved banner, conflict detection, `.smrtlock` lock marker, saved status chip) | `DONE` | `lib/core/storage/vault_file_store*.dart`, `android/.../MainActivity.kt`, `ios/Runner/AppDelegate.swift`, `lib/core/state/ledger_controller.dart`, `lib/ui/screens/app_shell.dart` |
-| 3.5 | Remove hardcoded defaults (no default state `27` or FY `2026-27`, wizard asks state/FY/GST, gap-free FY-resetting ≤16-char series, cancelled invoice number retention) | `DONE` | `lib/core/utils/date_helpers.dart`, `lib/core/database/ledger_database.dart`, `lib/ui/sheets/vault_security_sheets.dart` |
-| 3.6 | Financial years & period lock (multiple FYs, year-end close carry-forward, lock period up to date X, owner-profile unlock with audit reason) | `DONE` | `lib/core/database/schema.dart`, `lib/core/database/ledger_database.dart`, `lib/ui/screens/vault_settings_screen.dart` |
-| 3.7 | Real double-entry underneath (editable Indian Chart of Accounts, balanced `journal_lines` with ΣDr = ΣCr enforcement, derived balances/TB/P&L/BS, Simple vs Accountant mode toggle) | `DONE` | `lib/core/database/schema.dart`, `lib/core/database/ledger_database.dart`, `lib/ui/screens/reports_screen.dart`, `lib/ui/screens/vault_settings_screen.dart` |
-| 3.8 | CI builds all 6 platforms (iOS unsigned IPA, Android APK + AAB, macOS zip, Windows zip, Linux tar.gz, Web) gated by `flutter analyze` + `flutter test` | `DONE` | `.github/workflows/release.yml` |
-| 3.9 | Phase 1 required test suite (Money/GST odd split, v1→v2 migration, password re-wrap + recovery key, archive/soft-delete/versioning, 1,000-voucher TB property test, conflict detection, FY numbering) | `DONE` | `test/phase1_foundations_test.dart`, `test/widget_test.dart` (16/16 passing) |
+| 3.1 | Money as integer paise (`Money` value type, milli-units qty, bps rates, no `double`, v1→v2 migration & total verification) | `DONE` | `money.dart`, `schema.dart`. `double` is only used to read v0.1 files. Tests: `phase1_foundations_test`, `older_files_test` (opens real v1 and v2 files) |
+| 3.2 | Nothing financial destroyed (`RESTRICT`, party Archive, `entity_versions` edit history, soft-delete Recycle Bin, full audit log, period lock guard) | `PARTIAL` | Restrict, archive, versions, Recycle Bin, audit log with exports, lock checks on every change: done and tested in `phase1_foundations_test`, `step1b_history_permissions_test`. **Missing:** editing a bill (only cancel and create again), planned with Phase 3 billing |
+| 3.3 | File format v2 (`.smrtledg`: Argon2id KDF, random 256-bit DEK key wrapping + Recovery Key slot, zero-leak encrypted metadata, v1→v2 upgrade w/ `.v1.bak`, revision/device/timestamp) | `DONE` | `smrt_vault_codec.dart`, `recovery_key.dart`. Tests: `phase1_foundations_test`. **Needs a real phone:** the unlock time (32 MiB, t=3 was only timed on a desktop CPU) |
+| 3.4 | "Carry one file" real write-back (Desktop in-place, Android SAF persistable URI, iOS security-scoped bookmark, Web File System Access API, unsaved banner, conflict detection, `.smrtlock` lock marker, saved status chip) | `PARTIAL` | Desktop, app storage, conflict check by content, unsaved-change recovery, save status: done and tested in `step1c_file_safety_test`, `save_banner_test`, `open_from_files_test`, also run on Windows in CI. iPhone and Android file access is tested up to the native call; **the native part needs a real device**. **Web:** download/upload with a banner; writing back through the browser File System Access API is not built (Phase 7). **Lock marker on phones: `DEFERRED`**, because iOS and Android give access to the one chosen file only, so no marker can be put beside it. The check before every save covers that case |
+| 3.5 | Remove hardcoded defaults (no default state `27` or FY `2026-27`, wizard asks state/FY/GST, gap-free FY-resetting ≤16-char series, cancelled invoice number retention) | `PARTIAL` | Defaults, wizard and numbering done and tested. **Missing:** a setting for prefix and yearly reset (stored, no UI), planned with Phase 3 |
+| 3.6 | Financial years & period lock (multiple FYs, year-end close carry-forward, lock period up to date X, owner-profile unlock with audit reason) | `DONE` | `ledger_database.dart`, `vault_settings_screen.dart`. A lock only moves forward; only an owner can unlock, with a reason. Tests: `phase1_foundations_test`, `step1b_history_permissions_test` |
+| 3.7 | Real double-entry underneath (editable Indian Chart of Accounts, balanced `journal_lines` with ΣDr = ΣCr enforcement, derived balances/TB/P&L/BS, Simple vs Accountant mode toggle) | `PARTIAL` | Balanced journal and derived reports done and tested. Accounts can be added. **Missing:** editing, archiving and sub-grouping accounts (Phase 5) |
+| 3.8 | CI builds all 6 platforms (iOS unsigned IPA, Android APK + AAB, macOS zip, Windows zip, Linux tar.gz, Web) gated by `flutter analyze` + `flutter test` | `PARTIAL` | `release.yml` has all jobs, but no complete run of it exists yet. `ci.yml` runs analyze and tests on Linux and Windows on every push; `preview-builds.yml` makes an unsigned IPA and an APK without a release |
+| 3.9 | Phase 1 required test suite (Money/GST odd split, v1→v2 migration, password re-wrap + recovery key, archive/soft-delete/versioning, 1,000-voucher TB property test, conflict detection, FY numbering) | `DONE` | `phase1_foundations_test`, `step1a`, `step1b`, `step1c`, `step1d`, `older_files_test` |
 
 ---
 
@@ -44,7 +44,7 @@
 | Spec Item | Status | File(s) |
 | --- | --- | --- |
 | New Vault wizard (business, owner, phone, address, state, GSTIN→state/PAN, PAN, Udyam, logo, signature, UPI, bank details, FY start, GST on/off, business type) | `PARTIAL` | `lib/ui/sheets/vault_security_sheets.dart` (missing logo/signature picker UI) |
-| Open vault, device-local recent files, forget-from-recents, reveal file location | `DONE` | `lib/ui/screens/vault_gate_screen.dart`, `lib/core/storage/vault_file_store*.dart` |
+| Open vault, device-local recent files, forget-from-recents, reveal file location | `PARTIAL` | `vault_gate_screen.dart`, opens files tapped in Files or a file manager (`open_from_files_test`). **Missing:** reveal file location |
 | Sample/demo vault clearly labelled and deletable | `DONE` | `lib/core/database/sample_vault_seeder.dart`, `lib/ui/screens/vault_gate_screen.dart` |
 | Import parties from phone contacts (mobile / universal `.vcf`) | `PARTIAL` | `lib/core/services/vcf_contact_parser.dart`, `lib/core/database/phase2_khata_ops.dart` (backend done; needs UI trigger) |
 | One file = one business, quick switcher across recent files | `PARTIAL` | `lib/ui/screens/vault_gate_screen.dart` (needs in-app quick switcher sheet) |
@@ -53,9 +53,9 @@
 ### Profiles & Permissions (PIN)
 | Spec Item | Status | File(s) |
 | --- | --- | --- |
-| Owner profile created with file + staff profiles with PIN | `PARTIAL` | `lib/core/database/ledger_database.dart` (backend done; needs Manager UI) |
+| Owner profile created with file + staff profiles with PIN | `PARTIAL` | Rules, PIN lockout and the "who is using this file" screen done and tested (`step1b…`, `profile_gate_test`); needs Manager UI |
 | Roles: Owner, Partner, Accountant, Staff, Read-only, Custom | `PARTIAL` | `lib/core/constants/accounting_constants.dart`, `lib/core/models/vault_entities.dart` (backend done; needs UI) |
-| Granular permissions (view/create/edit/delete, balances, profit, export, settings, party/branch/voucher scope) | `PARTIAL` | `lib/core/database/phase2_khata_ops.dart`, `ledger_controller.dart` (enforcement wired; needs UI) |
+| Granular permissions (view/create/edit/delete, balances, profit, export, settings, party/branch/voucher scope) | `PARTIAL` | Checked in the database layer for every change and report, and hidden in the UI (`access_control.dart`, `step1b…`); needs UI to set them |
 | Every action stamped with active profile in audit log | `DONE` | `lib/core/database/ledger_database.dart`, `lib/ui/screens/vault_settings_screen.dart` |
 | Explicit UI notice: profiles govern shared-device workflow, file password still grants access | `MISSING` | To be added in `ProfilesManagerSheet` |
 
@@ -70,7 +70,7 @@
 | Party-level discount / price list | `PARTIAL` | `lib/core/models/party.dart` (`discountRate` persisted; expose in `PartyFormSheet`) |
 | Merge duplicate parties (moves all history, audit-logged) | `PARTIAL` | `lib/core/database/ledger_database.dart` (`mergeParties` complete; needs UI sheet & §5 #6 test) |
 | Archive (never hard delete when history exists) | `DONE` | `lib/core/database/ledger_database.dart`, `lib/ui/screens/party_detail_screen.dart` |
-| Payment behaviour score (on-time %, average delay) | `PARTIAL` | `lib/core/database/phase2_khata_ops.dart`, `ledger_controller.dart` (backend done; needs badge on `PartyDetailScreen`) |
+| Payment behaviour score (on-time %, average delay) | `PARTIAL` | Corrected in step 1D (`step1d_overdue_recurring_test`); needs badge on `PartyDetailScreen` |
 
 ### Khata Ledger
 | Spec Item | Status | File(s) |
@@ -80,9 +80,9 @@
 | Back-dated entries (blocked inside locked periods) | `DONE` | `lib/core/database/ledger_database.dart`, `lib/ui/sheets/quick_entry_sheet.dart` |
 | Due date per entry | `DONE` | `lib/ui/sheets/quick_entry_sheet.dart`, `lib/core/database/ledger_database.dart` |
 | Split payment modes (part cash, part UPI) | `PARTIAL` | `phase2_khata_ops.dart` (`addSplitPaymentEntry` done; wire UI in `QuickEntrySheet`) |
-| Interest on overdue balances (simple/compound, rate, grace days, explicit posted entry) | `PARTIAL` | `phase2_khata_ops.dart` (`calculateOverdueInterest` + `postOverdueInterestEntry` done; needs UI sheet) |
+| Interest on overdue balances (simple/compound, rate, grace days, explicit posted entry) | `PARTIAL` | What is overdue is now correct (`open_items.dart`); needs UI sheet |
 | Bad-debt write-off, settle/close account | `PARTIAL` | `phase2_khata_ops.dart` (`postBadDebtWriteOff` done; add action on `PartyDetailScreen`) |
-| Recurring khata & quantity-based khata (litres/kg × rate) | `PARTIAL` | `schema.dart`, `phase2_khata_ops.dart`, `ledger_controller.dart` (backend done; needs UI) |
+| Recurring khata & quantity-based khata (litres/kg × rate) | `PARTIAL` | Corrected in step 1D: month ends, catch-up, no double posting (`step1d…`); needs UI |
 | Entry templates for frequent amounts | `PARTIAL` | `schema.dart`, `phase2_khata_ops.dart`, `ledger_controller.dart` (backend done; needs UI chips) |
 | Edit history and recycle bin visible from entry | `DONE` | `lib/ui/sheets/entry_detail_sheet.dart`, `lib/ui/screens/vault_settings_screen.dart` |
 
@@ -94,7 +94,7 @@
 | Attach party statement as PDF/image | `PARTIAL` | `ledger_controller.dart` (`buildPartyStatementPdfBytes` done; wire in `PaymentReminderSheet`) |
 | UPI deep link + QR in every reminder (`upi://pay?...`) | `PARTIAL` | `lib/ui/widgets/upi_qr_widget.dart` + `reminder_service.dart` done; render inside `PaymentReminderSheet` |
 | Local notifications on due dates | `MISSING` | Needs due-today local alert banner (or OS local notification plugin) |
-| "Collect today" list sorted by amount/overdue + area/route grouping | `PARTIAL` | `phase2_khata_ops.dart` (`getCollectTodayList` done; needs UI sheet) |
+| "Collect today" list sorted by amount/overdue + area/route grouping | `PARTIAL` | Overdue days corrected in step 1D; needs UI sheet |
 | Promise-to-pay with follow-up date, call/visit log per party, "do not remind" flag | `PARTIAL` | `party_followups` table & ops done (`phase2_khata_ops.dart`); needs UI sheet |
 
 ---
@@ -196,7 +196,7 @@
 | Spec Item | Status | File(s) |
 | --- | --- | --- |
 | Party ledger / statement of account (filterable + PDF/Excel/CSV) | `PARTIAL` | `lib/ui/screens/party_detail_screen.dart`, `lib/core/services/pdf_export_service.dart` |
-| Receivables & payables ageing (0–30 / 31–60 / 61–90 / 90+) | `PARTIAL` | `lib/ui/screens/reports_screen.dart` (currently 0–30 / 31–60 / 60+) |
+| Receivables & payables ageing (0–30 / 31–60 / 61–90 / 90+) | `DONE` | `open_items.dart`, `reports_screen.dart`. Buckets by days past due: not due, 1–30, 31–60, 61–90, 90+ (`step1d…`) |
 | Day book, cash book, bank book | `PARTIAL` | `lib/ui/screens/cashbook_screen.dart`, `lib/ui/screens/reports_screen.dart` |
 | Trial balance, P&L (period comparison), Balance Sheet, Cash Flow | `PARTIAL` | `lib/ui/screens/reports_screen.dart` (TB & P&L exist; missing comparison, Balance Sheet, Cash Flow) |
 | Sales/purchase registers; sales by item/party/staff/area/period | `MISSING` | — |
@@ -217,7 +217,7 @@
 | Import wizard (Tally XML, Vyapar, Khatabook, OkCredit, myBillBook, generic CSV/Excel) w/ mapping, preview, validation & batch undo | `MISSING` | — |
 | Export to Tally XML | `MISSING` | — |
 | App lock (device biometrics/PIN via Keychain/Keystore, opt-in off by default) + auto-lock timer | `PARTIAL` | `lib/main.dart` (auto-lock timer exists; no biometric/Keychain key store) |
-| Privacy mode (blur/hide amounts until tapped) | `MISSING` | — |
+| Privacy mode (blur/hide amounts until tapped) | `DONE` | Eye button in the app bar masks every amount |
 | Change password, view/regenerate recovery key, file info (format version, KDF params, revision, last saved by) | `PARTIAL` | `lib/ui/screens/vault_settings_screen.dart`, `lib/ui/sheets/vault_security_sheets.dart` |
 | Data health check (unbalanced vouchers, orphans, negative stock, numbering gaps + fix-up wizard) | `MISSING` | — |
 | Mandatory password-loss acknowledgment checkbox on vault creation | `PARTIAL` | `lib/ui/sheets/vault_security_sheets.dart` (info text only; no mandatory checkbox) |
@@ -249,15 +249,15 @@
 | # | Edge Case | Status | Notes |
 | --- | --- | --- | --- |
 | 1 | Per-line GST rounding vs invoice total (odd amounts like ₹99.99 @ 18%) | `DONE` | Verified in `test/phase1_foundations_test.dart` (`₹99.99`, `₹100.03`, `₹33.33`, tax-inclusive & round-off) |
-| 2 | Back-dated edit inside locked period blocked + offered credit/debit note | `DONE` | Verified in `test/phase1_foundations_test.dart` + `QuickEntrySheet` |
+| 2 | Back-dated edit inside locked period blocked + offered credit/debit note | `PARTIAL` | Blocking is tested. The credit/debit note offer needs credit notes (Phase 3) |
 | 3 | Advance payment arriving before invoice auto-applied when invoice created | `MISSING` | Phase 3 |
 | 4 | Bounced cheque flips previously paid invoice back to unpaid/partly paid | `MISSING` | Phase 3 |
 | 5 | Partial return on a partly paid invoice | `MISSING` | Phase 3 |
 | 6 | Duplicate phone numbers, number change, merging parties keeps history | `MISSING` | Phase 2 |
 | 7 | Deleting item with stock movements refused (archive instead) | `MISSING` | Phase 4 |
-| 8 | Concurrent open triggers conflict detection & `.smrtlock` lock flow | `DONE` | Verified in `test/phase1_foundations_test.dart` + `AppShell` |
+| 8 | Concurrent open triggers conflict detection & `.smrtlock` lock flow | `DONE` | `step1c_file_safety_test` (conflict, missing file, cannot check, reload/copy/overwrite). Lock marker on desktop; deferred on phones, see 3.4 |
 | 9 | Restoring old backup opens as separate file without overwriting newer data | `MISSING` | Phase 6 |
-| 10 | Crash mid-save preserves previous file intact (atomic write test) | `DONE` | Verified in `test/phase1_foundations_test.dart` (`atomicWriteFile`) |
+| 10 | Crash mid-save preserves previous file intact (atomic write test) | `DONE` | `step1c_file_safety_test`, on Linux and Windows; includes a phone write cut off half way |
 | 11 | Double-tapping Save creates one entry, not two (idempotent commit) | `DONE` | Verified in `test/phase1_foundations_test.dart` (`idempotency_key` UNIQUE) |
 | 12 | Wrong/changed device clock: ordering uses entry date + internal monotonic sequence | `DONE` | Verified in `test/phase1_foundations_test.dart` (`entry_seq`) |
 | 13 | Effective-dated GST rate change never alters older invoices | `MISSING` | Phase 3 |
@@ -272,6 +272,6 @@
 - **Argon2id KDF calibration (`cryptography 2.9.0`, Dart 3.14 AOT on x86_64 Linux devbox):**
   - `19 MiB, t=2, p=1` (OWASP minimum): **268 ms**
   - `32 MiB, t=2, p=1`: **449 ms**
-  - `32 MiB, t=3, p=1` (**chosen default**): **744 ms** (~0.9–1.2 s on mid-range Android/iOS, well above OWASP minimum, zero native cross-compile overhead across 6 platforms)
+  - `32 MiB, t=3, p=1` (**chosen default**): **744 ms** (above the OWASP minimum, no native code needed). The time on a phone has not been measured
   - `64 MiB, t=3, p=1`: **1,383 ms**
 - **Large vault benchmark (100k entries + 5k parties):** _Pending Phase 7 verification_
