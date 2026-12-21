@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../constants/accounting_constants.dart';
 import 'money.dart';
+import 'open_item.dart';
 import 'party.dart';
 
 /// Granular permissions for local shared-device PIN profiles (§3.2 & §4 Phase 2).
@@ -560,14 +561,31 @@ class CollectTodayItem {
   final int overdueDays;
   final PartyFollowup? latestFollowup;
 
+  /// The last follow-up that set a date (a promise to pay, or a day to call again), unless a payment
+  /// has come in since.
+  final PartyFollowup? scheduled;
+
   const CollectTodayItem({
     required this.summary,
     required this.overdueDays,
     this.latestFollowup,
+    this.scheduled,
   });
 
+  /// The scheduled date is today or has passed.
+  bool get isScheduledNow {
+    final date = scheduled?.followUpDate;
+    return date != null && !date.isAfter(DateTime.now());
+  }
+
+  /// Something to collect today: a bill is due, or a promise is.
+  bool get isDueNow {
+    final due = summary.oldestUnpaidDueDate;
+    return isScheduledNow || (due != null && !due.isAfter(DateTime.now()));
+  }
+
   String get routeGroup =>
-      summary.party.areaRoute.trim().isEmpty ? 'General Route' : summary.party.areaRoute.trim();
+      summary.party.areaRoute.trim().isEmpty ? 'No area' : summary.party.areaRoute.trim();
 }
 
 /// One payment leg in a split payment voucher (e.g. ₹400 Cash + ₹600 UPI).
@@ -585,21 +603,32 @@ class SplitPaymentPart {
   });
 }
 
-/// Output of explicit overdue interest calculation (simple or compound) in integer paise.
-class InterestCalculationResult {
-  final Money principal;
-  final int overdueDays;
-  final int chargeableDays;
-  final RateBps annualRateBps;
-  final bool isCompoundMonthly;
-  final Money interestAmount;
+/// Interest on one unpaid entry.
+class InterestLine {
+  final OpenItem item;
+  final int days;
+  final Money interest;
 
-  const InterestCalculationResult({
-    required this.principal,
-    required this.overdueDays,
-    required this.chargeableDays,
-    required this.annualRateBps,
-    required this.isCompoundMonthly,
-    required this.interestAmount,
+  const InterestLine({required this.item, required this.days, required this.interest});
+}
+
+/// What a party could be charged for paying late. It changes nothing until it is posted.
+class PartyInterest {
+  final String partyId;
+  final RateBps annualRate;
+  final int graceDays;
+  final bool compoundMonthly;
+  final DateTime asOf;
+  final List<InterestLine> lines;
+
+  const PartyInterest({
+    required this.partyId,
+    required this.annualRate,
+    required this.graceDays,
+    required this.compoundMonthly,
+    required this.asOf,
+    required this.lines,
   });
+
+  Money get total => lines.fold(Money.zero, (t, l) => t + l.interest);
 }

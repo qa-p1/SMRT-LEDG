@@ -1,6 +1,7 @@
 import '../models/business_profile.dart';
 import '../models/party.dart';
 import '../utils/date_helpers.dart';
+import '../utils/phone.dart';
 
 enum ReminderLanguage {
   english('English'),
@@ -28,12 +29,7 @@ class ReminderService {
   }
 
   /// Normalizes an Indian or international phone number for `wa.me/<digits>` intent.
-  static String normalizePhoneForWhatsApp(String phone) {
-    final digits = phone.replaceAll(RegExp(r'[^0-9]'), '');
-    if (digits.isEmpty) return '';
-    if (digits.length == 10) return '91$digits';
-    return digits;
-  }
+  static String normalizePhoneForWhatsApp(String phone) => phoneDigits(phone);
 
   /// Offline WhatsApp share intent URI (`https://wa.me/<phone>?text=...`).
   static Uri buildWhatsAppUri({
@@ -54,11 +50,8 @@ class ReminderService {
     required String message,
   }) {
     final cleanPhone = phone.replaceAll(RegExp(r'[^0-9+]'), '');
-    return Uri(
-      scheme: 'sms',
-      path: cleanPhone,
-      queryParameters: {'body': message},
-    );
+    // Not Uri(queryParameters:): that writes a space as "+", and messaging apps show the plus signs.
+    return Uri.parse('sms:$cleanPhone?body=${Uri.encodeComponent(message)}');
   }
 
   /// Offline Email intent URI (`mailto:<email>?subject=...&body=...`).
@@ -67,13 +60,9 @@ class ReminderService {
     required String subject,
     required String message,
   }) {
-    return Uri(
-      scheme: 'mailto',
-      path: email.trim(),
-      queryParameters: {
-        'subject': subject,
-        'body': message,
-      },
+    return Uri.parse(
+      'mailto:${Uri.encodeComponent(email.trim()).replaceAll('%40', '@')}'
+      '?subject=${Uri.encodeComponent(subject)}&body=${Uri.encodeComponent(message)}',
     );
   }
 

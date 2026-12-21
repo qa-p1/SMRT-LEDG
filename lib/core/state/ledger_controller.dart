@@ -9,6 +9,7 @@ import '../crypto/recovery_key.dart';
 import '../crypto/smrt_vault_codec.dart';
 import '../database/access_control.dart';
 import '../database/ledger_database.dart';
+import '../database/open_items.dart';
 import '../database/phase2_khata_ops.dart';
 import '../database/sample_vault_seeder.dart';
 import '../database/schema.dart';
@@ -1657,56 +1658,35 @@ class LedgerController extends ChangeNotifier {
     return vid;
   }
 
-  InterestCalculationResult calculateOverdueInterest({
-    required Money principal,
-    required int overdueDays,
-    required RateBps annualRateBps,
-    int graceDays = 0,
-    bool isCompoundMonthly = false,
-  }) {
-    final db = _ledgerDb;
-    if (db == null) {
-      return InterestCalculationResult(
-        principal: principal,
-        overdueDays: overdueDays,
-        chargeableDays: 0,
-        annualRateBps: annualRateBps,
-        isCompoundMonthly: isCompoundMonthly,
-        interestAmount: Money.zero,
-      );
-    }
-    return db.calculateOverdueInterest(
-      principal: principal,
-      overdueDays: overdueDays,
-      annualRateBps: annualRateBps,
-      graceDays: graceDays,
-      isCompoundMonthly: isCompoundMonthly,
-    );
-  }
+  bool _seesBalanceOf(String partyId) =>
+      canViewBalances && activePermissions.allowsParty(partyId);
 
-  Future<String> postOverdueInterestEntry({
-    required String partyId,
-    required InterestCalculationResult calculation,
-    DateTime? entryDate,
-    String narration = '',
-  }) async {
-    late String vid;
-    await _commitMutation(
-      (_) => Access(
-        create: true,
-        partyIds: [partyId],
-        voucherType: VoucherType.interest,
-      ),
-      (db) {
-      vid = db.postOverdueInterestEntry(
-        partyId: partyId,
-        calculation: calculation,
-        entryDate: entryDate,
-        narration: narration,
+  /// Null when the profile in use may not see this party's balance.
+  PartyInterest? calculatePartyInterest(
+    String partyId, {
+    required RateBps annualRate,
+    int graceDays = 0,
+    bool compoundMonthly = false,
+    DateTime? asOf,
+  }) =>
+      _seesBalanceOf(partyId)
+          ? _reader(const Access())?.calculatePartyInterest(
+              partyId,
+              annualRate: annualRate,
+              graceDays: graceDays,
+              compoundMonthly: compoundMonthly,
+              asOf: asOf,
+            )
+          : null;
+
+  Future<String> postPartyInterest(PartyInterest interest) => _commitMutation(
+        (_) => Access(
+          create: true,
+          partyIds: [interest.partyId],
+          voucherType: VoucherType.interest,
+        ),
+        (db) => db.postPartyInterest(interest),
       );
-    });
-    return vid;
-  }
 
   Future<String> postBadDebtWriteOff({
     required String partyId,
@@ -1766,28 +1746,31 @@ class LedgerController extends ChangeNotifier {
             .where((i) => activePermissions.allowsParty(i.summary.party.id)),
       ];
 
-  PartyPaymentScore getPartyPaymentScore(String partyId) =>
-      _ledgerDb?.getPartyPaymentScore(partyId) ??
-      const PartyPaymentScore(
-        onTimePercent: 100,
-        avgDelayDays: 0,
-        evaluatedBills: 0,
-      );
+  /// How many parties have something to collect on each of the coming days. Numbers only.
+  Map<DateTime, int> getDueCounts({int days = 7}) =>
+      canViewBusinessTotals ? _reader(const Access())?.getDueCounts(days: days) ?? const {} : const {};
 
-  Future<int> importPartiesFromVcfString(
-    String vcfContent, {
+  /// Null when the profile in use may not see this party's balance.
+  PartyPaymentScore? getPartyPaymentScore(String partyId) =>
+      _seesBalanceOf(partyId)
+          ? _reader(const Access())?.getPartyPaymentScore(partyId)
+          : null;
+
+  /// Parties this profile may see that already use [phone].
+  List<Party> findPartiesByPhone(String phone, {String? exceptPartyId}) => [
+        ...?_reader(const Access())
+            ?.findPartiesByPhone(phone, exceptPartyId: exceptPartyId)
+            .where((p) => activePermissions.allowsParty(p.id)),
+      ];
+
+  Future<({int imported, int skipped})> importContacts(
+    List<ParsedContact> contacts, {
     PartyType defaultType = PartyType.customer,
-  }) async {
-    final parsed = VcfContactParser.parse(vcfContent);
-    if (parsed.isEmpty) return 0;
-    var count = 0;
-    await _commitMutation(
-      (_) => const Access(create: true, partyIds: [_kNewParty]),
-      (db) {
-      count = db.importPartiesFromContacts(parsed, defaultType: defaultType);
-    });
-    return count;
-  }
+  }) =>
+      _commitMutation(
+        (_) => const Access(create: true, partyIds: [_kNewParty]),
+        (db) => db.importPartiesFromContacts(contacts, defaultType: defaultType),
+      );
 
   Future<Uint8List> buildPartyStatementPdfBytes(String partyId) async {
     _reader(Access(export: true, balances: true, partyIds: [partyId]));

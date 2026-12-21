@@ -116,6 +116,33 @@ extension OpenItems on LedgerDatabase {
         ),
     };
   }
+
+  /// How many parties have something to collect on each of the next [days] days, starting today: a
+  /// bill that falls due, or a follow-up set for that day. Parties marked "do not remind" are left
+  /// out. This feeds the reminders on the phone, so it holds numbers and no names.
+  Map<DateTime, int> getDueCounts({int days = 7}) {
+    final now = DateTime.now();
+    String day(int offset) =>
+        DateTime(now.year, now.month, now.day + offset).toIso8601String().substring(0, 10);
+    return {
+      for (final r in db.select(
+        _query('''
+          SELECT day, COUNT(DISTINCT party_id) AS n FROM (
+            SELECT party_id, due AS day FROM item WHERE net > 0
+            UNION ALL
+            SELECT f.party_id, substr(f.follow_up_date, 1, 10) FROM party_followups f
+            INNER JOIN side ON side.party_id = f.party_id AND side.sign = 1
+            WHERE COALESCE(f.follow_up_date, '') != ''
+          )
+          INNER JOIN parties p ON p.id = party_id
+          WHERE p.do_not_remind = 0 AND p.is_archived = 0 AND day >= ? AND day < ?
+          GROUP BY day ORDER BY day
+        '''),
+        [day(0), day(days)],
+      ))
+        DateTime.parse(r['day'] as String): r['n'] as int,
+    };
+  }
 }
 
 class OpenItemTotals {

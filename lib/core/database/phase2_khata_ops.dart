@@ -2,11 +2,15 @@ import 'dart:math';
 
 import '../constants/accounting_constants.dart';
 import '../models/money.dart';
+import '../models/open_item.dart';
+import '../models/party.dart';
 import '../models/vault_entities.dart';
 import '../services/vcf_contact_parser.dart';
 import '../utils/date_helpers.dart';
+import '../utils/phone.dart';
 import 'access_control.dart';
 import 'ledger_database.dart';
+import 'open_items.dart';
 
 /// Phase 2 Modular Database Operations on [LedgerDatabase]:
 /// - Optional Branches / Locations
@@ -214,34 +218,57 @@ extension Phase2KhataOps on LedgerDatabase {
     Money? unitRate,
     String unit = 'PCS',
   }) {
-    final tid = id ?? newUuid();
-    final now = DateTime.now().toIso8601String();
-    db.execute(
-      '''
-      INSERT OR REPLACE INTO entry_templates (
-        id, name, voucher_type, amount_paise, payment_mode, category,
-        narration, qty_milli, rate_paise, unit, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-      ''',
-      [
-        tid,
-        name.trim(),
-        voucherType.value,
-        amount.paise,
-        paymentMode.value,
-        category.trim().isEmpty ? 'General' : category.trim(),
-        narration.trim(),
-        quantity?.milli,
-        unitRate?.paise,
-        unit.trim().isEmpty ? 'PCS' : unit.trim(),
-        now,
-      ],
-    );
-    return tid;
+    if (name.trim().isEmpty) throw ArgumentError('Give the template a name.');
+    return runInTransaction(() {
+      final tid = id ?? newUuid();
+      db.execute(
+        '''
+        INSERT INTO entry_templates (
+          id, name, voucher_type, amount_paise, payment_mode, category,
+          narration, qty_milli, rate_paise, unit, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (id) DO UPDATE SET
+          name = excluded.name, voucher_type = excluded.voucher_type,
+          amount_paise = excluded.amount_paise, payment_mode = excluded.payment_mode,
+          category = excluded.category, narration = excluded.narration,
+          qty_milli = excluded.qty_milli, rate_paise = excluded.rate_paise, unit = excluded.unit;
+        ''',
+        [
+          tid,
+          name.trim(),
+          voucherType.value,
+          amount.paise,
+          paymentMode.value,
+          category.trim().isEmpty ? 'General' : category.trim(),
+          narration.trim(),
+          quantity?.milli,
+          unitRate?.paise,
+          unit.trim().isEmpty ? 'PCS' : unit.trim(),
+          DateTime.now().toIso8601String(),
+        ],
+      );
+      recordAuditEvent(
+        eventType: 'TEMPLATE_SAVED',
+        summary: 'Template "${name.trim()}": ${voucherType.label} ${amount.format()}',
+        entityType: 'template',
+        entityId: tid,
+      );
+      return tid;
+    });
   }
 
   void deleteEntryTemplate(String id) {
-    db.execute('DELETE FROM entry_templates WHERE id = ?;', [id]);
+    final template = getEntryTemplates().where((t) => t.id == id).firstOrNull;
+    if (template == null) return;
+    runInTransaction(() {
+      db.execute('DELETE FROM entry_templates WHERE id = ?;', [id]);
+      recordAuditEvent(
+        eventType: 'TEMPLATE_DELETED',
+        summary: 'Template "${template.name}"',
+        entityType: 'template',
+        entityId: id,
+      );
+    });
   }
 
   List<RecurringKhataRule> getRecurringKhataRules({bool activeOnly = false}) {
@@ -471,97 +498,104 @@ extension Phase2KhataOps on LedgerDatabase {
   // 6. Explicit Overdue Interest Calculation & Posting + Bad-Debt Write-Off
   // ---------------------------------------------------------------------------
 
-  /// Pure exact integer calculation (Simple OR Monthly Compounded) with grace days.
-  /// Never silently applied — user must explicitly post via [postOverdueInterestEntry].
-  InterestCalculationResult calculateOverdueInterest({
-    required Money principal,
-    required int overdueDays,
-    required RateBps annualRateBps,
-    int graceDays = 0,
-    bool isCompoundMonthly = false,
+  /// Interest on [principal] for [days] days, in whole paise. Compounding adds the interest to the
+  /// principal after every full 30 days; the days left over are charged as simple interest.
+  static Money interestOn(
+    Money principal, {
+    required int days,
+    required RateBps annualRate,
+    bool compoundMonthly = false,
   }) {
-    final chargeable = overdueDays - graceDays;
-    if (!principal.isPositive || chargeable <= 0 || annualRateBps.bps <= 0) {
-      return InterestCalculationResult(
-        principal: principal,
-        overdueDays: overdueDays,
-        chargeableDays: chargeable > 0 ? chargeable : 0,
-        annualRateBps: annualRateBps,
-        isCompoundMonthly: isCompoundMonthly,
-        interestAmount: Money.zero,
-      );
+    if (!principal.isPositive || days <= 0 || annualRate.bps <= 0) return Money.zero;
+    final rate = BigInt.from(annualRate.bps);
+    int simple(int paise, int days) => Money.roundHalfUpBigInt(
+          BigInt.from(paise) * rate * BigInt.from(days),
+          BigInt.from(10000 * 365),
+        );
+    if (!compoundMonthly) return Money.paise(simple(principal.paise, days));
+    var owed = principal.paise;
+    for (var month = 0; month < days ~/ 30; month++) {
+      owed += Money.roundHalfUpBigInt(BigInt.from(owed) * rate, BigInt.from(10000 * 12));
     }
+    owed += simple(owed, days % 30);
+    return Money.paise(owed) - principal;
+  }
 
-    if (!isCompoundMonthly) {
-      // Simple interest = P * (rateBps / 10000) * (chargeableDays / 365)
-      final num = BigInt.from(principal.paise) *
-          BigInt.from(annualRateBps.bps) *
-          BigInt.from(chargeable);
-      final den = BigInt.from(10000) * BigInt.from(365);
-      final intPaise = Money.roundHalfUpBigInt(num, den);
-      return InterestCalculationResult(
-        principal: principal,
-        overdueDays: overdueDays,
-        chargeableDays: chargeable,
-        annualRateBps: annualRateBps,
-        isCompoundMonthly: false,
-        interestAmount: Money.paise(intPaise),
-      );
-    }
+  /// The interest [partyId] owes on each bill that is past its due date and [graceDays], up to
+  /// [asOf]. Days for which interest was charged before are left out, and interest is never charged
+  /// on an earlier interest entry. Nothing is posted: see [postPartyInterest].
+  PartyInterest calculatePartyInterest(
+    String partyId, {
+    required RateBps annualRate,
+    int graceDays = 0,
+    bool compoundMonthly = false,
+    DateTime? asOf,
+  }) {
+    final until = _dateOnly(asOf ?? DateTime.now());
+    final last = db.select(
+      '''
+      SELECT MAX(entry_date) AS d FROM vouchers
+      WHERE party_id = ? AND voucher_type = ? AND deleted_at IS NULL AND status != 'cancelled';
+      ''',
+      [partyId, VoucherType.interest.value],
+    ).first['d'] as String?;
+    final chargedUntil = last == null ? null : _dateOnly(DateTime.parse(last));
 
-    // Monthly compounding: full 30-day cycles compound monthly, remainder days simple
-    final fullMonths = chargeable ~/ 30;
-    final remDays = chargeable % 30;
-    var balanceBig = BigInt.from(principal.paise);
-    final monthlyDen = BigInt.from(120000); // 10000 bps * 12 months
-    for (var m = 0; m < fullMonths; m++) {
-      final monthInt = Money.roundHalfUpBigInt(
-        balanceBig * BigInt.from(annualRateBps.bps),
-        monthlyDen,
+    final lines = <InterestLine>[];
+    final owesUs = getPartySummary(partyId)?.isReceivable ?? false;
+    for (final item in owesUs ? getOpenItems(partyId) : const <OpenItem>[]) {
+      if (item.voucherType == VoucherType.interest) continue;
+      final due = item.dueDate;
+      var from = DateTime(due.year, due.month, due.day + graceDays);
+      if (chargedUntil != null && chargedUntil.isAfter(from)) from = chargedUntil;
+      final days = DateHelpers.daysBetween(from, until);
+      final interest = interestOn(
+        item.unpaid,
+        days: days,
+        annualRate: annualRate,
+        compoundMonthly: compoundMonthly,
       );
-      balanceBig += BigInt.from(monthInt);
+      if (interest.isPositive) lines.add(InterestLine(item: item, days: days, interest: interest));
     }
-    if (remDays > 0) {
-      final remInt = Money.roundHalfUpBigInt(
-        balanceBig * BigInt.from(annualRateBps.bps) * BigInt.from(remDays),
-        BigInt.from(10000) * BigInt.from(365),
-      );
-      balanceBig += BigInt.from(remInt);
-    }
-    final totalInterest = (balanceBig - BigInt.from(principal.paise)).toInt();
-    return InterestCalculationResult(
-      principal: principal,
-      overdueDays: overdueDays,
-      chargeableDays: chargeable,
-      annualRateBps: annualRateBps,
-      isCompoundMonthly: true,
-      interestAmount: Money.paise(totalInterest > 0 ? totalInterest : 0),
+    return PartyInterest(
+      partyId: partyId,
+      annualRate: annualRate,
+      graceDays: graceDays,
+      compoundMonthly: compoundMonthly,
+      asOf: until,
+      lines: lines,
     );
   }
 
-  /// Explicitly posts overdue interest debiting the party and crediting Interest Income (4101).
-  String postOverdueInterestEntry({
-    required String partyId,
-    required InterestCalculationResult calculation,
-    DateTime? entryDate,
-    String narration = '',
-  }) {
-    if (!calculation.interestAmount.isPositive) {
-      throw ArgumentError('Calculated interest must be greater than zero.');
+  /// Adds the calculated interest to what the party owes. Refused when the account has changed since
+  /// it was calculated, which also makes a second tap harmless.
+  String postPartyInterest(PartyInterest interest) {
+    final now = calculatePartyInterest(
+      interest.partyId,
+      annualRate: interest.annualRate,
+      graceDays: interest.graceDays,
+      compoundMonthly: interest.compoundMonthly,
+      asOf: interest.asOf,
+    );
+    if (!interest.total.isPositive) {
+      throw const FinancialIntegrityException('There is no interest to charge.');
     }
-    final modeLabel =
-        calculation.isCompoundMonthly ? 'Compound' : 'Simple';
-    final desc = narration.trim().isNotEmpty
-        ? narration.trim()
-        : '$modeLabel overdue interest @ ${calculation.annualRateBps.format()} p.a. for ${calculation.chargeableDays}d on ${calculation.principal.format()}';
+    if (now.total != interest.total) {
+      throw const FinancialIntegrityException(
+        'This account has changed since the interest was worked out. Check the new amount first.',
+      );
+    }
+    final bills = interest.lines.length == 1 ? '1 unpaid entry' : '${interest.lines.length} unpaid entries';
     return addLedgerEntry(
       voucherType: VoucherType.interest,
-      partyId: partyId,
-      amount: calculation.interestAmount,
-      entryDate: entryDate,
+      partyId: interest.partyId,
+      amount: interest.total,
+      entryDate: interest.asOf,
       paymentMode: PaymentMode.credit,
       category: 'Overdue Interest',
-      narration: desc,
+      narration: '${interest.compoundMonthly ? 'Compound' : 'Simple'} interest at '
+          '${interest.annualRate.format()} a year on $bills up to '
+          '${DateHelpers.shortDate.format(interest.asOf)}',
     );
   }
 
@@ -572,6 +606,14 @@ extension Phase2KhataOps on LedgerDatabase {
     DateTime? entryDate,
     String reason = 'Bad debt written off',
   }) {
+    final owed = getPartySummary(partyId)?.netBalance ?? Money.zero;
+    if (amount > owed) {
+      throw FinancialIntegrityException(
+        owed.isPositive
+            ? 'They owe ${owed.format()}, so no more than that can be written off.'
+            : 'They do not owe anything, so there is nothing to write off.',
+      );
+    }
     return addLedgerEntry(
       voucherType: VoucherType.badDebt,
       partyId: partyId,
@@ -631,35 +673,48 @@ extension Phase2KhataOps on LedgerDatabase {
     return rows.map(PartyFollowup.fromRow).toList();
   }
 
-  /// Offline "Collect Today" list: receivable parties (excluding `doNotRemind`),
-  /// sorted by overdue days DESC then outstanding balance DESC, ready for area/route grouping.
+  /// Everyone who owes us and may be reminded: first those who promised to pay (or were to be
+  /// contacted) by today, then the longest overdue, then the largest balance.
   List<CollectTodayItem> getCollectTodayList({String? routeFilter}) {
-    final parties = getPartySummaries(includeArchived: false)
-        .where((s) => s.isReceivable && !s.party.doNotRemind)
-        .toList();
-
-    final items = <CollectTodayItem>[];
-    for (final s in parties) {
-      if (routeFilter != null &&
-          routeFilter.isNotEmpty &&
-          s.party.areaRoute.trim().toLowerCase() != routeFilter.trim().toLowerCase()) {
-        continue;
-      }
-      final followups = getPartyFollowups(s.party.id);
-      items.add(
-        CollectTodayItem(
-          summary: s,
-          overdueDays: DateHelpers.daysOverdue(s.oldestUnpaidDueDate),
-          latestFollowup: followups.isNotEmpty ? followups.first : null,
-        ),
-      );
+    final latest = <String, PartyFollowup>{};
+    final scheduled = <String, PartyFollowup>{};
+    for (final r in db.select('SELECT * FROM party_followups ORDER BY created_at DESC;')) {
+      final f = PartyFollowup.fromRow(r);
+      latest.putIfAbsent(f.partyId, () => f);
+      if (f.followUpDate != null) scheduled.putIfAbsent(f.partyId, () => f);
     }
+    // Money that came in after a promise was noted settles the promise.
+    final lastPayment = {
+      for (final r in db.select('''
+        SELECT j.party_id, MAX(v.created_at) AS at
+        FROM journal_lines j INNER JOIN vouchers v ON v.id = j.voucher_id
+        WHERE j.party_id IS NOT NULL AND j.credit_paise > 0
+          AND v.deleted_at IS NULL AND v.status != 'cancelled'
+        GROUP BY j.party_id;
+      '''))
+        r['party_id'] as String: DateTime.parse(r['at'] as String),
+    };
 
+    final route = routeFilter?.trim().toLowerCase() ?? '';
+    final items = [
+      for (final s in getPartySummaries())
+        if (s.isReceivable &&
+            !s.party.doNotRemind &&
+            (route.isEmpty || s.party.areaRoute.trim().toLowerCase() == route))
+          CollectTodayItem(
+            summary: s,
+            overdueDays: DateHelpers.daysOverdue(s.oldestUnpaidDueDate),
+            latestFollowup: latest[s.party.id],
+            scheduled: switch (scheduled[s.party.id]) {
+              final f? when !(lastPayment[s.party.id]?.isAfter(f.createdAt) ?? false) => f,
+              _ => null,
+            },
+          ),
+    ];
     items.sort((a, b) {
-      // Prioritize parties with promise due today or overdue, then overdueDays, then balance
-      final cmpOver = b.overdueDays.compareTo(a.overdueDays);
-      if (cmpOver != 0) return cmpOver;
-      return b.summary.netBalance.compareTo(a.summary.netBalance);
+      if (a.isScheduledNow != b.isScheduledNow) return a.isScheduledNow ? -1 : 1;
+      final byDays = b.overdueDays.compareTo(a.overdueDays);
+      return byDays != 0 ? byDays : b.summary.netBalance.compareTo(a.summary.netBalance);
     });
     return items;
   }
@@ -727,32 +782,61 @@ extension Phase2KhataOps on LedgerDatabase {
   // 8. Offline Contact Import (vCard `.vcf`) (§4 Phase 2)
   // ---------------------------------------------------------------------------
 
-  int importPartiesFromContacts(
+  /// Parties that have [phone] as any of their numbers, however either was typed.
+  List<Party> findPartiesByPhone(String phone, {String? exceptPartyId}) {
+    final wanted = phoneKeys(phone);
+    if (wanted.isEmpty) return const [];
+    return [
+      for (final r in db.select('SELECT * FROM parties WHERE merged_into_id IS NULL ORDER BY name;'))
+        if (r['id'] != exceptPartyId &&
+            phoneKeys('${r['phone']},${r['secondary_phones']}').any(wanted.contains))
+          Party.fromRow(r),
+    ];
+  }
+
+  /// Adds [contacts] as parties. One whose number (or, without a number, whose name) is already here
+  /// is skipped, so importing the same contacts again adds nothing.
+  ({int imported, int skipped}) importPartiesFromContacts(
     List<ParsedContact> contacts, {
     PartyType defaultType = PartyType.customer,
   }) {
-    var imported = 0;
-    for (final c in contacts) {
-      if (c.name.trim().isEmpty) continue;
-      saveParty(
-        name: c.name.trim(),
-        partyType: defaultType,
-        phone: c.primaryPhone,
-        secondaryPhones: c.secondaryPhones,
-        email: c.email,
-        address: c.address,
-        city: c.city,
-        notes: c.notes,
-      );
-      imported++;
+    final phones = <String>{};
+    final names = <String>{};
+    for (final r in db.select('SELECT name, phone, secondary_phones FROM parties;')) {
+      phones.addAll(phoneKeys('${r['phone']},${r['secondary_phones']}'));
+      names.add((r['name'] as String).trim().toLowerCase());
     }
-    if (imported > 0) {
-      recordAuditEvent(
-        eventType: 'CONTACTS_IMPORTED',
-        summary: 'Imported $imported parties from contacts (.vcf)',
-      );
-    }
-    return imported;
+    return runInTransaction(() {
+      var imported = 0;
+      for (final c in contacts) {
+        final name = c.name.trim();
+        final keys = phoneKeys('${c.primaryPhone},${c.secondaryPhones}');
+        if (name.isEmpty ||
+            (keys.isEmpty ? names.contains(name.toLowerCase()) : keys.any(phones.contains))) {
+          continue;
+        }
+        saveParty(
+          name: name,
+          partyType: defaultType,
+          phone: c.primaryPhone,
+          secondaryPhones: c.secondaryPhones,
+          email: c.email,
+          address: c.address,
+          city: c.city,
+          notes: c.notes,
+        );
+        phones.addAll(keys);
+        names.add(name.toLowerCase());
+        imported++;
+      }
+      if (imported > 0) {
+        recordAuditEvent(
+          eventType: 'CONTACTS_IMPORTED',
+          summary: 'Imported $imported ${imported == 1 ? 'party' : 'parties'} from contacts',
+        );
+      }
+      return (imported: imported, skipped: contacts.length - imported);
+    });
   }
 }
 

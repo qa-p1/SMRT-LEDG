@@ -7,6 +7,7 @@ import 'package:smrt_ledger/core/database/ledger_database.dart';
 import 'package:smrt_ledger/core/database/phase2_khata_ops.dart';
 import 'package:smrt_ledger/core/models/money.dart';
 import 'package:smrt_ledger/core/models/vault_entities.dart';
+import 'package:smrt_ledger/core/services/vcf_contact_parser.dart';
 import 'package:smrt_ledger/core/state/ledger_controller.dart';
 import 'package:smrt_ledger/core/storage/sqlite_engine.dart';
 import 'package:smrt_ledger/main.dart';
@@ -369,20 +370,17 @@ void main() {
                   ),
                 ],
               ),
-          'interest': () => ctrl.postOverdueInterestEntry(
-                partyId: party,
-                calculation: ctrl.calculateOverdueInterest(
-                  principal: const Money.rupees(1000),
-                  overdueDays: 60,
-                  annualRateBps: const RateBps(1800),
-                ),
+          'interest': () => ctrl.postPartyInterest(
+                ctrl.calculatePartyInterest(
+                  party,
+                  annualRate: const RateBps(1800),
+                  asOf: DateTime.now().add(const Duration(days: 200)),
+                )!,
               ),
           'write off': () =>
               ctrl.postBadDebtWriteOff(partyId: party, amount: const Money.rupees(1)),
           'follow up': () => ctrl.addPartyFollowup(partyId: party, logType: 'call', note: 'x'),
-          'import contacts': () => ctrl.importPartiesFromVcfString(
-                'BEGIN:VCARD\nVERSION:3.0\nFN:Asha\nTEL:9876543210\nEND:VCARD',
-              ),
+          'import contacts': () => ctrl.importContacts(const [ParsedContact(name: 'Asha')]),
           'add entry': () => ctrl.addLedgerEntry(
                 voucherType: VoucherType.youGave,
                 partyId: party,
