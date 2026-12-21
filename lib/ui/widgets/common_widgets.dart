@@ -1,0 +1,641 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../core/models/report_models.dart';
+import '../../core/utils/indian_currency.dart';
+import '../theme/app_theme.dart';
+
+/// Clean hairline-bordered surface container without clutter or over-nesting.
+class SmrtSurface extends StatelessWidget {
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final Color? color;
+  final BorderRadius? borderRadius;
+  final VoidCallback? onTap;
+
+  const SmrtSurface({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(16),
+    this.color,
+    this.borderRadius,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final radius = borderRadius ?? BorderRadius.circular(14);
+    final box = Container(
+      decoration: BoxDecoration(
+        color: color ?? c.surface,
+        borderRadius: radius,
+        border: Border.all(color: c.border, width: 1),
+      ),
+      child: Padding(padding: padding, child: child),
+    );
+
+    if (onTap == null) return box;
+    return Material(
+      color: Colors.transparent,
+      borderRadius: radius,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: radius,
+        child: box,
+      ),
+    );
+  }
+}
+
+/// Executive KPI Metric Card with crisp tabular currency figures.
+class MetricCard extends StatelessWidget {
+  final String label;
+  final String value;
+  final String? subtitle;
+  final IconData icon;
+  final Color? accentColor;
+  final Color? accentSoft;
+  final VoidCallback? onTap;
+
+  const MetricCard({
+    super.key,
+    required this.label,
+    required this.value,
+    this.subtitle,
+    required this.icon,
+    this.accentColor,
+    this.accentSoft,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final accent = accentColor ?? c.brand;
+    final soft = accentSoft ?? c.brandSoft;
+
+    return SmrtSurface(
+      onTap: onTap,
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: soft,
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Icon(icon, size: 17, color: accent),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  label,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: c.inkSecondary,
+                      ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              style: SmrtTheme.numeric(
+                size: 22,
+                weight: FontWeight.w700,
+                color: accentColor ?? c.inkPrimary,
+                letterSpacing: -0.6,
+              ),
+            ),
+          ),
+          if (subtitle != null && subtitle!.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              subtitle!,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontSize: 11.5,
+                    color: c.inkMuted,
+                  ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Interactive GST ON / OFF status badge.
+class GstModePill extends StatelessWidget {
+  final bool enabled;
+  final VoidCallback? onTap;
+
+  const GstModePill({super.key, required this.enabled, this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final fg = enabled ? c.credit : c.inkSecondary;
+    final bg = enabled ? c.creditSoft : c.surfaceSubtle;
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(20),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: enabled ? c.credit.withValues(alpha: 0.35) : c.border,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(
+                color: enabled ? c.credit : c.inkMuted,
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              enabled ? 'GST ON' : 'GST OFF',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: fg,
+                letterSpacing: 0.3,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact pill for Receivable / Payable / Settled / Voucher tags.
+class StatusTag extends StatelessWidget {
+  final String label;
+  final Color fg;
+  final Color bg;
+  final IconData? icon;
+
+  const StatusTag({
+    super.key,
+    required this.label,
+    required this.fg,
+    required this.bg,
+    this.icon,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 11, color: fg),
+            const SizedBox(width: 4),
+          ],
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: fg,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Crisp Party Avatar with editorial warm-slate / teal-derived tones.
+class PartyAvatar extends StatelessWidget {
+  final String initials;
+  final String seed;
+  final double size;
+
+  const PartyAvatar({
+    super.key,
+    required this.initials,
+    required this.seed,
+    this.size = 42,
+  });
+
+  static const _palettes = [
+    (Color(0xFF0F3D3E), Color(0xFFE3EFEF)),
+    (Color(0xFF8C5319), Color(0xFFFBF1E4)),
+    (Color(0xFF1F5B48), Color(0xFFE4F4EE)),
+    (Color(0xFF3E4C63), Color(0xFFE9EDF4)),
+    (Color(0xFF7B3B3A), Color(0xFFF9EBEB)),
+    (Color(0xFF4B5636), Color(0xFFEDF2E4)),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final idx = seed.codeUnits.fold(0, (a, b) => a + b) % _palettes.length;
+    final pair = _palettes[idx];
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: isDark ? pair.$1.withValues(alpha: 0.35) : pair.$2,
+        borderRadius: BorderRadius.circular(size * 0.28),
+        border: Border.all(
+          color: pair.$1.withValues(alpha: isDark ? 0.5 : 0.14),
+        ),
+      ),
+      child: Text(
+        initials,
+        style: TextStyle(
+          fontSize: size * 0.36,
+          fontWeight: FontWeight.w700,
+          color: isDark ? Colors.white.withValues(alpha: 0.92) : pair.$1,
+        ),
+      ),
+    );
+  }
+}
+
+/// Brand mark displaying the bundled custom app icon cleanly.
+class SmrtBrandMark extends StatelessWidget {
+  final double size;
+  final double borderRadius;
+
+  const SmrtBrandMark({super.key, this.size = 40, this.borderRadius = 10});
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(borderRadius),
+      child: Image.asset(
+        'assets/images/app_icon.png',
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => Container(
+          width: size,
+          height: size,
+          color: context.colors.brand,
+          child: Icon(
+            LucideIcons.shieldCheck,
+            color: context.colors.brass,
+            size: size * 0.55,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Section Header with optional trailing action.
+class SectionHeader extends StatelessWidget {
+  final String title;
+  final String? subtitle;
+  final Widget? trailing;
+
+  const SectionHeader({
+    super.key,
+    required this.title,
+    this.subtitle,
+    this.trailing,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: Theme.of(context).textTheme.titleMedium),
+              if (subtitle != null)
+                Text(subtitle!, style: Theme.of(context).textTheme.bodySmall),
+            ],
+          ),
+        ),
+        if (trailing != null) trailing!,
+      ],
+    );
+  }
+}
+
+/// Empty state placeholder with clear primary call-to-action.
+class EmptyStateView extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String description;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+
+  const EmptyStateView({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.description,
+    this.actionLabel,
+    this.onAction,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 36),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 56,
+              height: 56,
+              decoration: BoxDecoration(
+                color: c.surfaceSubtle,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Icon(icon, size: 26, color: c.inkSecondary),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              title,
+              style: Theme.of(context).textTheme.titleMedium,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 6),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 340),
+              child: Text(
+                description,
+                style: Theme.of(context).textTheme.bodySmall,
+                textAlign: TextAlign.center,
+              ),
+            ),
+            if (actionLabel != null && onAction != null) ...[
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: onAction,
+                icon: const Icon(LucideIcons.plus, size: 16),
+                label: Text(actionLabel!),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Clean custom-painted 6-month Cashflow Bar Chart (Inflow vs Outflow).
+class CashflowBarChart extends StatelessWidget {
+  final List<MonthlyCashflowPoint> points;
+  final String currencySymbol;
+  final bool indianGrouping;
+
+  const CashflowBarChart({
+    super.key,
+    required this.points,
+    required this.currencySymbol,
+    required this.indianGrouping,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final maxVal = points.fold<double>(
+      1.0,
+      (m, p) => math.max(m, math.max(p.inflow, p.outflow)),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            _legendDot(c.credit, 'Inflow (Got / Cash In)'),
+            const SizedBox(width: 16),
+            _legendDot(c.debit, 'Outflow (Gave / Cash Out)'),
+          ],
+        ),
+        const SizedBox(height: 16),
+        SizedBox(
+          height: 156,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: points.map((p) {
+              final inRatio = (p.inflow / maxVal).clamp(0.0, 1.0);
+              final outRatio = (p.outflow / maxVal).clamp(0.0, 1.0);
+              return Expanded(
+                child: Tooltip(
+                  message:
+                      '${p.monthLabel} ${p.year}\nIn: ${IndianCurrency.format(p.inflow, symbol: currencySymbol, indianGrouping: indianGrouping)}\nOut: ${IndianCurrency.format(p.outflow, symbol: currencySymbol, indianGrouping: indianGrouping)}',
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            _bar(
+                              ratio: inRatio,
+                              color: c.credit,
+                              trackColor: c.surfaceSubtle,
+                            ),
+                            const SizedBox(width: 4),
+                            _bar(
+                              ratio: outRatio,
+                              color: c.debit.withValues(alpha: 0.85),
+                              trackColor: c.surfaceSubtle,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        p.monthLabel,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: c.inkSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _bar({
+    required double ratio,
+    required Color color,
+    required Color trackColor,
+  }) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxH = constraints.maxHeight;
+        final barH = ratio == 0 ? 4.0 : math.max(8.0, maxH * ratio);
+        return Container(
+          width: 12,
+          height: maxH,
+          alignment: Alignment.bottomCenter,
+          decoration: BoxDecoration(
+            color: trackColor.withValues(alpha: 0.45),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 350),
+            curve: Curves.easeOutCubic,
+            width: 12,
+            height: barH,
+            decoration: BoxDecoration(
+              color: ratio == 0 ? trackColor : color,
+              borderRadius: BorderRadius.circular(6),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _legendDot(Color color, String label) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 9,
+          height: 9,
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(3),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(label, style: const TextStyle(fontSize: 12)),
+      ],
+    );
+  }
+}
+
+/// Shows a sleek bottom sheet on Mobile and a refined centered dialog on Tablet/Desktop.
+Future<T?> showSmrtSheet<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  double maxDialogWidth = 560,
+}) {
+  final isWide = MediaQuery.sizeOf(context).width >= 720;
+  if (isWide) {
+    return showDialog<T>(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: ctx.colors.surface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(color: ctx.colors.border),
+        ),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: maxDialogWidth,
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.9,
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(18),
+            child: builder(ctx),
+          ),
+        ),
+      ),
+    );
+  }
+
+  return showModalBottomSheet<T>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: context.colors.surface,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+    ),
+    builder: (ctx) => Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(ctx).height * 0.92,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 10),
+            Container(
+              width: 38,
+              height: 4,
+              decoration: BoxDecoration(
+                color: ctx.colors.borderStrong,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            Flexible(child: builder(ctx)),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+void showSmrtSnack(BuildContext context, String message, {bool isError = false}) {
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: Row(
+          children: [
+            Icon(
+              isError ? LucideIcons.circleAlert : LucideIcons.circleCheck,
+              size: 17,
+              color: isError ? const Color(0xFFF87171) : const Color(0xFF34D399),
+            ),
+            const SizedBox(width: 10),
+            Expanded(child: Text(message)),
+          ],
+        ),
+      ),
+    );
+}

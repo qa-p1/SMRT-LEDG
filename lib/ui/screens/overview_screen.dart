@@ -1,0 +1,874 @@
+import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../core/constants/accounting_constants.dart';
+import '../../core/models/ledger_entry.dart';
+import '../../core/models/party.dart';
+import '../../core/state/ledger_controller.dart';
+import '../../core/utils/date_helpers.dart';
+import '../../core/utils/indian_currency.dart';
+import '../sheets/entry_detail_sheet.dart';
+import '../sheets/invoice_builder_sheet.dart';
+import '../sheets/party_form_sheet.dart';
+import '../sheets/quick_entry_sheet.dart';
+import '../sheets/vault_security_sheets.dart';
+import '../theme/app_theme.dart';
+import '../widgets/common_widgets.dart';
+
+class OverviewScreen extends StatelessWidget {
+  final void Function(int tabIndex) onSwitchTab;
+  final void Function(String partyId) onOpenParty;
+
+  const OverviewScreen({
+    super.key,
+    required this.onSwitchTab,
+    required this.onOpenParty,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final ctrl = LedgerScope.of(context);
+    final c = context.colors;
+    final stats = ctrl.dashboardStats;
+    final profile = ctrl.profile;
+    final isWide = MediaQuery.sizeOf(context).width >= 960;
+
+    String fmt(double v) => IndianCurrency.format(
+          v,
+          symbol: profile.currencySymbol,
+          indianGrouping: profile.indianNumbering,
+        );
+
+    if (stats == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(
+        context.isMobile ? 16 : 28,
+        context.isMobile ? 12 : 24,
+        context.isMobile ? 16 : 28,
+        96,
+      ),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1240),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Greeting & Quick Action Strip
+              _buildHeroBar(context, ctrl),
+              const SizedBox(height: 18),
+
+              // 4 Executive KPI Cards (Responsive 2x2 on mobile, 4-across on desktop)
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final cols = constraints.maxWidth >= 820 ? 4 : 2;
+                  const gap = 12.0;
+                  final tileW = (constraints.maxWidth - gap * (cols - 1)) / cols;
+                  return Wrap(
+                    spacing: gap,
+                    runSpacing: gap,
+                    children: [
+                      SizedBox(
+                        width: tileW,
+                        child: MetricCard(
+                          label: 'To Collect (Receivable)',
+                          value: fmt(stats.totalReceivable),
+                          subtitle:
+                              'From ${stats.receivablePartyCount} ${stats.receivablePartyCount == 1 ? "party" : "parties"}',
+                          icon: LucideIcons.arrowDownLeft,
+                          accentColor: c.credit,
+                          accentSoft: c.creditSoft,
+                          onTap: () => onSwitchTab(1),
+                        ),
+                      ),
+                      SizedBox(
+                        width: tileW,
+                        child: MetricCard(
+                          label: 'To Pay (Payable)',
+                          value: fmt(stats.totalPayable),
+                          subtitle:
+                              'To ${stats.payablePartyCount} ${stats.payablePartyCount == 1 ? "party" : "parties"}',
+                          icon: LucideIcons.arrowUpRight,
+                          accentColor: c.debit,
+                          accentSoft: c.debitSoft,
+                          onTap: () => onSwitchTab(1),
+                        ),
+                      ),
+                      SizedBox(
+                        width: tileW,
+                        child: MetricCard(
+                          label: 'Cash & Bank Balance',
+                          value: fmt(stats.totalCashAndBank),
+                          subtitle: '${ctrl.accounts.length} active accounts',
+                          icon: LucideIcons.landmark,
+                          accentColor: c.brand,
+                          accentSoft: c.brandSoft,
+                          onTap: () => onSwitchTab(2),
+                        ),
+                      ),
+                      SizedBox(
+                        width: tileW,
+                        child: MetricCard(
+                          label: 'Net Party Position',
+                          value: fmt(stats.netPosition.abs()),
+                          subtitle: stats.netPosition >= 0
+                              ? 'Net Receivable · FY ${profile.financialYear}'
+                              : 'Net Payable · FY ${profile.financialYear}',
+                          icon: LucideIcons.scale,
+                          accentColor:
+                              stats.netPosition >= 0 ? c.credit : c.debit,
+                          accentSoft: stats.netPosition >= 0
+                              ? c.creditSoft
+                              : c.debitSoft,
+                          onTap: () => onSwitchTab(3),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+              const SizedBox(height: 18),
+
+              // Quick Action Buttons Bar
+              _buildQuickActions(context, ctrl),
+              const SizedBox(height: 22),
+
+              // Main Two-Column Section on Desktop / Stacked on Mobile
+              if (isWide)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      flex: 6,
+                      child: Column(
+                        children: [
+                          _buildCashflowCard(context, ctrl, stats, fmt),
+                          const SizedBox(height: 16),
+                          _buildRecentActivityCard(context, ctrl, fmt),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 18),
+                    Expanded(
+                      flex: 4,
+                      child: Column(
+                        children: [
+                          if (ctrl.gstEnabled) ...[
+                            _buildGstSnapshotCard(context, stats, fmt),
+                            const SizedBox(height: 16),
+                          ],
+                          _buildOverdueRemindersCard(context, stats.overdueParties, fmt),
+                          const SizedBox(height: 16),
+                          _buildAccountsSnapshot(context, ctrl, fmt),
+                        ],
+                      ),
+                    ),
+                  ],
+                )
+              else ...[
+                if (ctrl.gstEnabled) ...[
+                  _buildGstSnapshotCard(context, stats, fmt),
+                  const SizedBox(height: 14),
+                ],
+                if (stats.overdueParties.isNotEmpty) ...[
+                  _buildOverdueRemindersCard(context, stats.overdueParties, fmt),
+                  const SizedBox(height: 14),
+                ],
+                _buildCashflowCard(context, ctrl, stats, fmt),
+                const SizedBox(height: 14),
+                _buildAccountsSnapshot(context, ctrl, fmt),
+                const SizedBox(height: 14),
+                _buildRecentActivityCard(context, ctrl, fmt),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeroBar(BuildContext context, LedgerController ctrl) {
+    final c = context.colors;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                ctrl.profile.businessName,
+                style: Theme.of(context).textTheme.headlineMedium,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 2),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(LucideIcons.shieldCheck, size: 13.5, color: c.credit),
+                      const SizedBox(width: 4),
+                      Text(
+                        ctrl.activeVaultRef?.fileName ?? 'Encrypted Vault',
+                        style: SmrtTheme.mono(size: 11.5, color: c.inkSecondary),
+                      ),
+                    ],
+                  ),
+                  Text('·', style: TextStyle(color: c.inkMuted)),
+                  Text(
+                    'FY ${ctrl.profile.financialYear}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  if (ctrl.gstEnabled && ctrl.profile.gstin.isNotEmpty) ...[
+                    Text('·', style: TextStyle(color: c.inkMuted)),
+                    Text(
+                      'GSTIN ${ctrl.profile.gstin}',
+                      style: SmrtTheme.mono(size: 11, color: c.inkSecondary),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
+        ),
+        if (!context.isMobile)
+          Row(
+            children: [
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final msg = await ctrl.exportEncryptedVaultCopy();
+                  if (context.mounted) showSmrtSnack(context, msg);
+                },
+                icon: const Icon(LucideIcons.download, size: 15),
+                label: const Text('Backup .smrtledg'),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.icon(
+                onPressed: () => showSmrtSheet(
+                  context: context,
+                  maxDialogWidth: 680,
+                  builder: (_) => const InvoiceBuilderSheet(),
+                ),
+                icon: const Icon(LucideIcons.receiptText, size: 16),
+                label: Text(ctrl.gstEnabled ? 'New GST Bill' : 'New Bill'),
+              ),
+            ],
+          ),
+      ],
+    );
+  }
+
+  Widget _buildQuickActions(BuildContext context, LedgerController ctrl) {
+    final c = context.colors;
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          _quickBtn(
+            context,
+            label: 'You Gave (Dr)',
+            icon: LucideIcons.arrowUpRight,
+            fg: c.debit,
+            bg: c.debitSoft,
+            onTap: () => showSmrtSheet(
+              context: context,
+              builder: (_) => const QuickEntrySheet(
+                initialType: VoucherType.youGave,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          _quickBtn(
+            context,
+            label: 'You Got (Cr)',
+            icon: LucideIcons.arrowDownLeft,
+            fg: c.credit,
+            bg: c.creditSoft,
+            onTap: () => showSmrtSheet(
+              context: context,
+              builder: (_) => const QuickEntrySheet(
+                initialType: VoucherType.youGot,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          _quickBtn(
+            context,
+            label: ctrl.gstEnabled ? 'GST Invoice' : 'Sale Bill',
+            icon: LucideIcons.filePlus,
+            fg: c.brand,
+            bg: c.brandSoft,
+            onTap: () => showSmrtSheet(
+              context: context,
+              maxDialogWidth: 680,
+              builder: (_) => const InvoiceBuilderSheet(
+                initialType: VoucherType.saleInvoice,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          _quickBtn(
+            context,
+            label: 'Purchase Bill',
+            icon: LucideIcons.shoppingBag,
+            fg: c.brass,
+            bg: c.brassSoft,
+            onTap: () => showSmrtSheet(
+              context: context,
+              maxDialogWidth: 680,
+              builder: (_) => const InvoiceBuilderSheet(
+                initialType: VoucherType.purchaseBill,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          _quickBtn(
+            context,
+            label: 'Add Party',
+            icon: LucideIcons.userPlus,
+            fg: c.inkPrimary,
+            bg: c.surface,
+            bordered: true,
+            onTap: () => showSmrtSheet(
+              context: context,
+              builder: (_) => const PartyFormSheet(),
+            ),
+          ),
+          const SizedBox(width: 8),
+          _quickBtn(
+            context,
+            label: 'Cash Out / Expense',
+            icon: LucideIcons.wallet,
+            fg: c.inkPrimary,
+            bg: c.surface,
+            bordered: true,
+            onTap: () => showSmrtSheet(
+              context: context,
+              builder: (_) => const QuickEntrySheet(
+                initialType: VoucherType.cashOut,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _quickBtn(
+    BuildContext context, {
+    required String label,
+    required IconData icon,
+    required Color fg,
+    required Color bg,
+    bool bordered = false,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: bg,
+      borderRadius: BorderRadius.circular(11),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(11),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(
+              color: bordered
+                  ? context.colors.border
+                  : fg.withValues(alpha: 0.22),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 15, color: fg),
+              const SizedBox(width: 7),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: fg,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCashflowCard(
+    BuildContext context,
+    LedgerController ctrl,
+    dynamic stats,
+    String Function(double) fmt,
+  ) {
+    final c = context.colors;
+    return SmrtSurface(
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SectionHeader(
+            title: '6-Month Cashflow Trend',
+            subtitle:
+                'This month: In ${fmt(stats.monthInflow)} · Out ${fmt(stats.monthOutflow)}',
+            trailing: TextButton(
+              onPressed: () => onSwitchTab(3),
+              child: const Text('Full Reports'),
+            ),
+          ),
+          const SizedBox(height: 14),
+          CashflowBarChart(
+            points: stats.cashflowHistory,
+            currencySymbol: ctrl.profile.currencySymbol,
+            indianGrouping: ctrl.profile.indianNumbering,
+          ),
+          const SizedBox(height: 14),
+          Divider(color: c.border),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _miniStat(
+                  context,
+                  'This Month Sales',
+                  fmt(stats.monthSales),
+                  c.credit,
+                ),
+              ),
+              Expanded(
+                child: _miniStat(
+                  context,
+                  'This Month Purchases',
+                  fmt(stats.monthPurchases),
+                  c.debit,
+                ),
+              ),
+              Expanded(
+                child: _miniStat(
+                  context,
+                  'Monthly Net Cash',
+                  fmt(stats.netMonthCashflow),
+                  stats.netMonthCashflow >= 0 ? c.brand : c.debit,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _miniStat(
+    BuildContext context,
+    String label,
+    String value,
+    Color color,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: Theme.of(context).textTheme.bodySmall),
+        const SizedBox(height: 2),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(value, style: SmrtTheme.numeric(size: 15, color: color)),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildGstSnapshotCard(
+    BuildContext context,
+    dynamic stats,
+    String Function(double) fmt,
+  ) {
+    final c = context.colors;
+    final netGst = stats.netGstPayable as double;
+    return SmrtSurface(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SectionHeader(
+            title: 'Monthly GST Summary',
+            trailing: TextButton(
+              onPressed: () => onSwitchTab(3),
+              child: const Text('GSTR View'),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Output GST', style: Theme.of(context).textTheme.bodySmall),
+                    const SizedBox(height: 2),
+                    Text(
+                      fmt(stats.outputGstThisMonth),
+                      style: SmrtTheme.numeric(size: 16, color: c.inkPrimary),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Input ITC', style: Theme.of(context).textTheme.bodySmall),
+                    const SizedBox(height: 2),
+                    Text(
+                      fmt(stats.inputGstThisMonth),
+                      style: SmrtTheme.numeric(size: 16, color: c.credit),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      netGst >= 0 ? 'Net Payable' : 'ITC Surplus',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      fmt(netGst.abs()),
+                      style: SmrtTheme.numeric(
+                        size: 16,
+                        color: netGst >= 0 ? c.warning : c.credit,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOverdueRemindersCard(
+    BuildContext context,
+    List<PartySummary> overdue,
+    String Function(double) fmt,
+  ) {
+    final c = context.colors;
+    return SmrtSurface(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SectionHeader(
+            title: 'Payment Reminders (${overdue.length})',
+            subtitle: 'Overdue bills or parties near credit limit',
+          ),
+          const SizedBox(height: 10),
+          if (overdue.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Row(
+                children: [
+                  Icon(LucideIcons.circleCheck, size: 17, color: c.credit),
+                  const SizedBox(width: 8),
+                  Text(
+                    'All party dues are on schedule.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            )
+          else
+            ...overdue.map((s) {
+              final days = DateHelpers.daysOverdue(s.earliestOverdueDate);
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Row(
+                  children: [
+                    PartyAvatar(
+                      initials: s.party.initials,
+                      seed: s.party.id,
+                      size: 36,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: InkWell(
+                        onTap: () => onOpenParty(s.party.id),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              s.party.name,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodyMedium
+                                  ?.copyWith(fontWeight: FontWeight.w600),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            Text(
+                              days > 0
+                                  ? 'Overdue by $days days'
+                                  : 'Credit limit exceeded',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: c.warning,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          fmt(s.netBalance),
+                          style: SmrtTheme.numeric(size: 13.5, color: c.credit),
+                        ),
+                        InkWell(
+                          onTap: () => showSmrtSheet(
+                            context: context,
+                            builder: (_) =>
+                                PaymentReminderSheet(partySummary: s),
+                          ),
+                          child: Text(
+                            'Remind →',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: c.brand,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAccountsSnapshot(
+    BuildContext context,
+    LedgerController ctrl,
+    String Function(double) fmt,
+  ) {
+    final c = context.colors;
+    return SmrtSurface(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SectionHeader(
+            title: 'Cash & Bank Accounts',
+            trailing: TextButton(
+              onPressed: () => onSwitchTab(2),
+              child: const Text('Cashbook'),
+            ),
+          ),
+          const SizedBox(height: 8),
+          ...ctrl.accounts.map(
+            (a) => Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                children: [
+                  Container(
+                    width: 32,
+                    height: 32,
+                    decoration: BoxDecoration(
+                      color: c.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(
+                      a.accountType == AccountType.cash
+                          ? LucideIcons.banknote
+                          : a.accountType == AccountType.upi
+                              ? LucideIcons.smartphone
+                              : LucideIcons.landmark,
+                      size: 15,
+                      color: c.brand,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(a.name,
+                            style: const TextStyle(fontWeight: FontWeight.w600)),
+                        Text(a.accountType.label,
+                            style: Theme.of(context).textTheme.bodySmall),
+                      ],
+                    ),
+                  ),
+                  Text(
+                    fmt(a.currentBalance),
+                    style: SmrtTheme.numeric(
+                      size: 14.5,
+                      color: a.currentBalance >= 0 ? c.inkPrimary : c.debit,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRecentActivityCard(
+    BuildContext context,
+    LedgerController ctrl,
+    String Function(double) fmt,
+  ) {
+    final c = context.colors;
+    final entries = ctrl.recentEntries.take(8).toList();
+
+    return SmrtSurface(
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SectionHeader(
+            title: 'Recent Ledger Activity',
+            subtitle: 'Latest vouchers across all parties & accounts',
+            trailing: TextButton(
+              onPressed: () => onSwitchTab(3),
+              child: const Text('View Daybook'),
+            ),
+          ),
+          const SizedBox(height: 10),
+          if (entries.isEmpty)
+            EmptyStateView(
+              icon: LucideIcons.bookOpen,
+              title: 'No ledger entries yet',
+              description:
+                  'Record your first You Gave / You Got entry or create a Sale Bill.',
+              actionLabel: 'Add First Entry',
+              onAction: () => showSmrtSheet(
+                context: context,
+                builder: (_) => const QuickEntrySheet(),
+              ),
+            )
+          else
+            ...entries.map((e) => _entryRow(context, e, c, fmt)),
+        ],
+      ),
+    );
+  }
+
+  Widget _entryRow(
+    BuildContext context,
+    LedgerEntry e,
+    SmrtColors c,
+    String Function(double) fmt,
+  ) {
+    final isDr = e.isDebit;
+    final color = e.voucherType == VoucherType.contra
+        ? c.brand
+        : (isDr ? c.debit : c.credit);
+    final bg = e.voucherType == VoucherType.contra
+        ? c.brandSoft
+        : (isDr ? c.debitSoft : c.creditSoft);
+
+    return InkWell(
+      onTap: () => showSmrtSheet(
+        context: context,
+        builder: (_) => EntryDetailSheet(entry: e),
+      ),
+      borderRadius: BorderRadius.circular(10),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
+        child: Row(
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(
+                e.voucherType == VoucherType.contra
+                    ? LucideIcons.arrowLeftRight
+                    : e.voucherType.isInvoice
+                        ? LucideIcons.fileText
+                        : (isDr
+                            ? LucideIcons.arrowUpRight
+                            : LucideIcons.arrowDownLeft),
+                size: 16,
+                color: color,
+              ),
+            ),
+            const SizedBox(width: 11),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    e.partyName?.isNotEmpty == true
+                        ? e.partyName!
+                        : (e.narration.isNotEmpty
+                            ? e.narration
+                            : e.voucherType.label),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13.5,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${e.voucherType.label} · ${e.voucherNo} · ${DateHelpers.relativeLabel(e.entryDate)}',
+                    style: Theme.of(context)
+                        .textTheme
+                        .bodySmall
+                        ?.copyWith(fontSize: 11.5),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  '${isDr ? "-" : "+"}${fmt(e.amount)}',
+                  style: SmrtTheme.numeric(size: 14, color: color),
+                ),
+                Text(
+                  e.paymentMode.label,
+                  style: TextStyle(fontSize: 11, color: c.inkMuted),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

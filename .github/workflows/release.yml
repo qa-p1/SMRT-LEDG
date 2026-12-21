@@ -1,0 +1,154 @@
+name: Build & Draft Release (iOS IPA, Android APK, Desktop & Web)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.0)'
+        required: true
+        default: 'v0.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Analyze & Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+
+  build-ios-ipa:
+    name: Build Unsigned iOS IPA
+    needs: test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Install dependencies
+        run: flutter pub get
+      - name: Build iOS Release (unsigned arm64)
+        run: flutter build ios --release --no-codesign
+      - name: Package unsigned .ipa for sideloading / testing
+        run: |
+          mkdir -p build/ios/ipa/Payload
+          cp -r build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
+          cd build/ios/ipa
+          zip -r -9 SMRT-Ledger-v0.1.0-unsigned.ipa Payload
+          ls -lh SMRT-Ledger-v0.1.0-unsigned.ipa
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: smrt-ledger-ios-ipa
+          path: build/ios/ipa/SMRT-Ledger-v0.1.0-unsigned.ipa
+
+  build-android-apk:
+    name: Build Android Release APK
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build apk --release
+      - name: Rename release APK
+        run: cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/SMRT-Ledger-v0.1.0-Android.apk
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: smrt-ledger-android-apk
+          path: build/app/outputs/flutter-apk/SMRT-Ledger-v0.1.0-Android.apk
+
+  build-macos:
+    name: Build macOS App
+    needs: test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build macos --release
+      - name: Zip macOS App
+        run: |
+          cd build/macos/Build/Products/Release
+          APP_BUNDLE=$(ls -d *.app | head -n 1)
+          zip -r -9 SMRT-Ledger-v0.1.0-macOS.zip "$APP_BUNDLE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smrt-ledger-macos
+          path: build/macos/Build/Products/Release/SMRT-Ledger-v0.1.0-macOS.zip
+
+  publish-draft-release:
+    name: Publish Draft GitHub Release
+    needs: [build-ios-ipa, build-android-apk, build-macos]
+    if: ${{ always() && needs.build-ios-ipa.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+      - name: List release assets
+        run: ls -lh release-artifacts/
+      - name: Create or update Draft Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then
+            TAG="v0.1.0"
+          fi
+          NOTES=$(cat <<'EOF'
+          ## SMRT Ledger v0.1.0 (Draft)
+
+          Cross-platform, offline-first encrypted accounting & Indian business party khata backed by a single carryable **`.smrtledg`** SQLite vault.
+
+          ### Highlights
+          - **Encrypted Single-File Vault (`.smrtledg`)**: Real SQLite 3 database wrapped in `SMRTLEDG v1` (`PBKDF2-HMAC-SHA256` + `AES-256-GCM` + GZip + header AAD). Zero plaintext SQLite ever touches disk.
+          - **Carryable Across All Devices**: Share your `.smrtledg` file via AirDrop, iCloud Files, WhatsApp, Drive, or USB and unlock on iOS, Android, macOS, Windows, Linux, or Web.
+          - **Complete Indian Business Khata & Accounting**:
+            - Parties directory (Customers, Suppliers, Dual) with running balance statements, credit limit tracking, overdue alerts, and 1-tap **YOU GAVE (Dr)** / **YOU GOT (Cr)** entries.
+            - **Instant GST ON / OFF Toggle**: Full CGST + SGST (Intra-State) & IGST (Inter-State) multi-item tax invoices, HSN/SAC codes, GSTIN validation, B2B/B2C GSTR-1 & ITC summaries — or turn GST OFF for clean simple Khatabook mode.
+            - Multi-account **Cashbook & Bank Register** (Cash, Bank, UPI + Contra transfers).
+            - **Financial Reports**: Daybook, Aging & Outstanding (0–30 / 31–60 / 60+d), Profit & Loss, Trial Balance, and GST Summary.
+            - **PDF & CSV Exports** + **English/Hinglish WhatsApp/UPI Payment Reminders**.
+          - **Try Instantly**: Tap *Try Sample Indian Business Vault* on the lock screen (password: `demo1234`).
+
+          ### Testing the iOS `.ipa`
+          `SMRT-Ledger-v0.1.0-unsigned.ipa` is an unsigned release build ready to sideload onto iPhone/iPad via **AltStore**, **SideStore**, **Sideloadly**, **TrollStore**, or **Xcode**.
+          EOF
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-artifacts/* --clobber
+          else
+            gh release create "$TAG" release-artifacts/* \
+              --draft \
+              --target "${{ github.sha }}" \
+              --title "SMRT Ledger $TAG (Draft)" \
+              --notes "$NOTES"
+          fi
