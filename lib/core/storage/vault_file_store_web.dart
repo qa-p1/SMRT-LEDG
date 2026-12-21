@@ -8,8 +8,10 @@ import '../constants/accounting_constants.dart';
 import '../crypto/smrt_vault_codec.dart';
 import 'vault_file_store.dart';
 
-const String _webVaultIndexKey = 'smrt_web_vault_index_v1';
+const String _webVaultIndexKey = 'smrt_web_vault_index_v2';
 const String _webVaultDataPrefix = 'smrt_web_vault_blob_';
+
+String currentDeviceName() => 'Web Browser';
 
 String _sanitizeFileName(String raw) {
   final cleaned = raw
@@ -36,21 +38,28 @@ Future<void> _saveIndex(List<Map<String, dynamic>> index) async {
   await prefs.setString(_webVaultIndexKey, jsonEncode(index));
 }
 
+Future<void> rememberRecentVault(VaultFileRef ref) async {
+  final index = await _loadIndex();
+  final idx = index.indexWhere((m) => m['id'] == ref.id);
+  final entry = ref.toRecentJson();
+  if (idx >= 0) {
+    index[idx] = entry;
+  } else {
+    index.add(entry);
+  }
+  await _saveIndex(index);
+}
+
+Future<void> forgetRecentVault(String vaultId) async {
+  final index = await _loadIndex();
+  index.removeWhere((m) => m['id'] == vaultId);
+  await _saveIndex(index);
+}
+
 Future<List<VaultFileRef>> listLocalVaults() async {
   final index = await _loadIndex();
-  final result = index.map((m) {
-    return VaultFileRef(
-      id: m['id'] as String,
-      fileName: m['fileName'] as String,
-      displayName: m['displayName'] as String,
-      locationHint: 'Browser Encrypted Storage',
-      sizeBytes: (m['sizeBytes'] as num?)?.toInt() ?? 0,
-      lastModified: DateTime.tryParse(m['lastModified'] as String? ?? '') ??
-          DateTime.now(),
-      encryptionLabel: m['encryptionLabel'] as String?,
-    );
-  }).toList();
-  result.sort((a, b) => b.lastModified.compareTo(a.lastModified));
+  final result = index.map(VaultFileRef.fromRecentJson).toList()
+    ..sort((a, b) => b.lastModified.compareTo(a.lastModified));
   return result;
 }
 
@@ -58,9 +67,9 @@ Future<VaultFileRef> createVaultFile({
   required String baseName,
   required String displayName,
   required Uint8List encryptedBytes,
+  bool isSampleDemo = false,
 }) async {
   final prefs = await SharedPreferences.getInstance();
-  final index = await _loadIndex();
   final safeBase = _sanitizeFileName(baseName);
   final id = '${safeBase}_${DateTime.now().millisecondsSinceEpoch}';
   final fileName = '$safeBase.$kVaultFileExtension';
@@ -70,26 +79,20 @@ Future<VaultFileRef> createVaultFile({
   } catch (_) {}
 
   await prefs.setString('$_webVaultDataPrefix$id', base64Encode(encryptedBytes));
-  final now = DateTime.now();
-  index.add({
-    'id': id,
-    'fileName': fileName,
-    'displayName': displayName,
-    'sizeBytes': encryptedBytes.length,
-    'lastModified': now.toIso8601String(),
-    'encryptionLabel': encLabel,
-  });
-  await _saveIndex(index);
-
-  return VaultFileRef(
+  final ref = VaultFileRef(
     id: id,
     fileName: fileName,
     displayName: displayName,
     locationHint: 'Browser Encrypted Storage',
     sizeBytes: encryptedBytes.length,
-    lastModified: now,
+    lastModified: DateTime.now(),
     encryptionLabel: encLabel,
+    canWriteOriginal: false, // On web, remind user to download updated .smrtledg (§3.4)
+    isExternalOriginal: false,
+    isSampleDemo: isSampleDemo,
   );
+  await rememberRecentVault(ref);
+  return ref;
 }
 
 Future<Uint8List> readVaultBytes(VaultFileRef ref) async {
@@ -105,35 +108,41 @@ Future<VaultFileRef> writeVaultBytes(
   VaultFileRef ref,
   Uint8List encryptedBytes, {
   String? updatedDisplayName,
+  int? expectedSizeBytes,
+  DateTime? expectedLastModified,
+  bool forceOverwrite = false,
 }) async {
   final prefs = await SharedPreferences.getInstance();
   await prefs.setString(
     '$_webVaultDataPrefix${ref.id}',
     base64Encode(encryptedBytes),
   );
-  final now = DateTime.now();
-  final index = await _loadIndex();
-  for (final item in index) {
-    if (item['id'] == ref.id) {
-      item['displayName'] = updatedDisplayName ?? ref.displayName;
-      item['sizeBytes'] = encryptedBytes.length;
-      item['lastModified'] = now.toIso8601String();
-    }
-  }
-  await _saveIndex(index);
-  return ref.copyWith(
+  final updated = ref.copyWith(
     displayName: updatedDisplayName ?? ref.displayName,
     sizeBytes: encryptedBytes.length,
-    lastModified: now,
+    lastModified: DateTime.now(),
   );
+  await rememberRecentVault(updated);
+  return updated;
 }
+
+Future<String> saveV1Backup(VaultFileRef ref, Uint8List originalV1Bytes) async {
+  await exportOrShareBytes(
+    fileName: '${ref.fileName}.v1.bak',
+    bytes: originalV1Bytes,
+    mimeType: 'application/octet-stream',
+  );
+  return '${ref.fileName}.v1.bak';
+}
+
+Future<VaultLockMarker?> readLockMarker(VaultFileRef ref) async => null;
+Future<void> writeLockMarker(VaultFileRef ref, VaultLockMarker marker) async {}
+Future<void> removeLockMarker(VaultFileRef ref) async {}
 
 Future<void> deleteLocalVault(VaultFileRef ref) async {
   final prefs = await SharedPreferences.getInstance();
   await prefs.remove('$_webVaultDataPrefix${ref.id}');
-  final index = await _loadIndex();
-  index.removeWhere((m) => m['id'] == ref.id);
-  await _saveIndex(index);
+  await forgetRecentVault(ref.id);
 }
 
 Future<PickedVaultFile?> pickExternalVaultFile() async {
@@ -146,6 +155,8 @@ Future<PickedVaultFile?> pickExternalVaultFile() async {
   return PickedVaultFile(
     fileName: picked.name,
     bytes: bytes,
+    canWriteOriginal: false,
+    lastModified: DateTime.now(),
   );
 }
 
@@ -157,11 +168,14 @@ Future<VaultFileRef> registerOrImportExternalVault({
     RegExp(r'\.smrtledg$', caseSensitive: false),
     '',
   );
-  return createVaultFile(
+  final ref = await createVaultFile(
     baseName: base.isEmpty ? displayName : base,
     displayName: displayName,
     encryptedBytes: picked.bytes,
   );
+  final external = ref.copyWith(isExternalOriginal: true, canWriteOriginal: false);
+  await rememberRecentVault(external);
+  return external;
 }
 
 Future<String> exportOrShareBytes({

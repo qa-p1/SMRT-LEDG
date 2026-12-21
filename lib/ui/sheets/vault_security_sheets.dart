@@ -5,15 +5,21 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../core/constants/accounting_constants.dart';
 import '../../core/constants/indian_states.dart';
+import '../../core/models/money.dart';
 import '../../core/models/party.dart';
 import '../../core/models/payment_account.dart';
 import '../../core/services/reminder_service.dart';
 import '../../core/state/ledger_controller.dart';
+import '../../core/utils/date_helpers.dart';
 import '../../core/utils/indian_currency.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 
-/// Sheet for creating a brand new encrypted `.smrtledg` vault.
+/// New Vault Wizard (§3.5, §4 Phase 2, §4 Phase 6):
+/// - No hardcoded default state (`_stateCode` starts empty unless auto-filled from GSTIN or chosen!)
+/// - Configurable FY Start Month (April default), Business Type, Bank/UPI/Udyam
+/// - Mandatory password-loss acknowledgment checkbox
+/// - Displays generated 24-word Recovery Key upon vault creation
 class CreateVaultSheet extends StatefulWidget {
   const CreateVaultSheet({super.key});
 
@@ -26,16 +32,26 @@ class _CreateVaultSheetState extends State<CreateVaultSheet> {
   final _businessCtrl = TextEditingController();
   final _ownerCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
+  final _addressCtrl = TextEditingController();
+  final _cityCtrl = TextEditingController();
   final _gstinCtrl = TextEditingController();
+  final _panCtrl = TextEditingController();
+  final _udyamCtrl = TextEditingController();
   final _upiCtrl = TextEditingController();
+  final _bankNameCtrl = TextEditingController();
+  final _bankAcctCtrl = TextEditingController();
+  final _bankIfscCtrl = TextEditingController();
   final _cashCtrl = TextEditingController(text: '0');
   final _bankCtrl = TextEditingController(text: '0');
   final _passCtrl = TextEditingController();
   final _confirmCtrl = TextEditingController();
 
-  String _stateCode = '27';
+  String? _stateCode; // Intentionally unselected until user picks or enters GSTIN (§3.5)
+  BusinessType _businessType = BusinessType.wholesale;
+  int _fyStartMonth = 4;
   bool _gstEnabled = true;
   bool _obscurePass = true;
+  bool _acknowledgeNoReset = false;
   bool _submitting = false;
 
   @override
@@ -43,8 +59,15 @@ class _CreateVaultSheetState extends State<CreateVaultSheet> {
     _businessCtrl.dispose();
     _ownerCtrl.dispose();
     _phoneCtrl.dispose();
+    _addressCtrl.dispose();
+    _cityCtrl.dispose();
     _gstinCtrl.dispose();
+    _panCtrl.dispose();
+    _udyamCtrl.dispose();
     _upiCtrl.dispose();
+    _bankNameCtrl.dispose();
+    _bankAcctCtrl.dispose();
+    _bankIfscCtrl.dispose();
     _cashCtrl.dispose();
     _bankCtrl.dispose();
     _passCtrl.dispose();
@@ -54,23 +77,45 @@ class _CreateVaultSheetState extends State<CreateVaultSheet> {
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
+    if (_stateCode == null || _stateCode!.isEmpty) {
+      showSmrtSnack(context, 'Please select your business state.', isError: true);
+      return;
+    }
+    if (!_acknowledgeNoReset) {
+      showSmrtSnack(
+        context,
+        'Please confirm that you understand there is no password reset.',
+        isError: true,
+      );
+      return;
+    }
+
     setState(() => _submitting = true);
     try {
       final ctrl = LedgerScope.of(context);
-      await ctrl.createNewVault(
+      final recoveryPhrase = await ctrl.createNewVault(
         businessName: _businessCtrl.text.trim(),
         password: _passCtrl.text,
+        stateCode: _stateCode!,
         ownerName: _ownerCtrl.text.trim(),
         phone: _phoneCtrl.text.trim(),
-        stateCode: _stateCode,
+        address: _addressCtrl.text.trim(),
+        city: _cityCtrl.text.trim(),
         gstin: _gstEnabled ? _gstinCtrl.text.trim().toUpperCase() : '',
+        pan: _panCtrl.text.trim().toUpperCase(),
+        udyamNo: _udyamCtrl.text.trim().toUpperCase(),
         upiId: _upiCtrl.text.trim(),
+        bankName: _bankNameCtrl.text.trim(),
+        bankAccountNo: _bankAcctCtrl.text.trim(),
+        bankIfsc: _bankIfscCtrl.text.trim().toUpperCase(),
+        businessType: _businessType,
         gstEnabled: _gstEnabled,
-        openingCash: double.tryParse(_cashCtrl.text.trim()) ?? 0,
-        openingBank: double.tryParse(_bankCtrl.text.trim()) ?? 0,
+        fyStartMonth: _fyStartMonth,
+        openingCash: Money.tryParse(_cashCtrl.text.trim()) ?? Money.zero,
+        openingBank: Money.tryParse(_bankCtrl.text.trim()) ?? Money.zero,
       );
       if (mounted) {
-        Navigator.of(context).pop(true);
+        Navigator.of(context).pop(recoveryPhrase);
       }
     } catch (e) {
       if (mounted) {
@@ -85,14 +130,9 @@ class _CreateVaultSheetState extends State<CreateVaultSheet> {
   Widget build(BuildContext context) {
     final c = context.colors;
     final strength = IndianCurrency.passwordStrength(_passCtrl.text);
-    final strengthColors = [
-      c.border,
-      c.debit,
-      c.warning,
-      c.brass,
-      c.credit,
-    ];
+    final strengthColors = [c.border, c.debit, c.warning, c.brass, c.credit];
     final strengthLabels = ['Enter password', 'Weak', 'Fair', 'Strong', 'Vault-grade'];
+    final computedFy = DateHelpers.currentFinancialYear(startMonth: _fyStartMonth);
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(22, 18, 22, 24),
@@ -118,10 +158,10 @@ class _CreateVaultSheetState extends State<CreateVaultSheet> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Create Encrypted Vault',
+                      Text('Create Encrypted Vault (v2)',
                           style: Theme.of(context).textTheme.headlineSmall),
                       Text(
-                        'Single portable .$kVaultFileExtension file · AES-256-GCM locked',
+                        'Portable .$kVaultFileExtension · Argon2id + AES-256-GCM · FY $computedFy',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],
@@ -133,7 +173,8 @@ class _CreateVaultSheetState extends State<CreateVaultSheet> {
                 ),
               ],
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 16),
+
             TextFormField(
               controller: _businessCtrl,
               textCapitalization: TextCapitalization.words,
@@ -146,17 +187,48 @@ class _CreateVaultSheetState extends State<CreateVaultSheet> {
                   ? 'Business name is required'
                   : null,
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<BusinessType>(
+                    initialValue: _businessType,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Business Type'),
+                    items: BusinessType.values
+                        .map((b) => DropdownMenuItem(
+                            value: b,
+                            child: Text(b.label, overflow: TextOverflow.ellipsis)))
+                        .toList(),
+                    onChanged: (v) =>
+                        setState(() => _businessType = v ?? BusinessType.wholesale),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: DropdownButtonFormField<int>(
+                    initialValue: _fyStartMonth,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'FY Start Month'),
+                    items: const [
+                      DropdownMenuItem(value: 4, child: Text('April (Indian FY)')),
+                      DropdownMenuItem(value: 1, child: Text('January (Calendar)')),
+                      DropdownMenuItem(value: 7, child: Text('July')),
+                      DropdownMenuItem(value: 10, child: Text('October')),
+                    ],
+                    onChanged: (v) => setState(() => _fyStartMonth = v ?? 4),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
             Row(
               children: [
                 Expanded(
                   child: TextFormField(
                     controller: _ownerCtrl,
                     textCapitalization: TextCapitalization.words,
-                    decoration: const InputDecoration(
-                      labelText: 'Owner Name',
-                      hintText: 'Optional',
-                    ),
+                    decoration: const InputDecoration(labelText: 'Owner Name'),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -164,20 +236,18 @@ class _CreateVaultSheetState extends State<CreateVaultSheet> {
                   child: TextFormField(
                     controller: _phoneCtrl,
                     keyboardType: TextInputType.phone,
-                    decoration: const InputDecoration(
-                      labelText: 'Phone Number',
-                      hintText: '+91 98...',
-                    ),
+                    decoration: const InputDecoration(labelText: 'Phone Number'),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             DropdownButtonFormField<String>(
               initialValue: _stateCode,
               isExpanded: true,
               decoration: const InputDecoration(
-                labelText: 'Business State (Place of Origin)',
+                labelText: 'Business State *',
+                hintText: 'Select your state / UT',
                 prefixIcon: Icon(LucideIcons.mapPin, size: 18),
               ),
               items: kIndianStates
@@ -188,9 +258,10 @@ class _CreateVaultSheetState extends State<CreateVaultSheet> {
                     ),
                   )
                   .toList(),
-              onChanged: (v) => setState(() => _stateCode = v ?? '27'),
+              onChanged: (v) => setState(() => _stateCode = v),
+              validator: (v) => (v == null || v.isEmpty) ? 'Select state' : null,
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             SmrtSurface(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               color: c.surfaceElevated,
@@ -203,7 +274,7 @@ class _CreateVaultSheetState extends State<CreateVaultSheet> {
                         Text('Enable Indian GST Mode',
                             style: Theme.of(context).textTheme.titleMedium),
                         Text(
-                          'Turn ON for CGST/SGST/IGST billing, GSTIN & GSTR reports. Can be toggled anytime.',
+                          'Turn ON for CGST/SGST/UTGST/IGST billing, GSTIN & GSTR exports. Toggle anytime.',
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],
@@ -218,68 +289,94 @@ class _CreateVaultSheetState extends State<CreateVaultSheet> {
               ),
             ),
             if (_gstEnabled) ...[
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _gstinCtrl,
-                textCapitalization: TextCapitalization.characters,
-                decoration: const InputDecoration(
-                  labelText: 'Business GSTIN (Optional)',
-                  hintText: '27AAAAA0000A1Z5',
-                  prefixIcon: Icon(LucideIcons.badgeCheck, size: 18),
-                ),
-                onChanged: (val) {
-                  final sc = GstinValidator.extractStateCode(val);
-                  if (sc != null && sc != _stateCode) {
-                    setState(() => _stateCode = sc);
-                  }
-                },
-                validator: (v) {
-                  if (v == null || v.trim().isEmpty) return null;
-                  if (!GstinValidator.isValid(v)) {
-                    return 'Invalid 15-character GSTIN format';
-                  }
-                  return null;
-                },
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: TextFormField(
+                      controller: _gstinCtrl,
+                      textCapitalization: TextCapitalization.characters,
+                      decoration: const InputDecoration(
+                        labelText: 'Business GSTIN (Optional)',
+                        hintText: '27AAAAA0000A1Z5',
+                      ),
+                      onChanged: (val) {
+                        final sc = GstinValidator.extractStateCode(val);
+                        final pan = GstinValidator.extractPan(val);
+                        if (sc != null) setState(() => _stateCode = sc);
+                        if (pan != null && _panCtrl.text.isEmpty) {
+                          _panCtrl.text = pan;
+                        }
+                      },
+                      validator: (v) {
+                        if (v == null || v.trim().isEmpty) return null;
+                        return GstinValidator.isValid(v) ? null : 'Invalid GSTIN';
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 2,
+                    child: TextFormField(
+                      controller: _panCtrl,
+                      textCapitalization: TextCapitalization.characters,
+                      decoration: const InputDecoration(labelText: 'PAN'),
+                    ),
+                  ),
+                ],
               ),
             ],
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _upiCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Business UPI ID (Optional — shown on bills & reminders)',
-                hintText: 'yourshop@okhdfcbank',
-                prefixIcon: Icon(LucideIcons.qrCode, size: 18),
-              ),
-            ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             Row(
               children: [
                 Expanded(
                   child: TextFormField(
-                    controller: _cashCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    controller: _upiCtrl,
                     decoration: const InputDecoration(
-                      labelText: 'Opening Cash (₹)',
+                      labelText: 'Business UPI ID',
+                      hintText: 'shop@okhdfcbank',
                     ),
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: TextFormField(
-                    controller: _bankCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    controller: _udyamCtrl,
+                    textCapitalization: TextCapitalization.characters,
                     decoration: const InputDecoration(
-                      labelText: 'Opening Bank (₹)',
+                      labelText: 'Udyam No (MSME)',
                     ),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 18),
-            Text(
-              'MASTER VAULT PASSWORD',
-              style: Theme.of(context).textTheme.labelSmall,
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    controller: _cashCtrl,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(labelText: 'Opening Cash (₹)'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextFormField(
+                    controller: _bankCtrl,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(labelText: 'Opening Bank (₹)'),
+                  ),
+                ),
+              ],
             ),
+            const SizedBox(height: 16),
+
+            Text('MASTER VAULT PASSWORD',
+                style: Theme.of(context).textTheme.labelSmall),
             const SizedBox(height: 6),
             TextFormField(
               controller: _passCtrl,
@@ -297,12 +394,9 @@ class _CreateVaultSheetState extends State<CreateVaultSheet> {
                   ),
                 ),
               ),
-              validator: (v) {
-                if (v == null || v.length < 6) {
-                  return 'Use at least 6 characters to encrypt your ledger';
-                }
-                return null;
-              },
+              validator: (v) => (v == null || v.length < 6)
+                  ? 'Use at least 6 characters to encrypt your ledger'
+                  : null,
             ),
             const SizedBox(height: 8),
             Row(
@@ -313,7 +407,8 @@ class _CreateVaultSheetState extends State<CreateVaultSheet> {
                       height: 4,
                       margin: EdgeInsets.only(right: i < 3 ? 4 : 0),
                       decoration: BoxDecoration(
-                        color: i < strength ? strengthColors[strength] : c.surfaceSubtle,
+                        color:
+                            i < strength ? strengthColors[strength] : c.surfaceSubtle,
                         borderRadius: BorderRadius.circular(2),
                       ),
                     ),
@@ -330,7 +425,7 @@ class _CreateVaultSheetState extends State<CreateVaultSheet> {
                 ),
               ],
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             TextFormField(
               controller: _confirmCtrl,
               obscureText: _obscurePass,
@@ -341,20 +436,29 @@ class _CreateVaultSheetState extends State<CreateVaultSheet> {
               validator: (v) =>
                   v != _passCtrl.text ? 'Passwords do not match' : null,
             ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Icon(LucideIcons.info, size: 14, color: c.inkMuted),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    'Zero-knowledge encryption: your password is never stored anywhere. Keep it safe.',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 11.5),
+            const SizedBox(height: 12),
+
+            // Mandatory Zero-Knowledge Warning Checkbox (§4 Phase 6)
+            SmrtSurface(
+              color: c.warningSoft.withValues(alpha: 0.7),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              child: CheckboxListTile(
+                value: _acknowledgeNoReset,
+                onChanged: (v) => setState(() => _acknowledgeNoReset = v ?? false),
+                controlAffinity: ListTileControlAffinity.leading,
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: Text(
+                  'I understand: if I lose both my password and 24-word recovery key, the data is gone permanently. There is no cloud reset.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: c.warning,
                   ),
                 ),
-              ],
+              ),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 16),
             SizedBox(
               width: double.infinity,
               child: FilledButton.icon(
@@ -363,10 +467,13 @@ class _CreateVaultSheetState extends State<CreateVaultSheet> {
                     ? const SizedBox(
                         width: 16,
                         height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white),
                       )
                     : const Icon(LucideIcons.lock, size: 17),
-                label: Text(_submitting ? 'Encrypting Vault...' : 'Create & Unlock Vault'),
+                label: Text(
+                  _submitting ? 'Encrypting with Argon2id...' : 'Create & Unlock Vault',
+                ),
               ),
             ),
           ],
@@ -376,18 +483,110 @@ class _CreateVaultSheetState extends State<CreateVaultSheet> {
   }
 }
 
-/// Password unlock dialog/sheet for opening an existing `.smrtledg` file.
+/// One-time printable 24-word Recovery Key modal shown after vault creation or rotation (§3.3).
+class RecoveryKeyRevealSheet extends StatelessWidget {
+  final String recoveryPhrase;
+  final String vaultName;
+
+  const RecoveryKeyRevealSheet({
+    super.key,
+    required this.recoveryPhrase,
+    required this.vaultName,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final words = recoveryPhrase.split(' ');
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(22, 18, 22, 24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(LucideIcons.keyRound, size: 22, color: c.brass),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text('Save Your 24-Word Recovery Key',
+                    style: Theme.of(context).textTheme.headlineSmall),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Write this down or print it for "$vaultName". If you ever forget your master password, these 24 words unlock the same encrypted data key. Shown ONCE.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 14),
+          SmrtSurface(
+            color: c.surfaceElevated,
+            padding: const EdgeInsets.all(14),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: List.generate(words.length, (i) {
+                return Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: c.surface,
+                    borderRadius: BorderRadius.circular(7),
+                    border: Border.all(color: c.border),
+                  ),
+                  child: Text(
+                    '${i + 1}. ${words[i]}',
+                    style: SmrtTheme.mono(size: 12, color: c.inkPrimary),
+                  ),
+                );
+              }),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    await Clipboard.setData(ClipboardData(text: recoveryPhrase));
+                    if (context.mounted) {
+                      showSmrtSnack(context, 'Recovery key copied — store it offline safely.');
+                    }
+                  },
+                  icon: const Icon(LucideIcons.copy, size: 16),
+                  label: const Text('Copy Phrase'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('I Saved It Safely'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Password OR 24-word Recovery Key unlock sheet (§3.3).
 class UnlockVaultSheet extends StatefulWidget {
   final String vaultTitle;
   final String fileName;
   final String? encryptionLabel;
-  final Future<void> Function(String password) onUnlock;
+  final bool hasRecoverySlot;
+  final Future<void> Function(String passwordOrRecovery) onUnlock;
 
   const UnlockVaultSheet({
     super.key,
     required this.vaultTitle,
     required this.fileName,
     this.encryptionLabel,
+    this.hasRecoverySlot = false,
     required this.onUnlock,
   });
 
@@ -398,6 +597,7 @@ class UnlockVaultSheet extends StatefulWidget {
 class _UnlockVaultSheetState extends State<UnlockVaultSheet> {
   final _passCtrl = TextEditingController();
   bool _obscure = true;
+  bool _useRecovery = false;
   bool _loading = false;
   String? _error;
 
@@ -408,8 +608,10 @@ class _UnlockVaultSheetState extends State<UnlockVaultSheet> {
   }
 
   Future<void> _submit() async {
-    if (_passCtrl.text.isEmpty) {
-      setState(() => _error = 'Please enter your vault password.');
+    if (_passCtrl.text.trim().isEmpty) {
+      setState(() => _error = _useRecovery
+          ? 'Enter your 24-word recovery phrase.'
+          : 'Please enter your vault password.');
       return;
     }
     setState(() {
@@ -482,27 +684,55 @@ class _UnlockVaultSheetState extends State<UnlockVaultSheet> {
               icon: LucideIcons.shield,
             ),
           ],
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
           TextField(
             controller: _passCtrl,
-            obscureText: _obscure,
+            obscureText: !_useRecovery && _obscure,
+            maxLines: _useRecovery ? 3 : 1,
             autofocus: true,
-            onSubmitted: (_) => _submit(),
+            onSubmitted: _useRecovery ? null : (_) => _submit(),
             decoration: InputDecoration(
-              labelText: 'Master Vault Password',
-              hintText: 'Enter password to decrypt SQLite ledger',
-              prefixIcon: const Icon(LucideIcons.keyRound, size: 18),
-              suffixIcon: IconButton(
-                onPressed: () => setState(() => _obscure = !_obscure),
-                icon: Icon(
-                  _obscure ? LucideIcons.eye : LucideIcons.eyeOff,
-                  size: 18,
-                ),
+              labelText: _useRecovery
+                  ? '24-Word Recovery Key'
+                  : 'Master Vault Password',
+              hintText: _useRecovery
+                  ? 'Enter all 24 words separated by spaces'
+                  : 'Enter password to decrypt SQLite ledger',
+              prefixIcon: Icon(
+                _useRecovery ? LucideIcons.fileKey : LucideIcons.keyRound,
+                size: 18,
               ),
+              suffixIcon: _useRecovery
+                  ? null
+                  : IconButton(
+                      onPressed: () => setState(() => _obscure = !_obscure),
+                      icon: Icon(
+                        _obscure ? LucideIcons.eye : LucideIcons.eyeOff,
+                        size: 18,
+                      ),
+                    ),
               errorText: _error,
             ),
           ),
-          const SizedBox(height: 18),
+          if (widget.hasRecoverySlot) ...[
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: () => setState(() {
+                  _useRecovery = !_useRecovery;
+                  _passCtrl.clear();
+                  _error = null;
+                }),
+                child: Text(
+                  _useRecovery
+                      ? 'Use Master Password instead'
+                      : 'Forgot password? Use 24-Word Recovery Key',
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
           SizedBox(
             width: double.infinity,
             child: FilledButton.icon(
@@ -511,10 +741,11 @@ class _UnlockVaultSheetState extends State<UnlockVaultSheet> {
                   ? const SizedBox(
                       width: 16,
                       height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white),
                     )
                   : const Icon(LucideIcons.lockOpen, size: 17),
-              label: Text(_loading ? 'Decrypting Vault...' : 'Unlock Vault'),
+              label: Text(_loading ? 'Deriving Argon2id Key...' : 'Unlock Vault'),
             ),
           ),
         ],
@@ -523,7 +754,6 @@ class _UnlockVaultSheetState extends State<UnlockVaultSheet> {
   }
 }
 
-/// Sheet for rotating the master encryption password of the active vault.
 class ChangePasswordSheet extends StatefulWidget {
   const ChangePasswordSheet({super.key});
 
@@ -560,7 +790,10 @@ class _ChangePasswordSheetState extends State<ChangePasswordSheet> {
       );
       if (mounted) {
         Navigator.of(context).pop(true);
-        showSmrtSnack(context, 'Master password updated & vault re-encrypted.');
+        showSmrtSnack(
+          context,
+          'Master password rotated (32-byte DEK re-wrapped in place).',
+        );
       }
     } catch (e) {
       if (mounted) {
@@ -586,7 +819,7 @@ class _ChangePasswordSheetState extends State<ChangePasswordSheet> {
                 style: Theme.of(context).textTheme.headlineSmall),
             const SizedBox(height: 4),
             Text(
-              'Generates a fresh 256-bit salt & re-encrypts your .smrtledg file.',
+              'Re-wraps your 256-bit DEK slot using fresh Argon2id salt without re-encrypting the SQLite payload.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 16),
@@ -624,7 +857,7 @@ class _ChangePasswordSheetState extends State<ChangePasswordSheet> {
               width: double.infinity,
               child: FilledButton(
                 onPressed: _saving ? null : _submit,
-                child: Text(_saving ? 'Re-encrypting...' : 'Update Password'),
+                child: Text(_saving ? 'Re-wrapping DEK...' : 'Update Password'),
               ),
             ),
           ],
@@ -634,7 +867,6 @@ class _ChangePasswordSheetState extends State<ChangePasswordSheet> {
   }
 }
 
-/// Sheet for adding or editing a Cash / Bank / UPI Payment Account.
 class PaymentAccountSheet extends StatefulWidget {
   final PaymentAccount? existing;
   const PaymentAccountSheet({super.key, this.existing});
@@ -650,6 +882,7 @@ class _PaymentAccountSheetState extends State<PaymentAccountSheet> {
   late final TextEditingController _acctNoCtrl;
   late final TextEditingController _ifscCtrl;
   late final TextEditingController _upiCtrl;
+  late final TextEditingController _odCtrl;
   late AccountType _type;
 
   @override
@@ -657,11 +890,17 @@ class _PaymentAccountSheetState extends State<PaymentAccountSheet> {
     super.initState();
     final e = widget.existing;
     _nameCtrl = TextEditingController(text: e?.name ?? '');
-    _openingCtrl =
-        TextEditingController(text: (e?.openingBalance ?? 0).toStringAsFixed(0));
+    _openingCtrl = TextEditingController(
+      text: (e?.openingBalance ?? Money.zero).toInputString(trimZeroDecimals: true),
+    );
     _acctNoCtrl = TextEditingController(text: e?.accountNumber ?? '');
     _ifscCtrl = TextEditingController(text: e?.ifscCode ?? '');
     _upiCtrl = TextEditingController(text: e?.upiId ?? '');
+    _odCtrl = TextEditingController(
+      text: e == null || e.overdraftLimit.isZero
+          ? ''
+          : e.overdraftLimit.toInputString(trimZeroDecimals: true),
+    );
     _type = e?.accountType ?? AccountType.bank;
   }
 
@@ -672,6 +911,7 @@ class _PaymentAccountSheetState extends State<PaymentAccountSheet> {
     _acctNoCtrl.dispose();
     _ifscCtrl.dispose();
     _upiCtrl.dispose();
+    _odCtrl.dispose();
     super.dispose();
   }
 
@@ -684,7 +924,8 @@ class _PaymentAccountSheetState extends State<PaymentAccountSheet> {
       accountNumber: _acctNoCtrl.text.trim(),
       ifscCode: _ifscCtrl.text.trim(),
       upiId: _upiCtrl.text.trim(),
-      openingBalance: double.tryParse(_openingCtrl.text.trim()) ?? 0,
+      overdraftLimit: Money.tryParse(_odCtrl.text.trim()) ?? Money.zero,
+      openingBalance: Money.tryParse(_openingCtrl.text.trim()) ?? Money.zero,
       isDefault: widget.existing?.isDefault ?? false,
     );
     if (mounted) Navigator.of(context).pop(true);
@@ -705,14 +946,15 @@ class _PaymentAccountSheetState extends State<PaymentAccountSheet> {
               style: Theme.of(context).textTheme.headlineSmall,
             ),
             const SizedBox(height: 14),
-            SegmentedButton<AccountType>(
-              segments: AccountType.values
-                  .map((t) => ButtonSegment(value: t, label: Text(t.label)))
+            DropdownButtonFormField<AccountType>(
+              initialValue: _type,
+              decoration: const InputDecoration(labelText: 'Account Type'),
+              items: AccountType.values
+                  .map((t) => DropdownMenuItem(value: t, child: Text(t.label)))
                   .toList(),
-              selected: {_type},
-              onSelectionChanged: (s) => setState(() => _type = s.first),
+              onChanged: (v) => setState(() => _type = v ?? AccountType.bank),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
             TextFormField(
               controller: _nameCtrl,
               decoration: const InputDecoration(
@@ -725,7 +967,8 @@ class _PaymentAccountSheetState extends State<PaymentAccountSheet> {
             const SizedBox(height: 12),
             TextFormField(
               controller: _openingCtrl,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true, signed: true),
               decoration: const InputDecoration(labelText: 'Opening Balance (₹)'),
             ),
             if (_type == AccountType.bank) ...[
@@ -748,8 +991,15 @@ class _PaymentAccountSheetState extends State<PaymentAccountSheet> {
                   ),
                 ],
               ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _odCtrl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration:
+                    const InputDecoration(labelText: 'Overdraft / CC Limit (₹)'),
+              ),
             ],
-            if (_type != AccountType.cash) ...[
+            if (_type != AccountType.cash && _type != AccountType.pettyCash) ...[
               const SizedBox(height: 12),
               TextFormField(
                 controller: _upiCtrl,
@@ -774,7 +1024,6 @@ class _PaymentAccountSheetState extends State<PaymentAccountSheet> {
   }
 }
 
-/// Interactive WhatsApp / SMS Payment Reminder Sheet (English & Hinglish).
 class PaymentReminderSheet extends StatefulWidget {
   final PartySummary partySummary;
   const PaymentReminderSheet({super.key, required this.partySummary});
@@ -784,7 +1033,7 @@ class PaymentReminderSheet extends StatefulWidget {
 }
 
 class _PaymentReminderSheetState extends State<PaymentReminderSheet> {
-  bool _hinglish = false;
+  ReminderLanguage _lang = ReminderLanguage.english;
 
   @override
   Widget build(BuildContext context) {
@@ -793,30 +1042,27 @@ class _PaymentReminderSheetState extends State<PaymentReminderSheet> {
     final message = ReminderService.buildReminderMessage(
       business: ctrl.profile,
       partySummary: widget.partySummary,
-      hinglish: _hinglish,
+      language: _lang,
     );
 
-    return Padding(
+    return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(22, 18, 22, 24),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text('Payment Reminder',
-                    style: Theme.of(context).textTheme.headlineSmall),
-              ),
-              SegmentedButton<bool>(
-                segments: const [
-                  ButtonSegment(value: false, label: Text('English')),
-                  ButtonSegment(value: true, label: Text('Hinglish')),
-                ],
-                selected: {_hinglish},
-                onSelectionChanged: (s) => setState(() => _hinglish = s.first),
-              ),
-            ],
+          Text('Payment Reminder',
+              style: Theme.of(context).textTheme.headlineSmall),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<ReminderLanguage>(
+              segments: ReminderLanguage.values
+                  .map((l) => ButtonSegment(value: l, label: Text(l.label)))
+                  .toList(),
+              selected: {_lang},
+              onSelectionChanged: (s) => setState(() => _lang = s.first),
+            ),
           ),
           const SizedBox(height: 14),
           SmrtSurface(

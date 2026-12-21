@@ -2,10 +2,11 @@ import 'package:uuid/uuid.dart';
 
 import '../constants/accounting_constants.dart';
 import '../models/invoice.dart';
+import '../models/money.dart';
 import 'ledger_database.dart';
 
-/// Populates a realistic Indian wholesale & trading business ledger so users can
-/// explore every Khatabook, GST, Cashbook, and Reporting feature immediately.
+/// Populates a realistic Indian wholesale & trading business demo ledger using
+/// strict integer paise, double-entry journals, GST/B2B/B2C invoices, and overdue alerts.
 class SampleVaultSeeder {
   static const _uuid = Uuid();
 
@@ -17,9 +18,14 @@ class SampleVaultSeeder {
       stateCode: '27', // Maharashtra
       gstin: '27AABCB4821K1Z8',
       upiId: 'bharatapex@okhdfcbank',
+      bankName: 'HDFC Current Account',
+      bankAccountNo: '50200048192011',
+      bankIfsc: 'HDFC0000240',
+      businessType: BusinessType.wholesale,
       gstEnabled: true,
-      openingCashBalance: 84500,
-      openingBankBalance: 342000,
+      fyStartMonth: 4,
+      openingCashBalance: const Money.rupees(84500),
+      openingBankBalance: const Money.rupees(342000),
     );
 
     final profile = ledger.getBusinessProfile();
@@ -29,6 +35,7 @@ class SampleVaultSeeder {
         address: 'Plot 14, APMC Market Yard, Vashi',
         city: 'Navi Mumbai',
         pan: 'AABCB4821K',
+        udyamNo: 'UDYAM-MH-19-0048219',
         termsAndNotes:
             'Goods once sold will not be taken back. Payment due within credit days via UPI / NEFT.',
       ),
@@ -38,15 +45,13 @@ class SampleVaultSeeder {
     final cashAcct = accounts.first.id;
     final bankAcct = accounts.length > 1 ? accounts[1].id : accounts.first.id;
 
-    // Add a dedicated UPI Merchant wallet too
     final upiAcct = ledger.savePaymentAccount(
       name: 'HDFC Business UPI',
       accountType: AccountType.upi,
       upiId: 'bharatapex@okhdfcbank',
-      openingBalance: 46200,
+      openingBalance: const Money.rupees(46200),
     );
 
-    // 1. Add realistic Indian Business Parties (Intra-state MH + Inter-state GJ/KA/DL)
     final pSharma = ledger.saveParty(
       name: 'Sharma Electronics & Home',
       partyType: PartyType.customer,
@@ -54,9 +59,10 @@ class SampleVaultSeeder {
       city: 'Thane',
       stateCode: '27',
       gstin: '27ADFPS9912M1Z3',
-      openingBalance: 18500,
-      creditLimit: 150000,
+      openingBalance: const Money.rupees(18500),
+      creditLimit: const Money.rupees(150000),
       creditDays: 15,
+      areaRoute: 'Thane West Route',
       category: 'Retail Partner',
       notes: 'Regular weekly buyer — settles on Fridays.',
     );
@@ -66,11 +72,12 @@ class SampleVaultSeeder {
       partyType: PartyType.customer,
       phone: '9825113042',
       city: 'Surat',
-      stateCode: '24', // Gujarat -> Inter-state IGST!
+      stateCode: '24',
       gstin: '24BBCPP7182E1Z9',
-      openingBalance: 42000,
-      creditLimit: 200000,
+      openingBalance: const Money.rupees(42000),
+      creditLimit: const Money.rupees(200000),
       creditDays: 30,
+      areaRoute: 'Gujarat Highway',
       category: 'Wholesale',
       notes: 'Inter-state Gujarat wholesale dealer (IGST billing).',
     );
@@ -80,12 +87,14 @@ class SampleVaultSeeder {
       partyType: PartyType.supplier,
       phone: '9811048723',
       city: 'New Delhi',
-      stateCode: '07', // Delhi -> Inter-state Purchase IGST!
+      stateCode: '07',
       gstin: '07AACCG6142D1Z4',
-      openingBalance: -35000,
+      udyamNo: 'UDYAM-DL-06-0092145',
+      isMsme: true,
+      openingBalance: const Money.rupees(-35000),
       creditDays: 30,
       category: 'Primary Supplier',
-      notes: 'Main electrical & LED fixtures stockist.',
+      notes: 'Main electrical & LED fixtures stockist (MSME 45-day cycle).',
     );
 
     final pDesai = ledger.saveParty(
@@ -95,9 +104,10 @@ class SampleVaultSeeder {
       city: 'Pune',
       stateCode: '27',
       gstin: '27AAECD5501R1Z1',
-      openingBalance: 12000,
-      creditLimit: 100000,
+      openingBalance: const Money.rupees(12000),
+      creditLimit: const Money.rupees(100000),
       creditDays: 21,
+      areaRoute: 'Pune Express',
       category: 'Distributor',
     );
 
@@ -108,7 +118,7 @@ class SampleVaultSeeder {
       city: 'Mumbai',
       stateCode: '27',
       gstin: '27AAEPM8341B1Z7',
-      openingBalance: -8400,
+      openingBalance: const Money.rupees(-8400),
       creditDays: 15,
       category: 'Logistics',
     );
@@ -119,17 +129,17 @@ class SampleVaultSeeder {
       phone: '9769120554',
       city: 'Kalyan',
       stateCode: '27',
-      openingBalance: 6500,
-      creditLimit: 25000,
+      openingBalance: const Money.rupees(6500),
+      creditLimit: const Money.rupees(25000),
       creditDays: 10,
+      areaRoute: 'Kalyan Local',
       category: 'Walk-in Credit',
       notes: 'Unregistered local shop — B2C invoice.',
     );
 
     final now = DateTime.now();
 
-    // 2. Seed Sale Invoices (Intra-state CGST+SGST & Inter-state IGST) + Payments across last 3 months
-    // Overdue Sale Invoice to Sharma Electronics (22 days ago, 15 day credit -> overdue!)
+    // Intra-state GST Sale Invoice to Sharma Electronics (overdue)
     ledger.createInvoice(
       invoiceType: VoucherType.saleInvoice,
       partyId: pSharma,
@@ -138,19 +148,20 @@ class SampleVaultSeeder {
       placeOfSupplyCode: '27',
       gstApplied: true,
       isInterstate: false,
-      paidAmount: 25000,
+      paidAmount: const Money.rupees(25000),
       paymentMode: PaymentMode.upi,
       accountId: upiAcct,
+      vehicleNo: 'MH-43-BP-2214',
       notes: 'Delivered via tempo #MH-43-BP-2214',
       items: [
         InvoiceLineItem.calculate(
           id: _uuid.v4(),
           itemName: 'Havells 18W LED Panel Light',
           hsnSac: '9405',
-          quantity: 60,
+          quantity: const QtyMilli(60000),
           unit: 'PCS',
-          unitPrice: 620,
-          gstRate: 18,
+          unitPrice: const Money.rupees(620),
+          gstRate: const RateBps(1800),
           gstApplied: true,
           isInterstate: false,
           isTaxInclusive: false,
@@ -159,11 +170,11 @@ class SampleVaultSeeder {
           id: _uuid.v4(),
           itemName: 'Polycab 2.5 sqmm FR Copper Wire (90m)',
           hsnSac: '8544',
-          quantity: 18,
+          quantity: const QtyMilli(18000),
           unit: 'BOX',
-          unitPrice: 2150,
-          discountPercent: 5,
-          gstRate: 18,
+          unitPrice: const Money.rupees(2150),
+          discountRate: const RateBps(500),
+          gstRate: const RateBps(1800),
           gstApplied: true,
           isInterstate: false,
           isTaxInclusive: false,
@@ -180,19 +191,21 @@ class SampleVaultSeeder {
       placeOfSupplyCode: '24',
       gstApplied: true,
       isInterstate: true,
-      paidAmount: 40000,
+      paidAmount: const Money.rupees(40000),
       paymentMode: PaymentMode.bankTransfer,
       accountId: bankAcct,
+      lrNo: 'LR#88421',
+      transporterName: 'VRL Logistics',
       notes: 'Dispatched via VRL Logistics LR#88421',
       items: [
         InvoiceLineItem.calculate(
           id: _uuid.v4(),
           itemName: 'Anchor Roma Modular Switch Pack (20u)',
           hsnSac: '8536',
-          quantity: 45,
+          quantity: const QtyMilli(45000),
           unit: 'BOX',
-          unitPrice: 1450,
-          gstRate: 18,
+          unitPrice: const Money.rupees(1450),
+          gstRate: const RateBps(1800),
           gstApplied: true,
           isInterstate: true,
           isTaxInclusive: false,
@@ -201,10 +214,10 @@ class SampleVaultSeeder {
           id: _uuid.v4(),
           itemName: 'Crompton High-Speed Ceiling Fan 1200mm',
           hsnSac: '8414',
-          quantity: 20,
+          quantity: const QtyMilli(20000),
           unit: 'NOS',
-          unitPrice: 1890,
-          gstRate: 18,
+          unitPrice: const Money.rupees(1890),
+          gstRate: const RateBps(1800),
           gstApplied: true,
           isInterstate: true,
           isTaxInclusive: false,
@@ -212,7 +225,7 @@ class SampleVaultSeeder {
       ],
     );
 
-    // B2C Sale Invoice to Kiran General Store (12 days ago -> overdue!)
+    // B2C Sale Invoice to Kiran General Store (overdue)
     ledger.createInvoice(
       invoiceType: VoucherType.saleInvoice,
       partyId: pKiran,
@@ -221,7 +234,7 @@ class SampleVaultSeeder {
       placeOfSupplyCode: '27',
       gstApplied: true,
       isInterstate: false,
-      paidAmount: 4000,
+      paidAmount: const Money.rupees(4000),
       paymentMode: PaymentMode.cash,
       accountId: cashAcct,
       items: [
@@ -229,10 +242,10 @@ class SampleVaultSeeder {
           id: _uuid.v4(),
           itemName: 'Syska 9W LED Bulb (Pack of 10)',
           hsnSac: '8539',
-          quantity: 22,
+          quantity: const QtyMilli(22000),
           unit: 'PKT',
-          unitPrice: 640,
-          gstRate: 12,
+          unitPrice: const Money.rupees(640),
+          gstRate: const RateBps(1200),
           gstApplied: true,
           isInterstate: false,
           isTaxInclusive: false,
@@ -249,7 +262,7 @@ class SampleVaultSeeder {
       placeOfSupplyCode: '07',
       gstApplied: true,
       isInterstate: true,
-      paidAmount: 60000,
+      paidAmount: const Money.rupees(60000),
       paymentMode: PaymentMode.bankTransfer,
       accountId: bankAcct,
       notes: 'Supplier Inv #GWS/26-27/908',
@@ -258,10 +271,10 @@ class SampleVaultSeeder {
           id: _uuid.v4(),
           itemName: 'LED Panel & Drivers Bulk Lot',
           hsnSac: '9405',
-          quantity: 120,
+          quantity: const QtyMilli(120000),
           unit: 'PCS',
-          unitPrice: 440,
-          gstRate: 18,
+          unitPrice: const Money.rupees(440),
+          gstRate: const RateBps(1800),
           gstApplied: true,
           isInterstate: true,
           isTaxInclusive: false,
@@ -270,10 +283,10 @@ class SampleVaultSeeder {
           id: _uuid.v4(),
           itemName: 'Modular Switchgear Assortment',
           hsnSac: '8536',
-          quantity: 80,
+          quantity: const QtyMilli(80000),
           unit: 'BOX',
-          unitPrice: 980,
-          gstRate: 18,
+          unitPrice: const Money.rupees(980),
+          gstRate: const RateBps(1800),
           gstApplied: true,
           isInterstate: true,
           isTaxInclusive: false,
@@ -290,7 +303,7 @@ class SampleVaultSeeder {
       placeOfSupplyCode: '27',
       gstApplied: true,
       isInterstate: false,
-      paidAmount: 18000,
+      paidAmount: const Money.rupees(18000),
       paymentMode: PaymentMode.upi,
       accountId: upiAcct,
       items: [
@@ -298,10 +311,10 @@ class SampleVaultSeeder {
           id: _uuid.v4(),
           itemName: 'Legrand MCB 32A Double Pole',
           hsnSac: '8536',
-          quantity: 50,
+          quantity: const QtyMilli(50000),
           unit: 'PCS',
-          unitPrice: 540,
-          gstRate: 18,
+          unitPrice: const Money.rupees(540),
+          gstRate: const RateBps(1800),
           gstApplied: true,
           isInterstate: false,
           isTaxInclusive: false,
@@ -309,10 +322,9 @@ class SampleVaultSeeder {
       ],
     );
 
-    // 3. Direct Khatabook entries (You Gave / You Got) + historical months for rich cashflow chart
     ledger.addLedgerEntry(
       voucherType: VoucherType.youGot,
-      amount: 32000,
+      amount: const Money.rupees(32000),
       entryDate: now.subtract(const Duration(days: 3)),
       partyId: pSharma,
       accountId: upiAcct,
@@ -324,7 +336,7 @@ class SampleVaultSeeder {
 
     ledger.addLedgerEntry(
       voucherType: VoucherType.youGave,
-      amount: 12500,
+      amount: const Money.rupees(12500),
       entryDate: now.subtract(const Duration(days: 5)),
       partyId: pMehta,
       accountId: bankAcct,
@@ -336,7 +348,7 @@ class SampleVaultSeeder {
 
     ledger.addLedgerEntry(
       voucherType: VoucherType.youGot,
-      amount: 14500,
+      amount: const Money.rupees(14500),
       entryDate: now.subtract(const Duration(days: 1)),
       partyId: pDesai,
       accountId: cashAcct,
@@ -345,17 +357,16 @@ class SampleVaultSeeder {
       narration: 'Cash collection by field executive',
     );
 
-    // Historical Cashbook & Party flow (past 4 months so dashboard chart looks vibrant!)
     final historicalFlows = [
-      (daysAgo: 130, inAmt: 148000.0, outAmt: 96000.0),
-      (daysAgo: 100, inAmt: 186000.0, outAmt: 124000.0),
-      (daysAgo: 70, inAmt: 215000.0, outAmt: 142000.0),
-      (daysAgo: 40, inAmt: 194000.0, outAmt: 118000.0),
+      (daysAgo: 130, inR: 148000, outR: 96000),
+      (daysAgo: 100, inR: 186000, outR: 124000),
+      (daysAgo: 70, inR: 215000, outR: 142000),
+      (daysAgo: 40, inR: 194000, outR: 118000),
     ];
     for (final h in historicalFlows) {
       ledger.addLedgerEntry(
         voucherType: VoucherType.cashIn,
-        amount: h.inAmt,
+        amount: Money.rupees(h.inR),
         entryDate: now.subtract(Duration(days: h.daysAgo)),
         accountId: bankAcct,
         paymentMode: PaymentMode.bankTransfer,
@@ -364,7 +375,7 @@ class SampleVaultSeeder {
       );
       ledger.addLedgerEntry(
         voucherType: VoucherType.cashOut,
-        amount: h.outAmt,
+        amount: Money.rupees(h.outR),
         entryDate: now.subtract(Duration(days: h.daysAgo - 2)),
         accountId: bankAcct,
         paymentMode: PaymentMode.bankTransfer,
@@ -373,10 +384,9 @@ class SampleVaultSeeder {
       );
     }
 
-    // Current month operating Cashbook entries (Rent, Staff Salary, Electricity, Counter Sales, Contra)
     ledger.addLedgerEntry(
       voucherType: VoucherType.cashOut,
-      amount: 24000,
+      amount: const Money.rupees(24000),
       entryDate: now.subtract(const Duration(days: 11)),
       accountId: bankAcct,
       paymentMode: PaymentMode.bankTransfer,
@@ -385,7 +395,7 @@ class SampleVaultSeeder {
     );
     ledger.addLedgerEntry(
       voucherType: VoucherType.cashOut,
-      amount: 18500,
+      amount: const Money.rupees(18500),
       entryDate: now.subtract(const Duration(days: 6)),
       accountId: cashAcct,
       paymentMode: PaymentMode.cash,
@@ -394,7 +404,7 @@ class SampleVaultSeeder {
     );
     ledger.addLedgerEntry(
       voucherType: VoucherType.cashIn,
-      amount: 28400,
+      amount: const Money.rupees(28400),
       entryDate: now.subtract(const Duration(days: 2)),
       accountId: cashAcct,
       paymentMode: PaymentMode.cash,
@@ -403,7 +413,7 @@ class SampleVaultSeeder {
     );
     ledger.addLedgerEntry(
       voucherType: VoucherType.contra,
-      amount: 25000,
+      amount: const Money.rupees(25000),
       entryDate: now.subtract(const Duration(days: 2)),
       accountId: cashAcct,
       toAccountId: bankAcct,

@@ -1,4 +1,4 @@
-name: Build & Draft Release (iOS IPA, Android APK, Desktop & Web)
+name: Build & Draft Release (All 6 Platforms — iOS, Android, macOS, Windows, Linux, Web)
 
 on:
   push:
@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.1.0)'
+        description: 'Release tag (e.g. v0.2.0)'
         required: true
-        default: 'v0.1.0'
+        default: 'v0.2.0'
 
 permissions:
   contents: write
@@ -38,25 +38,25 @@ jobs:
         with:
           channel: stable
           cache: true
-      - name: Install dependencies
-        run: flutter pub get
+      - run: flutter pub get
       - name: Build iOS Release (unsigned arm64)
         run: flutter build ios --release --no-codesign
-      - name: Package unsigned .ipa for sideloading / testing
+      - name: Package unsigned .ipa
         run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          [ -z "$TAG" ] || [ "$TAG" = "main" ] && TAG="v0.2.0"
           mkdir -p build/ios/ipa/Payload
           cp -r build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
           cd build/ios/ipa
-          zip -r -9 SMRT-Ledger-v0.1.0-unsigned.ipa Payload
-          ls -lh SMRT-Ledger-v0.1.0-unsigned.ipa
-      - name: Upload iOS IPA artifact
-        uses: actions/upload-artifact@v4
+          zip -r -9 "SMRT-Ledger-${TAG}-unsigned.ipa" Payload
+          ls -lh "SMRT-Ledger-${TAG}-unsigned.ipa"
+      - uses: actions/upload-artifact@v4
         with:
           name: smrt-ledger-ios-ipa
-          path: build/ios/ipa/SMRT-Ledger-v0.1.0-unsigned.ipa
+          path: build/ios/ipa/SMRT-Ledger-*-unsigned.ipa
 
-  build-android-apk:
-    name: Build Android Release APK
+  build-android:
+    name: Build Android APK + AAB
     needs: test
     runs-on: ubuntu-latest
     steps:
@@ -71,13 +71,19 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter build apk --release
-      - name: Rename release APK
-        run: cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/SMRT-Ledger-v0.1.0-Android.apk
-      - name: Upload Android APK artifact
-        uses: actions/upload-artifact@v4
+      - run: flutter build appbundle --release
+      - name: Package Android APK & AAB
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          [ -z "$TAG" ] || [ "$TAG" = "main" ] && TAG="v0.2.0"
+          mkdir -p build/android-dist
+          cp build/app/outputs/flutter-apk/app-release.apk "build/android-dist/SMRT-Ledger-${TAG}-Android.apk"
+          cp build/app/outputs/bundle/release/app-release.aab "build/android-dist/SMRT-Ledger-${TAG}-Android.aab"
+          ls -lh build/android-dist/
+      - uses: actions/upload-artifact@v4
         with:
-          name: smrt-ledger-android-apk
-          path: build/app/outputs/flutter-apk/SMRT-Ledger-v0.1.0-Android.apk
+          name: smrt-ledger-android
+          path: build/android-dist/*
 
   build-macos:
     name: Build macOS App
@@ -93,18 +99,98 @@ jobs:
       - run: flutter build macos --release
       - name: Zip macOS App
         run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          [ -z "$TAG" ] || [ "$TAG" = "main" ] && TAG="v0.2.0"
           cd build/macos/Build/Products/Release
           APP_BUNDLE=$(ls -d *.app | head -n 1)
-          zip -r -9 SMRT-Ledger-v0.1.0-macOS.zip "$APP_BUNDLE"
+          zip -r -9 "SMRT-Ledger-${TAG}-macOS.zip" "$APP_BUNDLE"
       - uses: actions/upload-artifact@v4
         with:
           name: smrt-ledger-macos
-          path: build/macos/Build/Products/Release/SMRT-Ledger-v0.1.0-macOS.zip
+          path: build/macos/Build/Products/Release/SMRT-Ledger-*-macOS.zip
+
+  build-windows:
+    name: Build Windows App
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build windows --release
+      - name: Zip Windows Release Bundle
+        shell: pwsh
+        run: |
+          $tag = "${{ inputs.tag || github.ref_name }}"
+          if ([string]::IsNullOrWhiteSpace($tag) -or $tag -eq "main") { $tag = "v0.2.0" }
+          New-Item -ItemType Directory -Force -Path build/windows-dist | Out-Null
+          Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath "build/windows-dist/SMRT-Ledger-$tag-Windows-x64.zip" -Force
+          Get-ChildItem build/windows-dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smrt-ledger-windows
+          path: build/windows-dist/SMRT-Ledger-*-Windows-x64.zip
+
+  build-linux:
+    name: Build Linux Bundle
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux GTK3 & C++ build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build linux --release
+      - name: Archive Linux Release Bundle
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          [ -z "$TAG" ] || [ "$TAG" = "main" ] && TAG="v0.2.0"
+          mkdir -p build/linux-dist
+          tar -czf "build/linux-dist/SMRT-Ledger-${TAG}-Linux-x64.tar.gz" -C build/linux/x64/release/bundle .
+          ls -lh build/linux-dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smrt-ledger-linux
+          path: build/linux-dist/SMRT-Ledger-*-Linux-x64.tar.gz
+
+  build-web:
+    name: Build Web Bundle
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build web --release
+      - name: Zip Web Release Bundle
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          [ -z "$TAG" ] || [ "$TAG" = "main" ] && TAG="v0.2.0"
+          mkdir -p build/web-dist
+          cd build/web
+          zip -r -9 "../web-dist/SMRT-Ledger-${TAG}-Web.zip" .
+          ls -lh ../web-dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smrt-ledger-web
+          path: build/web-dist/SMRT-Ledger-*-Web.zip
 
   publish-draft-release:
     name: Publish Draft GitHub Release
-    needs: [build-ios-ipa, build-android-apk, build-macos]
-    if: ${{ always() && needs.build-ios-ipa.result == 'success' }}
+    needs: [build-ios-ipa, build-android, build-macos, build-windows, build-linux, build-web]
+    if: ${{ always() && needs.test.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -121,26 +207,25 @@ jobs:
         run: |
           TAG="${{ inputs.tag || github.ref_name }}"
           if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then
-            TAG="v0.1.0"
+            TAG="v0.2.0"
           fi
-          NOTES=$(cat <<'EOF'
-          ## SMRT Ledger v0.1.0 (Draft)
+          NOTES=$(cat <<EOF
+          ## SMRT Ledger $TAG (Draft)
 
-          Cross-platform, offline-first encrypted accounting & Indian business party khata backed by a single carryable **`.smrtledg`** SQLite vault.
+          Cross-platform, offline-first, account-free encrypted khata & double-entry accounting ledger backed by a single portable **\`.smrtledg\`** v2 SQLite vault.
+
+          ### Platforms Included
+          - **iOS**: Unsigned \`.ipa\` (sideload via AltStore, SideStore, Sideloadly, TrollStore, or Xcode)
+          - **Android**: Release \`.apk\` + Play Store \`.aab\`
+          - **macOS**: Signed/ad-hoc \`.app\` bundle (\`.zip\`)
+          - **Windows**: x64 Release bundle (\`.zip\`)
+          - **Linux**: x64 GTK3 Release bundle (\`.tar.gz\`)
+          - **Web**: Static bundle with SQLite WASM (\`.zip\`)
 
           ### Highlights
-          - **Encrypted Single-File Vault (`.smrtledg`)**: Real SQLite 3 database wrapped in `SMRTLEDG v1` (`PBKDF2-HMAC-SHA256` + `AES-256-GCM` + GZip + header AAD). Zero plaintext SQLite ever touches disk.
-          - **Carryable Across All Devices**: Share your `.smrtledg` file via AirDrop, iCloud Files, WhatsApp, Drive, or USB and unlock on iOS, Android, macOS, Windows, Linux, or Web.
-          - **Complete Indian Business Khata & Accounting**:
-            - Parties directory (Customers, Suppliers, Dual) with running balance statements, credit limit tracking, overdue alerts, and 1-tap **YOU GAVE (Dr)** / **YOU GOT (Cr)** entries.
-            - **Instant GST ON / OFF Toggle**: Full CGST + SGST (Intra-State) & IGST (Inter-State) multi-item tax invoices, HSN/SAC codes, GSTIN validation, B2B/B2C GSTR-1 & ITC summaries — or turn GST OFF for clean simple Khatabook mode.
-            - Multi-account **Cashbook & Bank Register** (Cash, Bank, UPI + Contra transfers).
-            - **Financial Reports**: Daybook, Aging & Outstanding (0–30 / 31–60 / 60+d), Profit & Loss, Trial Balance, and GST Summary.
-            - **PDF & CSV Exports** + **English/Hinglish WhatsApp/UPI Payment Reminders**.
-          - **Try Instantly**: Tap *Try Sample Indian Business Vault* on the lock screen (password: `demo1234`).
-
-          ### Testing the iOS `.ipa`
-          `SMRT-Ledger-v0.1.0-unsigned.ipa` is an unsigned release build ready to sideload onto iPhone/iPad via **AltStore**, **SideStore**, **Sideloadly**, **TrollStore**, or **Xcode**.
+          - **Format v2 (\`.smrtledg\`)**: Argon2id KDF + 256-bit random DEK key wrapping + 24-word printable Recovery Key + zero-leak encrypted header metadata + AES-256-GCM + in-memory SQLite (zero plaintext on disk).
+          - **Exact Integer Paise Math & Double-Entry**: Zero floating-point drift; every voucher posts balanced \`journal_lines\` (\`ΣDr = ΣCr\`); non-destructive edits with version history, soft-delete Recycle Bin, and GST period locks.
+          - **Carry One File**: Direct in-place write-back (Desktop, Android SAF persistable URI, iOS security-scoped bookmark), conflict detection, and \`.smrtlock\` single-writer warnings.
           EOF
           )
           if gh release view "$TAG" >/dev/null 2>&1; then

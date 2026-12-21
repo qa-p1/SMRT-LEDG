@@ -3,6 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/constants/accounting_constants.dart';
 import '../../core/constants/indian_states.dart';
+import '../../core/models/money.dart';
 import '../../core/models/party.dart';
 import '../../core/state/ledger_controller.dart';
 import '../theme/app_theme.dart';
@@ -23,16 +24,21 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
   late final TextEditingController _emailCtrl;
   late final TextEditingController _cityCtrl;
   late final TextEditingController _addressCtrl;
+  late final TextEditingController _routeCtrl;
+  late final TextEditingController _tagsCtrl;
   late final TextEditingController _gstinCtrl;
   late final TextEditingController _panCtrl;
+  late final TextEditingController _udyamCtrl;
   late final TextEditingController _openingCtrl;
   late final TextEditingController _creditLimitCtrl;
   late final TextEditingController _creditDaysCtrl;
   late final TextEditingController _notesCtrl;
 
   late PartyType _partyType;
-  late String _stateCode;
-  late bool _openingIsReceivable; // true = You'll Get (Dr), false = You'll Give (Cr)
+  String? _stateCode;
+  late bool _openingIsReceivable;
+  late bool _doNotRemind;
+  bool _initialized = false;
   bool _saving = false;
 
   @override
@@ -44,23 +50,41 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
     _emailCtrl = TextEditingController(text: p?.email ?? '');
     _cityCtrl = TextEditingController(text: p?.city ?? '');
     _addressCtrl = TextEditingController(text: p?.address ?? '');
+    _routeCtrl = TextEditingController(text: p?.areaRoute ?? '');
+    _tagsCtrl = TextEditingController(text: p?.tags ?? '');
     _gstinCtrl = TextEditingController(text: p?.gstin ?? '');
     _panCtrl = TextEditingController(text: p?.pan ?? '');
-    _openingIsReceivable = (p?.openingBalance ?? 0) >= 0;
+    _udyamCtrl = TextEditingController(text: p?.udyamNo ?? '');
+    _openingIsReceivable = !(p?.openingBalance.isNegative ?? false);
     _openingCtrl = TextEditingController(
-      text: p == null || p.openingBalance == 0
+      text: p == null || p.openingBalance.isZero
           ? ''
-          : p.openingBalance.abs().toStringAsFixed(2),
+          : p.openingBalance.abs().toInputString(),
     );
     _creditLimitCtrl = TextEditingController(
-      text: p == null || p.creditLimit == 0
+      text: p == null || p.creditLimit.isZero
           ? ''
-          : p.creditLimit.toStringAsFixed(0),
+          : p.creditLimit.toInputString(trimZeroDecimals: true),
     );
     _creditDaysCtrl = TextEditingController(text: '${p?.creditDays ?? 30}');
     _notesCtrl = TextEditingController(text: p?.notes ?? '');
     _partyType = p?.partyType ?? PartyType.customer;
-    _stateCode = p?.stateCode ?? '27';
+    _doNotRemind = p?.doNotRemind ?? false;
+    if (p != null && p.stateCode.isNotEmpty) {
+      _stateCode = p.stateCode;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_initialized) {
+      final bizState = LedgerScope.of(context).profile.stateCode;
+      if ((_stateCode == null || _stateCode!.isEmpty) && bizState.isNotEmpty) {
+        _stateCode = bizState;
+      }
+      _initialized = true;
+    }
   }
 
   @override
@@ -70,8 +94,11 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
     _emailCtrl.dispose();
     _cityCtrl.dispose();
     _addressCtrl.dispose();
+    _routeCtrl.dispose();
+    _tagsCtrl.dispose();
     _gstinCtrl.dispose();
     _panCtrl.dispose();
+    _udyamCtrl.dispose();
     _openingCtrl.dispose();
     _creditLimitCtrl.dispose();
     _creditDaysCtrl.dispose();
@@ -84,7 +111,7 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
     setState(() => _saving = true);
     try {
       final ctrl = LedgerScope.of(context);
-      final rawOpen = double.tryParse(_openingCtrl.text.trim()) ?? 0;
+      final rawOpen = Money.tryParse(_openingCtrl.text.trim()) ?? Money.zero;
       final signedOpen = _openingIsReceivable ? rawOpen.abs() : -rawOpen.abs();
 
       final savedId = await ctrl.saveParty(
@@ -95,13 +122,18 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
         email: _emailCtrl.text.trim(),
         address: _addressCtrl.text.trim(),
         city: _cityCtrl.text.trim(),
-        stateCode: _stateCode,
+        stateCode: _stateCode ?? ctrl.profile.stateCode,
         gstin: _gstinCtrl.text.trim().toUpperCase(),
         pan: _panCtrl.text.trim().toUpperCase(),
+        udyamNo: _udyamCtrl.text.trim().toUpperCase(),
+        isMsme: _udyamCtrl.text.trim().isNotEmpty,
         openingBalance: signedOpen,
-        creditLimit: double.tryParse(_creditLimitCtrl.text.trim()) ?? 0,
+        creditLimit: Money.tryParse(_creditLimitCtrl.text.trim()) ?? Money.zero,
         creditDays: int.tryParse(_creditDaysCtrl.text.trim()) ?? 30,
+        areaRoute: _routeCtrl.text.trim(),
+        tags: _tagsCtrl.text.trim(),
         notes: _notesCtrl.text.trim(),
+        doNotRemind: _doNotRemind,
       );
       if (mounted) {
         Navigator.of(context).pop(savedId);
@@ -205,7 +237,7 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
               initialValue: _stateCode,
               isExpanded: true,
               decoration: const InputDecoration(
-                labelText: 'State (for GST Place of Supply)',
+                labelText: 'State (Place of Supply)',
                 prefixIcon: Icon(LucideIcons.mapPin, size: 17),
               ),
               items: kIndianStates
@@ -216,7 +248,7 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
                     ),
                   )
                   .toList(),
-              onChanged: (v) => setState(() => _stateCode = v ?? '27'),
+              onChanged: (v) => setState(() => _stateCode = v),
             ),
             if (gstOn) ...[
               const SizedBox(height: 12),
@@ -241,9 +273,7 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
                       },
                       validator: (v) {
                         if (v == null || v.trim().isEmpty) return null;
-                        return GstinValidator.isValid(v)
-                            ? null
-                            : 'Invalid GSTIN';
+                        return GstinValidator.isValid(v) ? null : 'Invalid GSTIN';
                       },
                     ),
                   ),
@@ -259,6 +289,30 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
                 ],
               ),
             ],
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    controller: _routeCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Area / Route',
+                      hintText: 'e.g. Market Road',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextFormField(
+                    controller: _udyamCtrl,
+                    textCapitalization: TextCapitalization.characters,
+                    decoration: const InputDecoration(
+                      labelText: 'Udyam No (MSME 45d)',
+                    ),
+                  ),
+                ),
+              ],
+            ),
             const SizedBox(height: 14),
             Text('OPENING BALANCE & CREDIT TERMS',
                 style: Theme.of(context).textTheme.labelSmall),
@@ -336,7 +390,7 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
               controller: _addressCtrl,
               decoration: const InputDecoration(labelText: 'Billing Address'),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             TextFormField(
               controller: _notesCtrl,
               maxLines: 2,
@@ -344,7 +398,14 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
                 labelText: 'Notes / Payment Terms',
               ),
             ),
-            const SizedBox(height: 18),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              value: _doNotRemind,
+              onChanged: (v) => setState(() => _doNotRemind = v),
+              title: const Text('Do not send payment reminders',
+                  style: TextStyle(fontSize: 13)),
+            ),
+            const SizedBox(height: 12),
             SizedBox(
               width: double.infinity,
               child: FilledButton(

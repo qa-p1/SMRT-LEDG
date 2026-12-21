@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'core/state/ledger_controller.dart';
@@ -48,7 +50,7 @@ class _SmrtLedgerAppState extends State<SmrtLedgerApp>
       final elapsed = DateTime.now().difference(_pausedAt!).inMinutes;
       _pausedAt = null;
       if (ctrl.autoLockMinutes > 0 && elapsed >= ctrl.autoLockMinutes) {
-        ctrl.lockVault();
+        unawaited(ctrl.lockVault());
       }
     }
   }

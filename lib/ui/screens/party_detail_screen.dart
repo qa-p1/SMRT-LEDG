@@ -2,11 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/constants/accounting_constants.dart';
+import '../../core/database/ledger_database.dart';
 import '../../core/models/ledger_entry.dart';
+import '../../core/models/money.dart';
 import '../../core/models/party.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
-import '../../core/utils/indian_currency.dart';
 import '../sheets/entry_detail_sheet.dart';
 import '../sheets/invoice_builder_sheet.dart';
 import '../sheets/party_form_sheet.dart';
@@ -39,7 +40,8 @@ class PartyDetailScreen extends StatelessWidget {
       return const EmptyStateView(
         icon: LucideIcons.userX,
         title: 'Party not selected',
-        description: 'Select a party from the list to inspect their full khata statement.',
+        description:
+            'Select a party from the list to inspect their full khata statement.',
       );
     }
 
@@ -47,11 +49,13 @@ class PartyDetailScreen extends StatelessWidget {
     final rows = ctrl.getPartyLedgerRows(partyId);
     final profile = ctrl.profile;
 
-    String fmt(double v) => IndianCurrency.format(
-          v,
-          symbol: profile.currencySymbol,
-          indianGrouping: profile.indianNumbering,
-        );
+    String fmt(Money v) {
+      if (ctrl.privacyMode) return '${profile.currencySymbol} ••••••';
+      return v.format(
+        symbol: profile.currencySymbol,
+        indianGrouping: profile.indianNumbering,
+      );
+    }
 
     final body = Column(
       children: [
@@ -61,7 +65,7 @@ class PartyDetailScreen extends StatelessWidget {
 
         // Running Ledger Entries List
         Expanded(
-          child: rows.isEmpty && party.openingBalance == 0
+          child: rows.isEmpty && party.openingBalance.isZero
               ? EmptyStateView(
                   icon: LucideIcons.bookOpenText,
                   title: 'No transactions with ${party.name} yet',
@@ -70,7 +74,8 @@ class PartyDetailScreen extends StatelessWidget {
                 )
               : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
-                  itemCount: rows.length + (party.openingBalance.abs() > 0.004 ? 1 : 0),
+                  itemCount:
+                      rows.length + (!party.openingBalance.isZero ? 1 : 0),
                   separatorBuilder: (_, _) => const SizedBox(height: 8),
                   itemBuilder: (context, idx) {
                     if (idx == rows.length) {
@@ -182,6 +187,10 @@ class PartyDetailScreen extends StatelessWidget {
     PartySummary summary,
   ) {
     final c = context.colors;
+    final canHardDelete = summary.entryCount == 0 &&
+        summary.isSettled &&
+        summary.party.openingBalance.isZero;
+
     return [
       IconButton(
         tooltip: 'Export Party Statement PDF',
@@ -226,13 +235,44 @@ class PartyDetailScreen extends StatelessWidget {
                 lockParty: true,
               ),
             );
+          } else if (action == 'archive') {
+            final ok = await showDialog<bool>(
+              context: context,
+              builder: (dCtx) => AlertDialog(
+                title: Text('Archive ${summary.party.name}?'),
+                content: const Text(
+                  'Archived parties are hidden from active lists while preserving all ledger history, invoices, and financial reports intact.',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(dCtx, false),
+                    child: const Text('Cancel'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(dCtx, true),
+                    child: const Text('Archive Party'),
+                  ),
+                ],
+              ),
+            );
+            if (ok == true && context.mounted) {
+              await ctrl.archiveParty(partyId, archived: true);
+              if (context.mounted) {
+                showSmrtSnack(context, '${summary.party.name} archived.');
+              }
+              if (embedded) {
+                onDeleted?.call();
+              } else if (context.mounted) {
+                Navigator.of(context).pop();
+              }
+            }
           } else if (action == 'delete') {
             final ok = await showDialog<bool>(
               context: context,
               builder: (dCtx) => AlertDialog(
                 title: Text('Delete ${summary.party.name}?'),
                 content: const Text(
-                  'This removes the party and all their linked ledger entries & bills from the vault.',
+                  'This unused party has zero entries and zero balance. Deleting removes them permanently.',
                 ),
                 actions: [
                   TextButton(
@@ -248,11 +288,17 @@ class PartyDetailScreen extends StatelessWidget {
               ),
             );
             if (ok == true && context.mounted) {
-              await ctrl.deleteParty(partyId);
-              if (embedded) {
-                onDeleted?.call();
-              } else if (context.mounted) {
-                Navigator.of(context).pop();
+              try {
+                await ctrl.deleteParty(partyId);
+                if (embedded) {
+                  onDeleted?.call();
+                } else if (context.mounted) {
+                  Navigator.of(context).pop();
+                }
+              } on FinancialIntegrityException catch (e) {
+                if (context.mounted) {
+                  showSmrtSnack(context, e.message, isError: true);
+                }
               }
             }
           }
@@ -264,10 +310,15 @@ class PartyDetailScreen extends StatelessWidget {
               value: 'settle',
               child: Text('Settle Full Balance'),
             ),
-          PopupMenuItem(
-            value: 'delete',
-            child: Text('Delete Party', style: TextStyle(color: c.debit)),
+          const PopupMenuItem(
+            value: 'archive',
+            child: Text('Archive Party (Preserve History)'),
           ),
+          if (canHardDelete)
+            PopupMenuItem(
+              value: 'delete',
+              child: Text('Delete Unused Party', style: TextStyle(color: c.debit)),
+            ),
         ],
       ),
     ];
@@ -277,7 +328,7 @@ class PartyDetailScreen extends StatelessWidget {
     BuildContext context,
     LedgerController ctrl,
     PartySummary s,
-    String Function(double) fmt,
+    String Function(Money) fmt,
   ) {
     final c = context.colors;
     final p = s.party;
@@ -287,6 +338,13 @@ class PartyDetailScreen extends StatelessWidget {
     final netBg = s.isReceivable
         ? c.creditSoft
         : (s.isPayable ? c.debitSoft : c.surfaceSubtle);
+
+    final utilPercent = (p.creditLimit.isPositive && s.netBalance.isPositive)
+        ? ((s.netBalance.paise * 100) ~/ p.creditLimit.paise).clamp(0, 999)
+        : 0;
+    final utilFraction = (p.creditLimit.isPositive && s.netBalance.isPositive)
+        ? (s.netBalance.paise / p.creditLimit.paise).clamp(0.0, 1.0)
+        : 0.0;
 
     return Container(
       color: c.surface,
@@ -303,10 +361,12 @@ class PartyDetailScreen extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(p.name,
-                          style: Theme.of(context).textTheme.headlineSmall,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis),
+                      Text(
+                        p.name,
+                        style: Theme.of(context).textTheme.headlineSmall,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                       Text(
                         [
                           p.partyType.label,
@@ -414,7 +474,7 @@ class PartyDetailScreen extends StatelessWidget {
           ),
 
           // Credit Limit Bar if set
-          if (p.creditLimit > 0 && s.netBalance > 0) ...[
+          if (p.creditLimit.isPositive && s.netBalance.isPositive) ...[
             const SizedBox(height: 10),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -424,7 +484,7 @@ class PartyDetailScreen extends StatelessWidget {
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
                 Text(
-                  '${((s.netBalance / p.creditLimit) * 100).clamp(0, 999).toStringAsFixed(0)}% of ${fmt(p.creditLimit)}',
+                  '$utilPercent% of ${fmt(p.creditLimit)}',
                   style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w700,
@@ -437,7 +497,7 @@ class PartyDetailScreen extends StatelessWidget {
             ClipRRect(
               borderRadius: BorderRadius.circular(4),
               child: LinearProgressIndicator(
-                value: (s.netBalance / p.creditLimit).clamp(0.0, 1.0),
+                value: utilFraction,
                 minHeight: 5,
                 backgroundColor: c.surfaceSubtle,
                 color: s.isOverCreditLimit ? c.debit : c.brand,
@@ -453,13 +513,13 @@ class PartyDetailScreen extends StatelessWidget {
     BuildContext context,
     RunningLedgerRow row,
     SmrtColors c,
-    String Function(double) fmt,
+    String Function(Money) fmt,
   ) {
     final e = row.entry;
     final isDr = e.isDebit;
-    final balColor = row.runningBalance > 0.004
+    final balColor = row.runningBalance.isPositive
         ? c.credit
-        : (row.runningBalance < -0.004 ? c.debit : c.inkMuted);
+        : (row.runningBalance.isNegative ? c.debit : c.inkMuted);
 
     return SmrtSurface(
       onTap: () => showSmrtSheet(
@@ -474,7 +534,10 @@ class PartyDetailScreen extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(
                       DateHelpers.shortDate.format(e.entryDate),
@@ -483,20 +546,23 @@ class PartyDetailScreen extends StatelessWidget {
                           .bodySmall
                           ?.copyWith(fontWeight: FontWeight.w700),
                     ),
-                    const SizedBox(width: 8),
                     StatusTag(
                       label: e.voucherType.label,
                       fg: isDr ? c.debit : c.credit,
                       bg: isDr ? c.debitSoft : c.creditSoft,
                     ),
-                    if (e.gstApplied) ...[
-                      const SizedBox(width: 5),
+                    if (e.gstApplied)
                       StatusTag(
                         label: 'GST',
                         fg: c.brand,
                         bg: c.brandSoft,
                       ),
-                    ],
+                    if (e.version > 1)
+                      StatusTag(
+                        label: 'Edited ${e.version - 1}×',
+                        fg: c.warning,
+                        bg: c.warningSoft,
+                      ),
                   ],
                 ),
                 const SizedBox(height: 4),
@@ -531,7 +597,7 @@ class PartyDetailScreen extends StatelessWidget {
               ),
               const SizedBox(height: 3),
               Text(
-                'Bal ${fmt(row.runningBalance.abs())} ${row.runningBalance >= 0 ? "Dr" : "Cr"}',
+                'Bal ${fmt(row.runningBalance.abs())} ${row.runningBalance.paise >= 0 ? "Dr" : "Cr"}',
                 style: SmrtTheme.numeric(
                   size: 11.5,
                   weight: FontWeight.w600,
@@ -548,7 +614,7 @@ class PartyDetailScreen extends StatelessWidget {
   Widget _openingBalanceTile(
     BuildContext context,
     Party party,
-    String Function(double) fmt,
+    String Function(Money) fmt,
   ) {
     final c = context.colors;
     return SmrtSurface(
@@ -569,10 +635,10 @@ class PartyDetailScreen extends StatelessWidget {
             ],
           ),
           Text(
-            '${fmt(party.openingBalance.abs())} ${party.openingBalance >= 0 ? "Dr" : "Cr"}',
+            '${fmt(party.openingBalance.abs())} ${party.openingBalance.paise >= 0 ? "Dr" : "Cr"}',
             style: SmrtTheme.numeric(
               size: 14,
-              color: party.openingBalance >= 0 ? c.credit : c.debit,
+              color: party.openingBalance.paise >= 0 ? c.credit : c.debit,
             ),
           ),
         ],

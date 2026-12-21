@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models/report_models.dart';
-import '../../core/utils/indian_currency.dart';
 import '../theme/app_theme.dart';
 
 /// Clean hairline-bordered surface container without clutter or over-nesting.
@@ -418,7 +417,7 @@ class EmptyStateView extends StatelessWidget {
   }
 }
 
-/// Clean custom-painted 6-month Cashflow Bar Chart (Inflow vs Outflow).
+/// Clean custom-painted 6-month Cashflow Bar Chart (Inflow vs Outflow, integer paise).
 class CashflowBarChart extends StatelessWidget {
   final List<MonthlyCashflowPoint> points;
   final String currencySymbol;
@@ -434,9 +433,9 @@ class CashflowBarChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final maxVal = points.fold<double>(
-      1.0,
-      (m, p) => math.max(m, math.max(p.inflow, p.outflow)),
+    final maxPaise = points.fold<int>(
+      100,
+      (m, p) => math.max(m, math.max(p.inflow.paise, p.outflow.paise)),
     );
 
     return Column(
@@ -455,12 +454,12 @@ class CashflowBarChart extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: points.map((p) {
-              final inRatio = (p.inflow / maxVal).clamp(0.0, 1.0);
-              final outRatio = (p.outflow / maxVal).clamp(0.0, 1.0);
+              final inRatio = (p.inflow.paise / maxPaise).clamp(0.0, 1.0);
+              final outRatio = (p.outflow.paise / maxPaise).clamp(0.0, 1.0);
               return Expanded(
                 child: Tooltip(
                   message:
-                      '${p.monthLabel} ${p.year}\nIn: ${IndianCurrency.format(p.inflow, symbol: currencySymbol, indianGrouping: indianGrouping)}\nOut: ${IndianCurrency.format(p.outflow, symbol: currencySymbol, indianGrouping: indianGrouping)}',
+                      '${p.monthLabel} ${p.year}\nIn: ${p.inflow.format(symbol: currencySymbol, indianGrouping: indianGrouping)}\nOut: ${p.outflow.format(symbol: currencySymbol, indianGrouping: indianGrouping)}',
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: [

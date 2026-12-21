@@ -6,29 +6,69 @@ import 'package:typed_data/typed_buffers.dart';
 
 import 'sqlite_engine.dart';
 
-int _vfsCounter = 0;
+const String _kTransferVfsName = 'smrt_mem_transfer_vfs';
+InMemoryFileSystem? _transferVfs;
+int _transferCounter = 0;
 
+InMemoryFileSystem _ensureTransferVfs() {
+  final existing = _transferVfs;
+  if (existing != null) return existing;
+  final vfs = InMemoryFileSystem(name: _kTransferVfsName);
+  sqlite3.registerVirtualFileSystem(vfs, makeDefault: false);
+  _transferVfs = vfs;
+  return vfs;
+}
+
+void _wipeTransferPath(InMemoryFileSystem vfs, String path) {
+  final keys = vfs.fileData.keys
+      .where((k) => k == path || k.startsWith('$path-'))
+      .toList();
+  for (final k in keys) {
+    final buf = vfs.fileData.remove(k);
+    if (buf != null && buf.isNotEmpty) {
+      buf.fillRange(0, buf.length, 0);
+    }
+  }
+}
+
+/// Pure C-native `:memory:` SQLite session with zero plaintext disk I/O.
+/// Uses a short-lived in-memory VFS transfer buffer ONLY during serialize/deserialize
+/// and closes/wipes it synchronously on the mutator thread so no VFS handle ever
+/// outlives a single call or triggers GC finalizer thread errors.
 class _IoSqliteSession implements SmrtSqliteSession {
-  final InMemoryFileSystem _vfs;
-  final String _dbPath;
+  final Database _nativeDb;
   @override
-  final CommonDatabase db;
+  CommonDatabase get db => _nativeDb;
   bool _disposed = false;
 
-  _IoSqliteSession(this._vfs, this._dbPath, this.db);
+  _IoSqliteSession(this._nativeDb);
 
   @override
   Uint8List exportSqliteBytes() {
     if (_disposed) {
       throw StateError('SQLite session is already closed.');
     }
-    // Ensure journal is flushed cleanly into main DB file inside InMemoryFileSystem.
-    db.execute('PRAGMA wal_checkpoint(TRUNCATE);');
-    final buffer = _vfs.fileData[_dbPath];
-    if (buffer == null || buffer.isEmpty) {
-      throw StateError('In-memory SQLite database buffer is empty.');
+    final vfs = _ensureTransferVfs();
+    final path = '/export_${++_transferCounter}.db';
+    Database? dstDb;
+    try {
+      dstDb = sqlite3.open(path, vfs: _kTransferVfsName);
+      // Synchronous C-level SQLite online backup from :memory: -> RAM VFS
+      _nativeDb.backup(dstDb);
+      dstDb.close();
+      dstDb = null;
+
+      final buffer = vfs.fileData[path];
+      if (buffer == null || buffer.isEmpty) {
+        throw StateError('Exported SQLite memory buffer is empty.');
+      }
+      return Uint8List.fromList(buffer);
+    } finally {
+      try {
+        dstDb?.close();
+      } catch (_) {}
+      _wipeTransferPath(vfs, path);
     }
-    return Uint8List.fromList(buffer);
   }
 
   @override
@@ -36,43 +76,44 @@ class _IoSqliteSession implements SmrtSqliteSession {
     if (_disposed) return;
     _disposed = true;
     try {
-      db.close();
+      _nativeDb.execute('PRAGMA secure_delete = ON;');
     } catch (_) {}
-    for (final buf in _vfs.fileData.values) {
-      if (buf != null && buf.isNotEmpty) {
-        buf.fillRange(0, buf.length, 0);
-      }
-    }
-    _vfs.fileData.clear();
     try {
-      sqlite3.unregisterVirtualFileSystem(_vfs);
+      _nativeDb.close();
     } catch (_) {}
   }
 }
 
 Future<SmrtSqliteSession> openEmptySqliteSession() async {
-  final vfsName = 'smrt_mem_vfs_${++_vfsCounter}';
-  final vfs = InMemoryFileSystem(name: vfsName);
-  sqlite3.registerVirtualFileSystem(vfs, makeDefault: false);
-  const path = '/smrt_vault.db';
-  final db = sqlite3.open(path, vfs: vfsName);
-  db.execute('PRAGMA journal_mode = MEMORY;');
+  final db = sqlite3.openInMemory();
   db.execute('PRAGMA foreign_keys = ON;');
-  return _IoSqliteSession(vfs, path, db);
+  db.execute('PRAGMA secure_delete = ON;');
+  return _IoSqliteSession(db);
 }
 
 Future<SmrtSqliteSession> openSqliteSessionFromBytes(
   Uint8List sqliteBytes,
 ) async {
-  final vfsName = 'smrt_mem_vfs_${++_vfsCounter}';
-  final vfs = InMemoryFileSystem(name: vfsName);
-  const path = '/smrt_vault.db';
+  final vfs = _ensureTransferVfs();
+  final path = '/import_${++_transferCounter}.db';
   final buffer = Uint8Buffer(sqliteBytes.length);
   buffer.setRange(0, sqliteBytes.length, sqliteBytes);
   vfs.fileData[path] = buffer;
-  sqlite3.registerVirtualFileSystem(vfs, makeDefault: false);
-  final db = sqlite3.open(path, vfs: vfsName);
-  db.execute('PRAGMA journal_mode = MEMORY;');
-  db.execute('PRAGMA foreign_keys = ON;');
-  return _IoSqliteSession(vfs, path, db);
+
+  Database? srcDb;
+  try {
+    srcDb = sqlite3.open(path, vfs: _kTransferVfsName);
+    final liveDb = sqlite3.copyIntoMemory(srcDb);
+    srcDb.close();
+    srcDb = null;
+
+    liveDb.execute('PRAGMA foreign_keys = ON;');
+    liveDb.execute('PRAGMA secure_delete = ON;');
+    return _IoSqliteSession(liveDb);
+  } finally {
+    try {
+      srcDb?.close();
+    } catch (_) {}
+    _wipeTransferPath(vfs, path);
+  }
 }

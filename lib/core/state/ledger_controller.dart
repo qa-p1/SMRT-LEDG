@@ -1,57 +1,89 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../constants/accounting_constants.dart';
+import '../crypto/recovery_key.dart';
 import '../crypto/smrt_vault_codec.dart';
 import '../database/ledger_database.dart';
 import '../database/sample_vault_seeder.dart';
 import '../database/schema.dart';
+import '../models/account.dart';
 import '../models/business_profile.dart';
 import '../models/invoice.dart';
 import '../models/ledger_entry.dart';
+import '../models/money.dart';
 import '../models/party.dart';
 import '../models/payment_account.dart';
 import '../models/report_models.dart';
+import '../models/vault_entities.dart';
 import '../services/csv_export_service.dart';
 import '../services/pdf_export_service.dart';
 import '../storage/sqlite_engine.dart';
 import '../storage/vault_file_store.dart';
+import '../utils/date_helpers.dart';
 
 const String _kThemePrefKey = 'smrt_theme_mode_v1';
 const String _kAutoLockPrefKey = 'smrt_auto_lock_minutes_v1';
 
+enum VaultSaveStatus {
+  saved,
+  saving,
+  unsavedToOriginal,
+  readOnly,
+  conflict,
+}
+
 /// Reactive application controller owning:
-/// - Encrypted `.smrtledg` vault lifecycle (Create, Open, Unlock, Auto-Save, Export, Change Password, Lock)
-/// - Live SQLite accounting state (Profile, Parties, Entries, Accounts, Dashboard, Reports)
-/// - UI preferences (Theme mode, GST toggle, Auto-lock timeout)
+/// - v2 Argon2id + DEK-wrapped `.smrtledg` vault lifecycle (with v1→v2 verified upgrade)
+/// - Real carry-one-file write-back, conflict detection, and `.smrtlock` lock markers
+/// - Double-entry integer-paise accounting state, profiles, Recycle Bin, period locks & reports
 class LedgerController extends ChangeNotifier {
   ThemeMode _themeMode = ThemeMode.light;
   int _autoLockMinutes = 15;
+  bool _privacyMode = false;
 
   List<VaultFileRef> _availableVaults = [];
   bool _isBusy = false;
   String? _statusMessage;
 
-  // Unlocked session state (all wiped on lockVault!)
+  // Unlocked session state (wiped on lockVault)
   SmrtSqliteSession? _sqliteSession;
   LedgerDatabase? _ledgerDb;
   VaultSessionKey? _sessionKey;
   VaultFileRef? _activeVaultRef;
+  VaultEncryptedMetadata? _vaultMeta;
+  VaultSaveStatus _saveStatus = VaultSaveStatus.saved;
+  bool _isReadOnlySession = false;
+  bool _hasPendingExportToOriginal = false;
+  VaultConflictException? _pendingConflict;
+  int? _knownFileSizeBytes;
+  DateTime? _knownFileModifiedAt;
   DateTime? _lastSavedAt;
 
-  // Reactive snapshots for UI
+  // Pending v1→v2 upgrade context (when user opens a legacy v0.1 file)
+  Uint8List? _pendingLegacyV1Bytes;
+  String? _pendingLegacyPassword;
+
+  // Reactive snapshots
   BusinessProfile? _profile;
+  List<VaultProfile> _profiles = [];
+  VaultProfile? _activeProfile;
+  List<LedgerAccount> _chartOfAccounts = [];
   List<PartySummary> _parties = [];
   List<PaymentAccount> _accounts = [];
   List<LedgerEntry> _recentEntries = [];
+  List<LedgerEntry> _recycleBin = [];
+  List<FinancialYearRecord> _financialYears = [];
   DashboardStats? _dashboardStats;
   Map<String, int> _vaultCounts = const {};
 
   // Getters
   ThemeMode get themeMode => _themeMode;
   int get autoLockMinutes => _autoLockMinutes;
+  bool get privacyMode => _privacyMode;
   List<VaultFileRef> get availableVaults => _availableVaults;
   bool get isBusy => _isBusy;
   String? get statusMessage => _statusMessage;
@@ -59,27 +91,42 @@ class LedgerController extends ChangeNotifier {
       _sqliteSession != null && _ledgerDb != null && _sessionKey != null;
   VaultFileRef? get activeVaultRef => _activeVaultRef;
   VaultSessionKey? get sessionKey => _sessionKey;
+  VaultEncryptedMetadata? get vaultMeta => _vaultMeta;
+  VaultSaveStatus get saveStatus => _saveStatus;
+  bool get isReadOnlySession => _isReadOnlySession;
+  bool get hasPendingExportToOriginal => _hasPendingExportToOriginal;
+  VaultConflictException? get pendingConflict => _pendingConflict;
+  bool get needsV1FormatUpgrade => _pendingLegacyV1Bytes != null;
   DateTime? get lastSavedAt => _lastSavedAt;
 
   BusinessProfile get profile =>
       _profile ??
       BusinessProfile(
         businessName: 'SMRT Ledger',
-        financialYear: '2026-27',
+        stateCode: '',
+        financialYear: DateHelpers.currentFinancialYear(),
         createdAt: DateTime.now(),
         updatedAt: DateTime.now(),
       );
   bool get gstEnabled => profile.gstEnabled;
+  AccountingMode get accountingMode => profile.accountingMode;
+  List<VaultProfile> get profiles => _profiles;
+  VaultProfile? get activeProfile => _activeProfile;
+  List<LedgerAccount> get chartOfAccounts => _chartOfAccounts;
   List<PartySummary> get parties => _parties;
   List<PaymentAccount> get accounts => _accounts;
   List<LedgerEntry> get recentEntries => _recentEntries;
+  List<LedgerEntry> get recycleBin => _recycleBin;
+  List<FinancialYearRecord> get financialYears => _financialYears;
   DashboardStats? get dashboardStats => _dashboardStats;
   Map<String, int> get vaultCounts => _vaultCounts;
 
   Future<void> initialize() async {
     final prefs = await SharedPreferences.getInstance();
     final themeIndex = prefs.getInt(_kThemePrefKey);
-    if (themeIndex != null && themeIndex >= 0 && themeIndex < ThemeMode.values.length) {
+    if (themeIndex != null &&
+        themeIndex >= 0 &&
+        themeIndex < ThemeMode.values.length) {
       _themeMode = ThemeMode.values[themeIndex];
     }
     _autoLockMinutes = prefs.getInt(_kAutoLockPrefKey) ?? 15;
@@ -100,6 +147,11 @@ class LedgerController extends ChangeNotifier {
     await prefs.setInt(_kAutoLockPrefKey, minutes);
   }
 
+  void togglePrivacyMode() {
+    _privacyMode = !_privacyMode;
+    notifyListeners();
+  }
+
   Future<void> refreshAvailableVaults() async {
     _availableVaults = await VaultFileStore.listLocalVaults();
     notifyListeners();
@@ -112,46 +164,86 @@ class LedgerController extends ChangeNotifier {
   }
 
   // ---------------------------------------------------------------------------
-  // Vault Lifecycle (Create, Demo, Open, Unlock, Auto-Save, Export, Lock)
+  // Vault Creation, Unlock, v1→v2 Upgrade, Conflict Resolution, Lock
   // ---------------------------------------------------------------------------
 
-  Future<void> createNewVault({
+  /// Creates a new v2 Argon2id+DEK `.smrtledg` vault and returns the one-time
+  /// 24-word Recovery Key phrase so the user can record/print it (§3.3).
+  Future<String> createNewVault({
     required String businessName,
     required String password,
+    required String stateCode,
     String ownerName = '',
     String phone = '',
-    String stateCode = '27',
+    String email = '',
+    String address = '',
+    String city = '',
     String gstin = '',
+    String pan = '',
+    String udyamNo = '',
     String upiId = '',
+    String bankName = '',
+    String bankAccountNo = '',
+    String bankIfsc = '',
+    BusinessType businessType = BusinessType.wholesale,
     bool gstEnabled = true,
-    double openingCash = 0,
-    double openingBank = 0,
+    int fyStartMonth = 4,
+    Money openingCash = Money.zero,
+    Money openingBank = Money.zero,
+    bool generateRecoveryKey = true,
+    Argon2Params kdfParams = const Argon2Params(),
   }) async {
-    _setBusy(true, 'Encrypting new .smrtledg SQLite vault...');
+    _setBusy(true, 'Deriving Argon2id key & creating v2 encrypted vault...');
     try {
-      lockVault(silent: true);
+      await lockVault(silent: true);
 
+      final recoveryPhrase =
+          generateRecoveryKey ? VaultRecoveryKey.generatePhrase() : '';
       final session = await SmrtSqliteEngine.openEmpty();
       final ledger = LedgerDatabase(session.db);
       ledger.initializeNewVault(
         businessName: businessName,
+        stateCode: stateCode,
         ownerName: ownerName,
         phone: phone,
-        stateCode: stateCode,
+        email: email,
+        address: address,
+        city: city,
         gstin: gstin,
+        pan: pan,
+        udyamNo: udyamNo,
         upiId: upiId,
+        bankName: bankName,
+        bankAccountNo: bankAccountNo,
+        bankIfsc: bankIfsc,
+        businessType: businessType,
         gstEnabled: gstEnabled,
+        fyStartMonth: fyStartMonth,
         openingCashBalance: openingCash,
         openingBankBalance: openingBank,
       );
 
-      final sessionKey = await SmrtVaultCodec.deriveKey(password: password);
-      final rawSqlite = session.exportSqliteBytes();
-      final encrypted = await SmrtVaultCodec.encrypt(
-        sqliteBytes: rawSqlite,
-        sessionKey: sessionKey,
-        vaultDisplayName: businessName.trim(),
+      final sessionKey = await SmrtVaultCodec.createNewSessionKey(
+        password: password,
+        recoveryKeyPhrase: recoveryPhrase.isNotEmpty ? recoveryPhrase : null,
+        params: kdfParams,
+      );
+
+      final nowUtc = DateTime.now().toUtc();
+      final meta = VaultEncryptedMetadata(
+        businessName: businessName.trim(),
         schemaVersion: kLedgerSchemaVersion,
+        appVersion: '0.2.0',
+        revision: 1,
+        lastSavedDevice: VaultFileStore.currentDeviceName,
+        lastSavedAt: nowUtc,
+        createdAt: nowUtc,
+      );
+
+      final encrypted = await SmrtVaultCodec.encryptV2(
+        sqliteBytes: session.exportSqliteBytes(),
+        sessionKey: sessionKey,
+        metadata: meta,
       );
 
       final ref = await VaultFileStore.createVaultFile(
@@ -160,104 +252,208 @@ class LedgerController extends ChangeNotifier {
         encryptedBytes: encrypted,
       );
 
-      _sqliteSession = session;
-      _ledgerDb = ledger;
-      _sessionKey = sessionKey;
-      _activeVaultRef = ref;
-      _lastSavedAt = DateTime.now();
-
-      _reloadSnapshots();
+      await _activateUnlockedSession(
+        session: session,
+        ledger: ledger,
+        sessionKey: sessionKey,
+        ref: ref,
+        meta: meta,
+        readOnly: false,
+      );
       await refreshAvailableVaults();
+      return recoveryPhrase;
     } finally {
       _setBusy(false);
     }
   }
 
-  Future<void> createSampleDemoVault({String password = 'demo1234'}) async {
-    _setBusy(true, 'Building sample Indian business vault...');
+  Future<void> createSampleDemoVault({
+    String password = 'demo1234',
+    Argon2Params kdfParams = const Argon2Params(),
+  }) async {
+    _setBusy(true, 'Building sample Indian business vault (Argon2id v2)...');
     try {
-      lockVault(silent: true);
+      await lockVault(silent: true);
 
       final session = await SmrtSqliteEngine.openEmpty();
       final ledger = LedgerDatabase(session.db);
       SampleVaultSeeder.seedIndianBusinessDemo(ledger);
 
       final displayName = ledger.getBusinessProfile().businessName;
-      final sessionKey = await SmrtVaultCodec.deriveKey(password: password);
-      final rawSqlite = session.exportSqliteBytes();
-      final encrypted = await SmrtVaultCodec.encrypt(
-        sqliteBytes: rawSqlite,
-        sessionKey: sessionKey,
-        vaultDisplayName: displayName,
+      final sessionKey = await SmrtVaultCodec.createNewSessionKey(
+        password: password,
+        recoveryKeyPhrase: VaultRecoveryKey.generatePhrase(),
+        params: kdfParams,
+      );
+
+      final nowUtc = DateTime.now().toUtc();
+      final meta = VaultEncryptedMetadata(
+        businessName: displayName,
         schemaVersion: kLedgerSchemaVersion,
+        appVersion: '0.2.0',
+        revision: 1,
+        lastSavedDevice: VaultFileStore.currentDeviceName,
+        lastSavedAt: nowUtc,
+        createdAt: nowUtc,
+      );
+
+      final encrypted = await SmrtVaultCodec.encryptV2(
+        sqliteBytes: session.exportSqliteBytes(),
+        sessionKey: sessionKey,
+        metadata: meta,
       );
 
       final ref = await VaultFileStore.createVaultFile(
         baseName: 'bharat_apex_demo',
         displayName: displayName,
         encryptedBytes: encrypted,
+        isSampleDemo: true,
       );
 
-      _sqliteSession = session;
-      _ledgerDb = ledger;
-      _sessionKey = sessionKey;
-      _activeVaultRef = ref;
-      _lastSavedAt = DateTime.now();
-
-      _reloadSnapshots();
+      await _activateUnlockedSession(
+        session: session,
+        ledger: ledger,
+        sessionKey: sessionKey,
+        ref: ref,
+        meta: meta,
+        readOnly: false,
+      );
       await refreshAvailableVaults();
     } finally {
       _setBusy(false);
     }
   }
 
-  Future<void> unlockVault(VaultFileRef ref, String password) async {
-    _setBusy(true, 'Deriving key & verifying AES-256-GCM vault...');
+  /// Checks if another device holds an active `.smrtlock` on [ref] (§3.4).
+  Future<VaultLockMarker?> checkLockMarker(VaultFileRef ref) =>
+      VaultFileStore.readLockMarker(ref);
+
+  Future<void> unlockVault(
+    VaultFileRef ref,
+    String passwordOrRecoveryKey, {
+    bool openReadOnly = false,
+  }) async {
+    _setBusy(true, 'Deriving Argon2id key & verifying AES-256-GCM vault...');
     try {
-      final bytes = await VaultFileStore.readVaultBytes(ref);
+      final rawFileBytes = await VaultFileStore.readVaultBytes(ref);
       final decrypted = await SmrtVaultCodec.decrypt(
-        fileBytes: bytes,
-        password: password,
+        fileBytes: rawFileBytes,
+        passwordOrRecoveryKey: passwordOrRecoveryKey,
       );
 
-      lockVault(silent: true);
+      await lockVault(silent: true);
       final session = await SmrtSqliteEngine.openFromBytes(decrypted.sqliteBytes);
-      LedgerSchema.initialize(session.db);
+      final detectedSchema = LedgerSchema.detectSchemaVersion(session.db);
+
+      if (decrypted.needsFormatUpgrade || detectedSchema == 1) {
+        // Migrate in RAM first with strict pre/post total verification (§3.1)
+        // Hold original v1 bytes until user explicitly approves upgrade & keeps .v1.bak (§3.3)!
+        LedgerSchema.migrateV1ToV2(session.db);
+        _pendingLegacyV1Bytes = rawFileBytes;
+        _pendingLegacyPassword = passwordOrRecoveryKey;
+      } else {
+        LedgerSchema.initializeV2(session.db);
+        _pendingLegacyV1Bytes = null;
+        _pendingLegacyPassword = null;
+      }
+
       final ledger = LedgerDatabase(session.db);
-      ledger.recordAuditEvent(
-        eventType: 'VAULT_UNLOCKED',
-        summary: 'Unlocked ${ref.fileName}',
+      final resolvedName = ledger.getBusinessProfile().businessName;
+      final updatedRef = ref.copyWith(
+        displayName: resolvedName,
+        sizeBytes: rawFileBytes.length,
       );
 
-      _sqliteSession = session;
-      _ledgerDb = ledger;
-      _sessionKey = decrypted.sessionKey;
-      _activeVaultRef = ref;
-      _lastSavedAt = ref.lastModified;
+      await _activateUnlockedSession(
+        session: session,
+        ledger: ledger,
+        sessionKey: decrypted.sessionKey,
+        ref: updatedRef,
+        meta: decrypted.metadata.copyWith(businessName: resolvedName),
+        readOnly: openReadOnly || _pendingLegacyV1Bytes != null,
+      );
+      await VaultFileStore.rememberRecentVault(updatedRef);
 
-      _reloadSnapshots();
-      await _persistEncryptedVault();
+      if (!openReadOnly && _pendingLegacyV1Bytes == null) {
+        ledger.recordAuditEvent(
+          eventType: 'VAULT_UNLOCKED',
+          summary: decrypted.unlockedWithRecoveryKey
+              ? 'Unlocked ${ref.fileName} using 24-word Recovery Key'
+              : 'Unlocked ${ref.fileName}',
+        );
+        _reloadSnapshots();
+        await _persistEncryptedVault();
+      } else {
+        _reloadSnapshots();
+      }
     } finally {
       _setBusy(false);
     }
   }
 
-  Future<PickedVaultFile?> pickExternalVaultFile() {
-    return VaultFileStore.pickExternalVaultFile();
+  /// Explicitly upgrades an opened legacy v1 `.smrtledg` file to v2 Argon2id+DEK,
+  /// keeping a `<file>.v1.bak` copy untouched first (§3.3).
+  Future<(String backupPath, String recoveryPhrase)> approveV1ToV2Upgrade({
+    Argon2Params kdfParams = const Argon2Params(),
+  }) async {
+    if (_pendingLegacyV1Bytes == null ||
+        _pendingLegacyPassword == null ||
+        _activeVaultRef == null ||
+        _sqliteSession == null) {
+      throw StateError('No pending v1 vault upgrade.');
+    }
+    _setBusy(true, 'Backing up .v1.bak & upgrading vault to Argon2id v2...');
+    try {
+      final bakPath = await VaultFileStore.saveV1Backup(
+        _activeVaultRef!,
+        _pendingLegacyV1Bytes!,
+      );
+      final recoveryPhrase = VaultRecoveryKey.generatePhrase();
+      final newKey = await SmrtVaultCodec.createNewSessionKey(
+        password: _pendingLegacyPassword!,
+        recoveryKeyPhrase: recoveryPhrase,
+        params: kdfParams,
+      );
+      _sessionKey?.wipe();
+      _sessionKey = newKey;
+      _pendingLegacyV1Bytes = null;
+      _pendingLegacyPassword = null;
+      _isReadOnlySession = false;
+
+      _ledgerDb!.recordAuditEvent(
+        eventType: 'FORMAT_UPGRADED_V2',
+        summary: 'Upgraded .smrtledg container from v1 (PBKDF2) to v2 (Argon2id + DEK). Backup saved at $bakPath.',
+      );
+      await _persistEncryptedVault(forceOverwrite: true);
+      _reloadSnapshots();
+      return (bakPath, recoveryPhrase);
+    } finally {
+      _setBusy(false);
+    }
   }
+
+  Future<PickedVaultFile?> pickExternalVaultFile() =>
+      VaultFileStore.pickExternalVaultFile();
 
   Future<void> unlockPickedExternalVault({
     required PickedVaultFile picked,
-    required String password,
+    required String passwordOrRecoveryKey,
+    bool openReadOnly = false,
   }) async {
     _setBusy(true, 'Decrypting ${picked.fileName}...');
     try {
       final decrypted = await SmrtVaultCodec.decrypt(
         fileBytes: picked.bytes,
-        password: password,
+        passwordOrRecoveryKey: passwordOrRecoveryKey,
       );
       final session = await SmrtSqliteEngine.openFromBytes(decrypted.sqliteBytes);
-      LedgerSchema.initialize(session.db);
+      final detectedSchema = LedgerSchema.detectSchemaVersion(session.db);
+      final isV1 = decrypted.needsFormatUpgrade || detectedSchema == 1;
+      if (isV1) {
+        LedgerSchema.migrateV1ToV2(session.db);
+      } else {
+        LedgerSchema.initializeV2(session.db);
+      }
       final ledger = LedgerDatabase(session.db);
       final displayName = ledger.getBusinessProfile().businessName;
 
@@ -266,120 +462,368 @@ class LedgerController extends ChangeNotifier {
         displayName: displayName,
       );
 
-      lockVault(silent: true);
-      _sqliteSession = session;
-      _ledgerDb = ledger;
-      _sessionKey = decrypted.sessionKey;
-      _activeVaultRef = ref;
-      _lastSavedAt = DateTime.now();
-
-      ledger.recordAuditEvent(
-        eventType: 'VAULT_IMPORTED',
-        summary: 'Opened portable vault ${picked.fileName}',
+      await lockVault(silent: true);
+      if (isV1) {
+        _pendingLegacyV1Bytes = picked.bytes;
+        _pendingLegacyPassword = passwordOrRecoveryKey;
+      }
+      await _activateUnlockedSession(
+        session: session,
+        ledger: ledger,
+        sessionKey: decrypted.sessionKey,
+        ref: ref,
+        meta: decrypted.metadata.copyWith(businessName: displayName),
+        readOnly: openReadOnly || isV1,
       );
-      _reloadSnapshots();
-      await _persistEncryptedVault();
+      if (!openReadOnly && !isV1) {
+        ledger.recordAuditEvent(
+          eventType: 'VAULT_OPENED',
+          summary: 'Opened portable vault ${picked.fileName} (${ref.canWriteOriginal ? "in-place write-back" : "export required"})',
+        );
+        _reloadSnapshots();
+        await _persistEncryptedVault();
+      } else {
+        _reloadSnapshots();
+      }
       await refreshAvailableVaults();
     } finally {
       _setBusy(false);
     }
   }
 
-  Future<void> deleteLocalVault(VaultFileRef ref) async {
-    if (_activeVaultRef?.id == ref.id) {
-      lockVault();
+  Future<void> _activateUnlockedSession({
+    required SmrtSqliteSession session,
+    required LedgerDatabase ledger,
+    required VaultSessionKey sessionKey,
+    required VaultFileRef ref,
+    required VaultEncryptedMetadata meta,
+    required bool readOnly,
+  }) async {
+    _sqliteSession = session;
+    _ledgerDb = ledger;
+    _sessionKey = sessionKey;
+    _activeVaultRef = ref;
+    _vaultMeta = meta;
+    _isReadOnlySession = readOnly;
+    _pendingConflict = null;
+    _knownFileSizeBytes = ref.sizeBytes;
+    _knownFileModifiedAt = ref.lastModified;
+    _lastSavedAt = ref.lastModified;
+    _hasPendingExportToOriginal = !ref.canWriteOriginal;
+    _saveStatus = readOnly
+        ? VaultSaveStatus.readOnly
+        : (ref.canWriteOriginal
+            ? VaultSaveStatus.saved
+            : VaultSaveStatus.unsavedToOriginal);
+
+    if (!readOnly) {
+      await VaultFileStore.writeLockMarker(
+        ref,
+        VaultLockMarker(
+          deviceName: VaultFileStore.currentDeviceName,
+          openedAt: DateTime.now().toUtc(),
+        ),
+      );
     }
-    await VaultFileStore.deleteLocalVault(ref);
-    await refreshAvailableVaults();
+    _reloadSnapshots();
   }
 
+  /// Changes the master password by re-wrapping ONLY the 32-byte DEK slot without
+  /// re-encrypting the SQLite payload bytes (§3.3)!
   Future<void> changeVaultPassword({
     required String currentPassword,
     required String newPassword,
   }) async {
-    if (!isUnlocked || _activeVaultRef == null) return;
-    _setBusy(true, 'Re-encrypting vault with new master password...');
+    if (!isUnlocked || _activeVaultRef == null || _sessionKey == null) return;
+    if (_isReadOnlySession) {
+      throw const FinancialIntegrityException('Cannot change password in read-only mode.');
+    }
+    _setBusy(true, 'Re-wrapping DEK slot with new Argon2id password...');
     try {
-      // Verify current password against stored ciphertext
       final currentBytes = await VaultFileStore.readVaultBytes(_activeVaultRef!);
       final verified = await SmrtVaultCodec.decrypt(
         fileBytes: currentBytes,
-        password: currentPassword,
+        passwordOrRecoveryKey: currentPassword,
       );
       verified.sessionKey.wipe();
 
-      final newKey = await SmrtVaultCodec.deriveKey(password: newPassword);
+      final (rewrappedBytes, updatedSessionKey) =
+          await SmrtVaultCodec.rewrapKeySlotsInPlace(
+        existingV2Bytes: currentBytes,
+        currentSessionKey: _sessionKey!,
+        newPassword: newPassword,
+      );
+
       _sessionKey?.wipe();
-      _sessionKey = newKey;
+      _sessionKey = updatedSessionKey;
+
+      final updatedRef = await VaultFileStore.writeVaultBytes(
+        _activeVaultRef!,
+        rewrappedBytes,
+        expectedSizeBytes: _knownFileSizeBytes,
+        expectedLastModified: _knownFileModifiedAt,
+      );
+      _activeVaultRef = updatedRef;
+      _knownFileSizeBytes = updatedRef.sizeBytes;
+      _knownFileModifiedAt = updatedRef.lastModified;
+      _lastSavedAt = DateTime.now();
+
       _ledgerDb!.recordAuditEvent(
         eventType: 'PASSWORD_CHANGED',
-        summary: 'Master vault password rotated with fresh 256-bit salt',
+        summary: 'Rotated master password (DEK re-wrapped without payload re-encryption)',
       );
-      await _persistEncryptedVault();
       _reloadSnapshots();
+      await _persistEncryptedVault();
     } finally {
       _setBusy(false);
     }
   }
 
+  /// Generates a fresh 24-word Recovery Key and re-wraps Slot 2 without re-encrypting payload.
+  Future<String> regenerateRecoveryKey(String currentPassword) async {
+    if (!isUnlocked || _activeVaultRef == null || _sessionKey == null) {
+      throw StateError('Vault is locked.');
+    }
+    _setBusy(true, 'Generating new 24-word Recovery Key...');
+    try {
+      final currentBytes = await VaultFileStore.readVaultBytes(_activeVaultRef!);
+      final verified = await SmrtVaultCodec.decrypt(
+        fileBytes: currentBytes,
+        passwordOrRecoveryKey: currentPassword,
+      );
+      verified.sessionKey.wipe();
+
+      final phrase = VaultRecoveryKey.generatePhrase();
+      final (rewrappedBytes, updatedKey) =
+          await SmrtVaultCodec.rewrapKeySlotsInPlace(
+        existingV2Bytes: currentBytes,
+        currentSessionKey: _sessionKey!,
+        newPassword: currentPassword,
+        newRecoveryKeyPhrase: phrase,
+      );
+      _sessionKey?.wipe();
+      _sessionKey = updatedKey;
+
+      final updatedRef = await VaultFileStore.writeVaultBytes(
+        _activeVaultRef!,
+        rewrappedBytes,
+        expectedSizeBytes: _knownFileSizeBytes,
+        expectedLastModified: _knownFileModifiedAt,
+      );
+      _activeVaultRef = updatedRef;
+      _knownFileSizeBytes = updatedRef.sizeBytes;
+      _knownFileModifiedAt = updatedRef.lastModified;
+      _ledgerDb!.recordAuditEvent(
+        eventType: 'RECOVERY_KEY_ROTATED',
+        summary: 'Generated new 24-word Recovery Key slot',
+      );
+      _reloadSnapshots();
+      await _persistEncryptedVault();
+      return phrase;
+    } finally {
+      _setBusy(false);
+    }
+  }
+
+  // Conflict Resolution Actions (§3.4)
+  Future<void> resolveConflictOverwrite() async {
+    _pendingConflict = null;
+    await _persistEncryptedVault(forceOverwrite: true);
+  }
+
+  Future<VaultFileRef> resolveConflictSaveAsCopy() async {
+    if (!isUnlocked || _sqliteSession == null || _sessionKey == null) {
+      throw StateError('Vault is locked.');
+    }
+    _pendingConflict = null;
+    final nextRev = (_vaultMeta?.revision ?? 1) + 1;
+    final meta = (_vaultMeta ??
+            VaultEncryptedMetadata(
+              businessName: profile.businessName,
+              schemaVersion: kLedgerSchemaVersion,
+              appVersion: '0.2.0',
+              revision: nextRev,
+              lastSavedDevice: VaultFileStore.currentDeviceName,
+              lastSavedAt: DateTime.now().toUtc(),
+              createdAt: DateTime.now().toUtc(),
+            ))
+        .copyWith(
+      businessName: profile.businessName,
+      revision: nextRev,
+      lastSavedDevice: VaultFileStore.currentDeviceName,
+      lastSavedAt: DateTime.now().toUtc(),
+    );
+    final encrypted = await SmrtVaultCodec.encryptV2(
+      sqliteBytes: _sqliteSession!.exportSqliteBytes(),
+      sessionKey: _sessionKey!,
+      metadata: meta,
+    );
+    final copyRef = await VaultFileStore.createVaultFile(
+      baseName: '${profile.businessName}_copy',
+      displayName: '${profile.businessName} (Copy)',
+      encryptedBytes: encrypted,
+    );
+    _activeVaultRef = copyRef;
+    _vaultMeta = meta;
+    _knownFileSizeBytes = copyRef.sizeBytes;
+    _knownFileModifiedAt = copyRef.lastModified;
+    _saveStatus = VaultSaveStatus.saved;
+    _lastSavedAt = DateTime.now();
+    await refreshAvailableVaults();
+    notifyListeners();
+    return copyRef;
+  }
+
+  Future<void> resolveConflictReloadTheirs(String password) async {
+    final ref = _activeVaultRef;
+    if (ref == null) return;
+    _pendingConflict = null;
+    await unlockVault(ref, password);
+  }
+
+  Future<void> forgetRecentVault(VaultFileRef ref) async {
+    await VaultFileStore.forgetRecentVault(ref.id);
+    await refreshAvailableVaults();
+  }
+
+  Future<void> deleteLocalVault(VaultFileRef ref) async {
+    if (_activeVaultRef?.id == ref.id) {
+      await lockVault();
+    }
+    await VaultFileStore.deleteLocalVault(ref);
+    await refreshAvailableVaults();
+  }
+
   Future<String> exportEncryptedVaultCopy({bool preferSaveDialog = false}) async {
-    if (!isUnlocked || _activeVaultRef == null) {
+    if (!isUnlocked || _activeVaultRef == null || _sqliteSession == null || _sessionKey == null) {
       throw StateError('No active unlocked vault.');
     }
-    await _persistEncryptedVault();
+    if (!_isReadOnlySession && _pendingLegacyV1Bytes == null) {
+      await _persistEncryptedVault();
+    }
     final bytes = await VaultFileStore.readVaultBytes(_activeVaultRef!);
-    return VaultFileStore.exportOrShareBytes(
+    final msg = await VaultFileStore.exportOrShareBytes(
       fileName: _activeVaultRef!.fileName,
       bytes: bytes,
       mimeType: 'application/octet-stream',
       subject: '${profile.businessName} — Encrypted SMRT Ledger Vault',
       preferSaveDialog: preferSaveDialog,
     );
+    _hasPendingExportToOriginal = false;
+    if (!_isReadOnlySession) {
+      _saveStatus = VaultSaveStatus.saved;
+    }
+    notifyListeners();
+    return msg;
   }
 
-  void lockVault({bool silent = false}) {
+  Future<void> lockVault({bool silent = false}) async {
+    final ref = _activeVaultRef;
+    if (ref != null && !_isReadOnlySession) {
+      await VaultFileStore.removeLockMarker(ref);
+    }
     _sqliteSession?.disposeAndWipe();
     _sqliteSession = null;
     _ledgerDb = null;
     _sessionKey?.wipe();
     _sessionKey = null;
     _activeVaultRef = null;
+    _vaultMeta = null;
+    _pendingConflict = null;
+    _pendingLegacyV1Bytes = null;
+    _pendingLegacyPassword = null;
+    _isReadOnlySession = false;
+    _hasPendingExportToOriginal = false;
     _profile = null;
+    _profiles = [];
+    _activeProfile = null;
+    _chartOfAccounts = [];
     _parties = [];
     _accounts = [];
     _recentEntries = [];
+    _recycleBin = [];
+    _financialYears = [];
     _dashboardStats = null;
     _vaultCounts = const {};
-    if (!silent) {
-      notifyListeners();
-    }
+    if (!silent) notifyListeners();
   }
 
-  Future<void> _persistEncryptedVault() async {
-    if (!isUnlocked || _activeVaultRef == null) return;
-    final rawSqlite = _sqliteSession!.exportSqliteBytes();
-    final encrypted = await SmrtVaultCodec.encrypt(
-      sqliteBytes: rawSqlite,
-      sessionKey: _sessionKey!,
-      vaultDisplayName: profile.businessName,
+  Future<void> _persistEncryptedVault({bool forceOverwrite = false}) async {
+    if (!isUnlocked || _activeVaultRef == null || _isReadOnlySession) return;
+    if (_pendingLegacyV1Bytes != null) return;
+
+    _saveStatus = VaultSaveStatus.saving;
+    notifyListeners();
+
+    final nextRev = (_vaultMeta?.revision ?? 0) + 1;
+    final nowUtc = DateTime.now().toUtc();
+    final nextMeta = (_vaultMeta ??
+            VaultEncryptedMetadata(
+              businessName: profile.businessName,
+              schemaVersion: kLedgerSchemaVersion,
+              appVersion: '0.2.0',
+              revision: nextRev,
+              lastSavedDevice: VaultFileStore.currentDeviceName,
+              lastSavedAt: nowUtc,
+              createdAt: nowUtc,
+            ))
+        .copyWith(
+      businessName: profile.businessName,
       schemaVersion: kLedgerSchemaVersion,
+      appVersion: '0.2.0',
+      revision: nextRev,
+      lastSavedDevice: VaultFileStore.currentDeviceName,
+      lastSavedAt: nowUtc,
     );
-    _activeVaultRef = await VaultFileStore.writeVaultBytes(
-      _activeVaultRef!,
-      encrypted,
-      updatedDisplayName: profile.businessName,
+
+    final encrypted = await SmrtVaultCodec.encryptV2(
+      sqliteBytes: _sqliteSession!.exportSqliteBytes(),
+      sessionKey: _sessionKey!,
+      metadata: nextMeta,
     );
-    _lastSavedAt = DateTime.now();
-    await refreshAvailableVaults();
+
+    try {
+      final updatedRef = await VaultFileStore.writeVaultBytes(
+        _activeVaultRef!,
+        encrypted,
+        updatedDisplayName: profile.businessName,
+        expectedSizeBytes: _knownFileSizeBytes,
+        expectedLastModified: _knownFileModifiedAt,
+        forceOverwrite: forceOverwrite,
+      );
+      _activeVaultRef = updatedRef;
+      _vaultMeta = nextMeta;
+      _knownFileSizeBytes = updatedRef.sizeBytes;
+      _knownFileModifiedAt = updatedRef.lastModified;
+      _lastSavedAt = DateTime.now();
+      _pendingConflict = null;
+      _hasPendingExportToOriginal = !updatedRef.canWriteOriginal;
+      _saveStatus = updatedRef.canWriteOriginal
+          ? VaultSaveStatus.saved
+          : VaultSaveStatus.unsavedToOriginal;
+      await refreshAvailableVaults();
+      notifyListeners();
+    } on VaultConflictException catch (conflict) {
+      _pendingConflict = conflict;
+      _saveStatus = VaultSaveStatus.conflict;
+      notifyListeners();
+      rethrow;
+    }
   }
 
   void _reloadSnapshots() {
     final db = _ledgerDb;
     if (db == null) return;
     _profile = db.getBusinessProfile();
+    _profiles = db.getProfiles();
+    _activeProfile = _profiles.where((p) => p.id == db.activeProfileId).firstOrNull ??
+        _profiles.firstOrNull;
+    _chartOfAccounts = db.getChartOfAccounts();
     _parties = db.getPartySummaries();
     _accounts = db.getPaymentAccounts();
     _recentEntries = db.getEntries(limit: 40);
+    _recycleBin = db.getRecycleBinEntries();
+    _financialYears = db.getFinancialYears();
     _dashboardStats = db.getDashboardStats();
     _vaultCounts = db.getVaultCounts();
     notifyListeners();
@@ -388,26 +832,84 @@ class LedgerController extends ChangeNotifier {
   Future<void> _commitMutation(void Function(LedgerDatabase db) action) async {
     final db = _ledgerDb;
     if (db == null) throw StateError('Vault is locked.');
+    if (_isReadOnlySession) {
+      throw const FinancialIntegrityException(
+        'This vault is currently open in Read-Only mode.',
+      );
+    }
     action(db);
     _reloadSnapshots();
     await _persistEncryptedVault();
   }
 
   // ---------------------------------------------------------------------------
-  // Business Profile & GST Toggle
+  // Business Settings, Mode, Period Lock, Profiles & Chart of Accounts
   // ---------------------------------------------------------------------------
 
-  Future<void> toggleGstMode(bool enabled) async {
-    await _commitMutation((db) => db.setGstEnabled(enabled));
+  Future<void> toggleGstMode(bool enabled, {DateTime? effectiveDate}) async {
+    await _commitMutation(
+      (db) => db.setGstEnabled(enabled, effectiveDate: effectiveDate),
+    );
+  }
+
+  Future<void> setAccountingMode(AccountingMode mode) async {
+    await _commitMutation((db) => db.setAccountingMode(mode));
   }
 
   Future<void> updateBusinessProfile(BusinessProfile updated) async {
     await _commitMutation((db) => db.updateBusinessProfile(updated));
   }
 
-  // ---------------------------------------------------------------------------
-  // Payment Accounts
-  // ---------------------------------------------------------------------------
+  Future<void> lockPeriodUntil(DateTime date, {String reason = 'Period lock'}) async {
+    await _commitMutation((db) => db.lockPeriodUntil(date, reason: reason));
+  }
+
+  Future<void> unlockPeriod(String reason) async {
+    final actor = _activeProfile;
+    if (actor == null) throw StateError('No active profile.');
+    await _commitMutation((db) => db.unlockPeriod(reason: reason, actor: actor));
+  }
+
+  Future<void> closeFinancialYear(String fyLabel) async {
+    final actor = _activeProfile;
+    if (actor == null) throw StateError('No active profile.');
+    await _commitMutation((db) => db.closeFinancialYear(fyLabel, actor: actor));
+  }
+
+  Future<void> switchProfile(VaultProfile target, {String pin = ''}) async {
+    final db = _ledgerDb;
+    if (db == null) return;
+    if (target.hasPin && !db.verifyProfilePin(target.id, pin)) {
+      throw const FinancialIntegrityException('Incorrect profile PIN.');
+    }
+    db.setActiveProfile(target);
+    _activeProfile = target;
+    db.recordAuditEvent(
+      eventType: 'PROFILE_SWITCHED',
+      summary: 'Active operator switched to ${target.name} (${target.role.label})',
+    );
+    _reloadSnapshots();
+  }
+
+  Future<String> saveLocalProfile({
+    String? id,
+    required String name,
+    required ProfileRole role,
+    String? pin,
+    ProfilePermissions? permissions,
+  }) async {
+    late String savedId;
+    await _commitMutation((db) {
+      savedId = db.saveProfile(
+        id: id,
+        name: name,
+        role: role,
+        pin: pin,
+        permissions: permissions,
+      );
+    });
+    return savedId;
+  }
 
   Future<String> savePaymentAccount({
     String? id,
@@ -416,7 +918,8 @@ class LedgerController extends ChangeNotifier {
     String accountNumber = '',
     String ifscCode = '',
     String upiId = '',
-    double openingBalance = 0,
+    Money overdraftLimit = Money.zero,
+    Money openingBalance = Money.zero,
     bool isDefault = false,
   }) async {
     late String acctId;
@@ -428,6 +931,7 @@ class LedgerController extends ChangeNotifier {
         accountNumber: accountNumber,
         ifscCode: ifscCode,
         upiId: upiId,
+        overdraftLimit: overdraftLimit,
         openingBalance: openingBalance,
         isDefault: isDefault,
       );
@@ -435,8 +939,30 @@ class LedgerController extends ChangeNotifier {
     return acctId;
   }
 
+  Future<String> saveLedgerAccount({
+    String? id,
+    required String code,
+    required String name,
+    required AccountGroup group,
+    String subGroup = '',
+    Money openingBalance = Money.zero,
+  }) async {
+    late String acctId;
+    await _commitMutation((db) {
+      acctId = db.saveLedgerAccount(
+        id: id,
+        code: code,
+        name: name,
+        group: group,
+        subGroup: subGroup,
+        openingBalance: openingBalance,
+      );
+    });
+    return acctId;
+  }
+
   // ---------------------------------------------------------------------------
-  // Parties CRUD
+  // Parties CRUD, Archive & Merge
   // ---------------------------------------------------------------------------
 
   PartySummary? getPartySummary(String partyId) {
@@ -451,17 +977,28 @@ class LedgerController extends ChangeNotifier {
     required String name,
     PartyType partyType = PartyType.customer,
     String phone = '',
+    String secondaryPhones = '',
     String email = '',
     String address = '',
+    String shippingAddress = '',
     String city = '',
-    String stateCode = '27',
+    String stateCode = '',
     String gstin = '',
     String pan = '',
-    double openingBalance = 0,
-    double creditLimit = 0,
+    String udyamNo = '',
+    bool isMsme = false,
+    Money openingBalance = Money.zero,
+    DateTime? openingBalanceDate,
+    Money creditLimit = Money.zero,
+    String creditLimitAction = 'warn',
     int creditDays = 30,
+    RateBps discountRate = RateBps.zero,
+    String partyGroup = '',
+    String tags = '',
+    String areaRoute = '',
     String category = 'General',
     String notes = '',
+    bool doNotRemind = false,
   }) async {
     late String savedId;
     await _commitMutation((db) {
@@ -470,40 +1007,67 @@ class LedgerController extends ChangeNotifier {
         name: name,
         partyType: partyType,
         phone: phone,
+        secondaryPhones: secondaryPhones,
         email: email,
         address: address,
+        shippingAddress: shippingAddress,
         city: city,
         stateCode: stateCode,
         gstin: gstin,
         pan: pan,
+        udyamNo: udyamNo,
+        isMsme: isMsme,
         openingBalance: openingBalance,
+        openingBalanceDate: openingBalanceDate,
         creditLimit: creditLimit,
+        creditLimitAction: creditLimitAction,
         creditDays: creditDays,
+        discountRate: discountRate,
+        partyGroup: partyGroup,
+        tags: tags,
+        areaRoute: areaRoute,
         category: category,
         notes: notes,
+        doNotRemind: doNotRemind,
       );
     });
     return savedId;
+  }
+
+  Future<void> archiveParty(String partyId, {bool archived = true}) async {
+    await _commitMutation((db) => db.archiveParty(partyId, archived: archived));
   }
 
   Future<void> deleteParty(String partyId) async {
     await _commitMutation((db) => db.deleteParty(partyId));
   }
 
+  Future<void> mergeParties({
+    required String sourcePartyId,
+    required String targetPartyId,
+  }) async {
+    await _commitMutation(
+      (db) => db.mergeParties(
+        sourcePartyId: sourcePartyId,
+        targetPartyId: targetPartyId,
+      ),
+    );
+  }
+
   // ---------------------------------------------------------------------------
-  // Entries & Invoices CRUD
+  // Entries, Invoices, Versioning, Recycle Bin & Cancellation
   // ---------------------------------------------------------------------------
 
   Future<String> addLedgerEntry({
     required VoucherType voucherType,
-    required double amount,
+    required Money amount,
     DateTime? entryDate,
     DateTime? dueDate,
     String? partyId,
     String? accountId,
     String? toAccountId,
     bool? isDebitOverride,
-    double gstRate = 0,
+    RateBps gstRate = RateBps.zero,
     bool gstApplied = false,
     bool isInterstate = false,
     bool isTaxInclusive = false,
@@ -511,6 +1075,8 @@ class LedgerController extends ChangeNotifier {
     String referenceNo = '',
     String category = 'General',
     String narration = '',
+    String? idempotencyKey,
+    List<({String accountId, String? partyId, Money debit, Money credit, String narration})>? customJournalLines,
   }) async {
     late String entryId;
     await _commitMutation((db) {
@@ -531,6 +1097,8 @@ class LedgerController extends ChangeNotifier {
         referenceNo: referenceNo,
         category: category,
         narration: narration,
+        idempotencyKey: idempotencyKey,
+        customJournalLines: customJournalLines,
       );
     });
     return entryId;
@@ -538,7 +1106,7 @@ class LedgerController extends ChangeNotifier {
 
   Future<void> updateLedgerEntry({
     required String id,
-    required double amount,
+    required Money amount,
     required DateTime entryDate,
     DateTime? dueDate,
     String? accountId,
@@ -546,6 +1114,7 @@ class LedgerController extends ChangeNotifier {
     required String referenceNo,
     required String category,
     required String narration,
+    String reason = 'Edited entry',
   }) async {
     await _commitMutation((db) {
       db.updateLedgerEntry(
@@ -558,12 +1127,25 @@ class LedgerController extends ChangeNotifier {
         referenceNo: referenceNo,
         category: category,
         narration: narration,
+        reason: reason,
       );
     });
   }
 
-  Future<void> deleteLedgerEntry(String id) async {
-    await _commitMutation((db) => db.deleteLedgerEntry(id));
+  Future<void> deleteLedgerEntry(String id, {String reason = 'Moved to Recycle Bin'}) async {
+    await _commitMutation((db) => db.deleteLedgerEntry(id, reason: reason));
+  }
+
+  Future<void> restoreLedgerEntry(String id) async {
+    await _commitMutation((db) => db.restoreLedgerEntry(id));
+  }
+
+  Future<void> purgeFromRecycleBin(String id) async {
+    await _commitMutation((db) => db.purgeFromRecycleBin(id));
+  }
+
+  Future<void> cancelInvoice(String invoiceId, {required String reason}) async {
+    await _commitMutation((db) => db.cancelInvoice(invoiceId, reason: reason));
   }
 
   Future<String> createInvoice({
@@ -575,13 +1157,25 @@ class LedgerController extends ChangeNotifier {
     required bool gstApplied,
     required bool isInterstate,
     bool isTaxInclusive = false,
+    bool isReverseCharge = false,
+    bool isComposition = false,
+    bool isExportLut = false,
     required List<InvoiceLineItem> items,
-    double extraDiscount = 0,
+    Money extraDiscount = Money.zero,
+    Money extraCharges = Money.zero,
+    Money extraChargesTax = Money.zero,
     bool autoRoundOff = true,
-    double paidAmount = 0,
+    Money paidAmount = Money.zero,
     PaymentMode paymentMode = PaymentMode.credit,
     String? accountId,
+    String irn = '',
+    String ackNo = '',
+    String ewayBillNo = '',
+    String vehicleNo = '',
+    String lrNo = '',
+    String transporterName = '',
     String notes = '',
+    String? idempotencyKey,
   }) async {
     late String invoiceId;
     await _commitMutation((db) {
@@ -594,27 +1188,44 @@ class LedgerController extends ChangeNotifier {
         gstApplied: gstApplied,
         isInterstate: isInterstate,
         isTaxInclusive: isTaxInclusive,
+        isReverseCharge: isReverseCharge,
+        isComposition: isComposition,
+        isExportLut: isExportLut,
         items: items,
         extraDiscount: extraDiscount,
+        extraCharges: extraCharges,
+        extraChargesTax: extraChargesTax,
         autoRoundOff: autoRoundOff,
         paidAmount: paidAmount,
         paymentMode: paymentMode,
         accountId: accountId,
+        irn: irn,
+        ackNo: ackNo,
+        ewayBillNo: ewayBillNo,
+        vehicleNo: vehicleNo,
+        lrNo: lrNo,
+        transporterName: transporterName,
         notes: notes,
+        idempotencyKey: idempotencyKey,
       );
     });
     return invoiceId;
   }
 
   // ---------------------------------------------------------------------------
-  // Read Queries & Reports
+  // Queries & Financial Reports
   // ---------------------------------------------------------------------------
 
   List<RunningLedgerRow> getPartyLedgerRows(String partyId) =>
       _ledgerDb?.getPartyLedgerRows(partyId) ?? const [];
 
-  Invoice? getInvoiceById(String invoiceId) =>
-      _ledgerDb?.getInvoiceById(invoiceId);
+  List<JournalLine> getJournalLinesForVoucher(String voucherId) =>
+      _ledgerDb?.getJournalLinesForVoucher(voucherId) ?? const [];
+
+  List<EntityVersion> getEntityVersions(String entityType, String entityId) =>
+      _ledgerDb?.getEntityVersions(entityType, entityId) ?? const [];
+
+  Invoice? getInvoiceById(String invoiceId) => _ledgerDb?.getInvoiceById(invoiceId);
 
   List<LedgerEntry> queryEntries({
     DateTime? startDate,
@@ -640,34 +1251,49 @@ class LedgerController extends ChangeNotifier {
   ProfitAndLossReport getProfitAndLoss({DateTime? startDate, DateTime? endDate}) =>
       _ledgerDb?.getProfitAndLoss(startDate: startDate, endDate: endDate) ??
       const ProfitAndLossReport(
-        totalSales: 0,
-        otherIncome: 0,
-        totalPurchases: 0,
-        operatingExpenses: 0,
+        totalSales: Money.zero,
+        otherIncome: Money.zero,
+        totalPurchases: Money.zero,
+        operatingExpenses: Money.zero,
         expenseByCategory: {},
         incomeByCategory: {},
       );
 
-  TrialBalanceReport getTrialBalance() =>
-      _ledgerDb?.getTrialBalance() ??
-      const TrialBalanceReport(rows: [], totalDebit: 0, totalCredit: 0);
+  TrialBalanceReport getTrialBalance({DateTime? asOfDate}) =>
+      _ledgerDb?.getTrialBalance(asOfDate: asOfDate) ??
+      const TrialBalanceReport(
+        rows: [],
+        totalDebit: Money.zero,
+        totalCredit: Money.zero,
+      );
+
+  BalanceSheetReport getBalanceSheet({DateTime? asOfDate}) =>
+      _ledgerDb?.getBalanceSheet(asOfDate: asOfDate) ??
+      const BalanceSheetReport(
+        assets: [],
+        liabilities: [],
+        equity: [],
+        netProfitOrLoss: Money.zero,
+        totalAssets: Money.zero,
+        totalLiabilitiesAndEquity: Money.zero,
+      );
 
   GstSummaryReport getGstSummary({DateTime? startDate, DateTime? endDate}) =>
       _ledgerDb?.getGstSummary(startDate: startDate, endDate: endDate) ??
       const GstSummaryReport(
-        outwardTaxable: 0,
-        outwardCgst: 0,
-        outwardSgst: 0,
-        outwardIgst: 0,
-        outwardCess: 0,
-        b2bTaxable: 0,
-        b2cTaxable: 0,
+        outwardTaxable: Money.zero,
+        outwardCgst: Money.zero,
+        outwardSgst: Money.zero,
+        outwardIgst: Money.zero,
+        outwardCess: Money.zero,
+        b2bTaxable: Money.zero,
+        b2cTaxable: Money.zero,
         outwardInvoiceCount: 0,
-        inwardTaxable: 0,
-        inwardCgst: 0,
-        inwardSgst: 0,
-        inwardIgst: 0,
-        inwardCess: 0,
+        inwardTaxable: Money.zero,
+        inwardCgst: Money.zero,
+        inwardSgst: Money.zero,
+        inwardIgst: Money.zero,
+        inwardCess: Money.zero,
         inwardInvoiceCount: 0,
         outwardRateBuckets: [],
         inwardRateBuckets: [],
@@ -677,7 +1303,7 @@ class LedgerController extends ChangeNotifier {
   List<AuditLogEntry> getAuditLogs() => _ledgerDb?.getAuditLogs() ?? const [];
 
   // ---------------------------------------------------------------------------
-  // Exports (PDF & CSV)
+  // Exports
   // ---------------------------------------------------------------------------
 
   Future<String> exportPartyStatementPdf(String partyId) async {
@@ -691,7 +1317,7 @@ class LedgerController extends ChangeNotifier {
     );
     final safeName = summary.party.name.replaceAll(RegExp(r'[^a-zA-Z0-9]+'), '_');
     return VaultFileStore.exportOrShareBytes(
-      fileName: 'Ledger_${safeName}.pdf',
+      fileName: 'Ledger_$safeName.pdf',
       bytes: bytes,
       mimeType: 'application/pdf',
       subject: '${summary.party.name} — Party Ledger Statement',
@@ -709,7 +1335,7 @@ class LedgerController extends ChangeNotifier {
     );
     final safeNo = invoice.invoiceNo.replaceAll(RegExp(r'[^a-zA-Z0-9]+'), '_');
     return VaultFileStore.exportOrShareBytes(
-      fileName: '${safeNo}.pdf',
+      fileName: '$safeNo.pdf',
       bytes: bytes,
       mimeType: 'application/pdf',
       subject: '${invoice.invoiceNo} — ${profile.businessName}',
@@ -765,12 +1391,11 @@ class LedgerController extends ChangeNotifier {
 
   @override
   void dispose() {
-    lockVault(silent: true);
+    unawaited(lockVault(silent: true));
     super.dispose();
   }
 }
 
-/// Zero-dependency InheritedNotifier scope exposing [LedgerController] cleanly down the widget tree.
 class LedgerScope extends InheritedNotifier<LedgerController> {
   const LedgerScope({
     super.key,

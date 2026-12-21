@@ -1,11 +1,12 @@
+import 'money.dart';
 import 'party.dart';
 
 class MonthlyCashflowPoint {
-  final String monthLabel; // e.g. "Oct"
+  final String monthLabel;
   final int year;
   final int month;
-  final double inflow;
-  final double outflow;
+  final Money inflow;
+  final Money outflow;
 
   const MonthlyCashflowPoint({
     required this.monthLabel,
@@ -17,18 +18,21 @@ class MonthlyCashflowPoint {
 }
 
 class DashboardStats {
-  final double totalReceivable;
-  final double totalPayable;
+  final Money totalReceivable;
+  final Money totalPayable;
   final int receivablePartyCount;
   final int payablePartyCount;
   final int totalPartyCount;
-  final double totalCashAndBank;
-  final double monthInflow;
-  final double monthOutflow;
-  final double monthSales;
-  final double monthPurchases;
-  final double outputGstThisMonth;
-  final double inputGstThisMonth;
+  final Money totalCashAndBank;
+  final Money monthInflow;
+  final Money monthOutflow;
+  final Money monthSales;
+  final Money monthPurchases;
+  final Money todaySales;
+  final Money todayCollections;
+  final Money todayExpenses;
+  final Money outputGstThisMonth;
+  final Money inputGstThisMonth;
   final List<MonthlyCashflowPoint> cashflowHistory;
   final List<PartySummary> overdueParties;
 
@@ -43,24 +47,29 @@ class DashboardStats {
     required this.monthOutflow,
     required this.monthSales,
     required this.monthPurchases,
+    this.todaySales = Money.zero,
+    this.todayCollections = Money.zero,
+    this.todayExpenses = Money.zero,
     required this.outputGstThisMonth,
     required this.inputGstThisMonth,
     required this.cashflowHistory,
     required this.overdueParties,
   });
 
-  double get netPosition => totalReceivable - totalPayable;
-  double get netMonthCashflow => monthInflow - monthOutflow;
-  double get netGstPayable => outputGstThisMonth - inputGstThisMonth;
+  Money get netPosition => totalReceivable - totalPayable;
+  Money get netMonthCashflow => monthInflow - monthOutflow;
+  Money get netGstPayable => outputGstThisMonth - inputGstThisMonth;
 }
 
 class TrialBalanceRow {
+  final String accountCode;
   final String accountName;
-  final String groupName; // Assets, Liabilities, Income, Expenses, Parties
-  final double debit;
-  final double credit;
+  final String groupName;
+  final Money debit;
+  final Money credit;
 
   const TrialBalanceRow({
+    this.accountCode = '',
     required this.accountName,
     required this.groupName,
     required this.debit,
@@ -70,8 +79,8 @@ class TrialBalanceRow {
 
 class TrialBalanceReport {
   final List<TrialBalanceRow> rows;
-  final double totalDebit;
-  final double totalCredit;
+  final Money totalDebit;
+  final Money totalCredit;
 
   const TrialBalanceReport({
     required this.rows,
@@ -79,16 +88,17 @@ class TrialBalanceReport {
     required this.totalCredit,
   });
 
-  bool get isBalanced => (totalDebit - totalCredit).abs() < 0.05;
+  /// Exact integer zero-drift check: ΣDebit == ΣCredit to the exact paisa!
+  bool get isBalanced => totalDebit.paise == totalCredit.paise;
 }
 
 class ProfitAndLossReport {
-  final double totalSales;
-  final double otherIncome;
-  final double totalPurchases;
-  final double operatingExpenses;
-  final Map<String, double> expenseByCategory;
-  final Map<String, double> incomeByCategory;
+  final Money totalSales;
+  final Money otherIncome;
+  final Money totalPurchases;
+  final Money operatingExpenses;
+  final Map<String, Money> expenseByCategory;
+  final Map<String, Money> incomeByCategory;
 
   const ProfitAndLossReport({
     required this.totalSales,
@@ -99,21 +109,61 @@ class ProfitAndLossReport {
     required this.incomeByCategory,
   });
 
-  double get totalIncome => totalSales + otherIncome;
-  double get totalExpenses => totalPurchases + operatingExpenses;
-  double get grossProfit => totalSales - totalPurchases;
-  double get netProfit => totalIncome - totalExpenses;
-  double get netMarginPercent =>
-      totalIncome > 0 ? (netProfit / totalIncome) * 100 : 0;
+  Money get totalIncome => totalSales + otherIncome;
+  Money get totalExpenses => totalPurchases + operatingExpenses;
+  Money get grossProfit => totalSales - totalPurchases;
+  Money get netProfit => totalIncome - totalExpenses;
+
+  /// Net margin in basis points (e.g. 2550 = 25.50%).
+  RateBps get netMarginBps {
+    if (totalIncome.paise <= 0) return RateBps.zero;
+    final bps = Money.roundHalfUpBigInt(
+      BigInt.from(netProfit.paise) * BigInt.from(10000),
+      BigInt.from(totalIncome.paise),
+    );
+    return RateBps(bps);
+  }
+}
+
+class BalanceSheetRow {
+  final String name;
+  final String subGroup;
+  final Money amount;
+
+  const BalanceSheetRow({
+    required this.name,
+    required this.subGroup,
+    required this.amount,
+  });
+}
+
+class BalanceSheetReport {
+  final List<BalanceSheetRow> assets;
+  final List<BalanceSheetRow> liabilities;
+  final List<BalanceSheetRow> equity;
+  final Money netProfitOrLoss;
+  final Money totalAssets;
+  final Money totalLiabilitiesAndEquity;
+
+  const BalanceSheetReport({
+    required this.assets,
+    required this.liabilities,
+    required this.equity,
+    required this.netProfitOrLoss,
+    required this.totalAssets,
+    required this.totalLiabilitiesAndEquity,
+  });
+
+  bool get isBalanced => totalAssets.paise == totalLiabilitiesAndEquity.paise;
 }
 
 class GstRateBucket {
-  final double rate;
-  final double taxableValue;
-  final double cgst;
-  final double sgst;
-  final double igst;
-  final double cess;
+  final RateBps rate;
+  final Money taxableValue;
+  final Money cgst;
+  final Money sgst;
+  final Money igst;
+  final Money cess;
   final int invoiceCount;
 
   const GstRateBucket({
@@ -126,18 +176,18 @@ class GstRateBucket {
     required this.invoiceCount,
   });
 
-  double get totalTax => cgst + sgst + igst + cess;
+  Money get totalTax => cgst + sgst + igst + cess;
 }
 
 class HsnSummaryRow {
   final String hsnSac;
-  final double quantity;
+  final QtyMilli quantity;
   final String unit;
-  final double taxableValue;
-  final double cgst;
-  final double sgst;
-  final double igst;
-  final double cess;
+  final Money taxableValue;
+  final Money cgst;
+  final Money sgst;
+  final Money igst;
+  final Money cess;
 
   const HsnSummaryRow({
     required this.hsnSac,
@@ -150,26 +200,24 @@ class HsnSummaryRow {
     required this.cess,
   });
 
-  double get totalTax => cgst + sgst + igst + cess;
+  Money get totalTax => cgst + sgst + igst + cess;
 }
 
 class GstSummaryReport {
-  // Outward Supplies (GSTR-1 Style)
-  final double outwardTaxable;
-  final double outwardCgst;
-  final double outwardSgst;
-  final double outwardIgst;
-  final double outwardCess;
-  final double b2bTaxable;
-  final double b2cTaxable;
+  final Money outwardTaxable;
+  final Money outwardCgst;
+  final Money outwardSgst;
+  final Money outwardIgst;
+  final Money outwardCess;
+  final Money b2bTaxable;
+  final Money b2cTaxable;
   final int outwardInvoiceCount;
 
-  // Inward Supplies / ITC (GSTR-2 Style)
-  final double inwardTaxable;
-  final double inwardCgst;
-  final double inwardSgst;
-  final double inwardIgst;
-  final double inwardCess;
+  final Money inwardTaxable;
+  final Money inwardCgst;
+  final Money inwardSgst;
+  final Money inwardIgst;
+  final Money inwardCess;
   final int inwardInvoiceCount;
 
   final List<GstRateBucket> outwardRateBuckets;
@@ -196,19 +244,20 @@ class GstSummaryReport {
     required this.hsnRows,
   });
 
-  double get totalOutputTax =>
+  Money get totalOutputTax =>
       outwardCgst + outwardSgst + outwardIgst + outwardCess;
-  double get totalInputTax =>
+  Money get totalInputTax =>
       inwardCgst + inwardSgst + inwardIgst + inwardCess;
-  double get netGstPayable => totalOutputTax - totalInputTax;
+  Money get netGstPayable => totalOutputTax - totalInputTax;
 }
 
 class AgingRow {
   final PartySummary partySummary;
-  final double currentAmount;
-  final double days1To30;
-  final double days31To60;
-  final double days60Plus;
+  final Money currentAmount;
+  final Money days1To30;
+  final Money days31To60;
+  final Money days61To90;
+  final Money days90Plus;
   final int maxOverdueDays;
 
   const AgingRow({
@@ -216,7 +265,8 @@ class AgingRow {
     required this.currentAmount,
     required this.days1To30,
     required this.days31To60,
-    required this.days60Plus,
+    required this.days61To90,
+    required this.days90Plus,
     required this.maxOverdueDays,
   });
 }
@@ -227,6 +277,10 @@ class AuditLogEntry {
   final String summary;
   final String? entityType;
   final String? entityId;
+  final String? profileId;
+  final String profileName;
+  final String? oldValuesJson;
+  final String? newValuesJson;
   final DateTime createdAt;
 
   const AuditLogEntry({
@@ -235,6 +289,10 @@ class AuditLogEntry {
     required this.summary,
     this.entityType,
     this.entityId,
+    this.profileId,
+    this.profileName = 'Owner',
+    this.oldValuesJson,
+    this.newValuesJson,
     required this.createdAt,
   });
 
@@ -245,6 +303,10 @@ class AuditLogEntry {
       summary: (row['summary'] as String?) ?? '',
       entityType: row['entity_type'] as String?,
       entityId: row['entity_id'] as String?,
+      profileId: row['profile_id'] as String?,
+      profileName: (row['profile_name'] as String?) ?? 'Owner',
+      oldValuesJson: row['old_values_json'] as String?,
+      newValuesJson: row['new_values_json'] as String?,
       createdAt: DateTime.tryParse((row['created_at'] as String?) ?? '') ??
           DateTime.now(),
     );

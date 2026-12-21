@@ -1,9 +1,51 @@
 import 'package:sqlite3/common.dart';
+import 'package:uuid/uuid.dart';
 
-const int kLedgerSchemaVersion = 1;
+import '../constants/accounting_constants.dart';
+import '../models/money.dart';
+import '../utils/date_helpers.dart';
+
+const int kLedgerSchemaVersion = 2;
+
+class VaultMigrationException implements Exception {
+  final String message;
+  const VaultMigrationException(this.message);
+  @override
+  String toString() => message;
+}
 
 class LedgerSchema {
-  static void initialize(CommonDatabase db) {
+  static const Uuid _uuid = Uuid();
+
+  /// Detects schema version of an opened SQLite database (`0` if empty, `1` for v0.1, `2` for v0.2).
+  static int detectSchemaVersion(CommonDatabase db) {
+    final tables = db
+        .select("SELECT name FROM sqlite_master WHERE type='table';")
+        .map((r) => r['name'] as String)
+        .toSet();
+    if (tables.isEmpty) return 0;
+    if (tables.contains('vault_meta')) {
+      final rows = db.select(
+        "SELECT value FROM vault_meta WHERE key = 'schema_version';",
+      );
+      if (rows.isNotEmpty) {
+        return int.tryParse(rows.first['value'] as String) ?? 1;
+      }
+    }
+    if (tables.contains('journal_lines') && tables.contains('vouchers')) {
+      return 2;
+    }
+    if (tables.contains('ledger_entries')) {
+      return 1;
+    }
+    return 0;
+  }
+
+  /// Creates all Schema v2 tables (strict INTEGER paise/milli-units/bps,
+  /// ON DELETE RESTRICT everywhere on financial data, real double-entry `journal_lines`).
+  static void initializeV2(CommonDatabase db) {
+    db.execute('PRAGMA foreign_keys = ON;');
+
     db.execute('''
       CREATE TABLE IF NOT EXISTS vault_meta (
         key TEXT PRIMARY KEY,
@@ -20,22 +62,36 @@ class LedgerSchema {
         email TEXT NOT NULL DEFAULT '',
         address TEXT NOT NULL DEFAULT '',
         city TEXT NOT NULL DEFAULT '',
-        state_code TEXT NOT NULL DEFAULT '27',
+        state_code TEXT NOT NULL DEFAULT '',
         gstin TEXT NOT NULL DEFAULT '',
         pan TEXT NOT NULL DEFAULT '',
+        udyam_no TEXT NOT NULL DEFAULT '',
         upi_id TEXT NOT NULL DEFAULT '',
+        bank_name TEXT NOT NULL DEFAULT '',
+        bank_account_no TEXT NOT NULL DEFAULT '',
+        bank_ifsc TEXT NOT NULL DEFAULT '',
+        logo_base64 TEXT NOT NULL DEFAULT '',
+        signature_base64 TEXT NOT NULL DEFAULT '',
+        business_type TEXT NOT NULL DEFAULT 'wholesale',
+        accounting_mode TEXT NOT NULL DEFAULT 'simple',
         gst_enabled INTEGER NOT NULL DEFAULT 1,
+        gst_effective_date TEXT,
+        composition_scheme INTEGER NOT NULL DEFAULT 0,
         currency_symbol TEXT NOT NULL DEFAULT '₹',
         indian_numbering INTEGER NOT NULL DEFAULT 1,
-        financial_year TEXT NOT NULL DEFAULT '2026-27',
+        date_format TEXT NOT NULL DEFAULT 'dd MMM yyyy',
+        fy_start_month INTEGER NOT NULL DEFAULT 4,
+        financial_year TEXT NOT NULL,
+        period_locked_until TEXT,
         invoice_prefix TEXT NOT NULL DEFAULT 'INV',
         purchase_prefix TEXT NOT NULL DEFAULT 'PUR',
         payment_prefix TEXT NOT NULL DEFAULT 'PMT',
         receipt_prefix TEXT NOT NULL DEFAULT 'RCP',
-        next_invoice_seq INTEGER NOT NULL DEFAULT 1,
-        next_purchase_seq INTEGER NOT NULL DEFAULT 1,
-        next_payment_seq INTEGER NOT NULL DEFAULT 1,
-        next_receipt_seq INTEGER NOT NULL DEFAULT 1,
+        reset_series_per_fy INTEGER NOT NULL DEFAULT 1,
+        allow_negative_stock INTEGER NOT NULL DEFAULT 1,
+        inventory_enabled INTEGER NOT NULL DEFAULT 1,
+        payroll_enabled INTEGER NOT NULL DEFAULT 0,
+        multi_currency_enabled INTEGER NOT NULL DEFAULT 0,
         terms_and_notes TEXT NOT NULL DEFAULT 'Thank you for your business.',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
@@ -43,14 +99,56 @@ class LedgerSchema {
     ''');
 
     db.execute('''
-      CREATE TABLE IF NOT EXISTS payment_accounts (
+      CREATE TABLE IF NOT EXISTS profiles (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
-        account_type TEXT NOT NULL DEFAULT 'cash',
+        role TEXT NOT NULL DEFAULT 'owner',
+        pin_hash TEXT NOT NULL DEFAULT '',
+        pin_salt TEXT NOT NULL DEFAULT '',
+        permissions_json TEXT NOT NULL DEFAULT '{}',
+        is_active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL
+      );
+    ''');
+
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS financial_years (
+        id TEXT PRIMARY KEY,
+        label TEXT NOT NULL UNIQUE,
+        start_date TEXT NOT NULL,
+        end_date TEXT NOT NULL,
+        is_closed INTEGER NOT NULL DEFAULT 0,
+        closed_at TEXT,
+        closed_by_profile_id TEXT REFERENCES profiles(id) ON DELETE RESTRICT
+      );
+    ''');
+
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS voucher_series (
+        id TEXT PRIMARY KEY,
+        voucher_type TEXT NOT NULL,
+        fy_label TEXT NOT NULL,
+        prefix TEXT NOT NULL,
+        next_seq INTEGER NOT NULL DEFAULT 1,
+        UNIQUE(voucher_type, fy_label)
+      );
+    ''');
+
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS accounts (
+        id TEXT PRIMARY KEY,
+        code TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        account_group TEXT NOT NULL,
+        sub_group TEXT NOT NULL DEFAULT '',
+        normal_side TEXT NOT NULL DEFAULT 'debit',
+        is_system INTEGER NOT NULL DEFAULT 0,
+        payment_account_type TEXT,
         account_number TEXT NOT NULL DEFAULT '',
         ifsc_code TEXT NOT NULL DEFAULT '',
         upi_id TEXT NOT NULL DEFAULT '',
-        opening_balance REAL NOT NULL DEFAULT 0,
+        overdraft_limit_paise INTEGER NOT NULL DEFAULT 0,
+        opening_balance_paise INTEGER NOT NULL DEFAULT 0,
         is_default INTEGER NOT NULL DEFAULT 0,
         is_archived INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL
@@ -63,17 +161,28 @@ class LedgerSchema {
         name TEXT NOT NULL,
         party_type TEXT NOT NULL DEFAULT 'customer',
         phone TEXT NOT NULL DEFAULT '',
+        secondary_phones TEXT NOT NULL DEFAULT '',
         email TEXT NOT NULL DEFAULT '',
-        address TEXT NOT NULL DEFAULT '',
+        billing_address TEXT NOT NULL DEFAULT '',
+        shipping_address TEXT NOT NULL DEFAULT '',
         city TEXT NOT NULL DEFAULT '',
-        state_code TEXT NOT NULL DEFAULT '27',
+        state_code TEXT NOT NULL DEFAULT '',
         gstin TEXT NOT NULL DEFAULT '',
         pan TEXT NOT NULL DEFAULT '',
-        opening_balance REAL NOT NULL DEFAULT 0,
-        credit_limit REAL NOT NULL DEFAULT 0,
+        udyam_no TEXT NOT NULL DEFAULT '',
+        is_msme INTEGER NOT NULL DEFAULT 0,
+        opening_balance_paise INTEGER NOT NULL DEFAULT 0,
+        opening_balance_date TEXT,
+        credit_limit_paise INTEGER NOT NULL DEFAULT 0,
+        credit_limit_action TEXT NOT NULL DEFAULT 'warn',
         credit_days INTEGER NOT NULL DEFAULT 30,
+        discount_bps INTEGER NOT NULL DEFAULT 0,
+        party_group TEXT NOT NULL DEFAULT '',
+        tags TEXT NOT NULL DEFAULT '',
+        area_route TEXT NOT NULL DEFAULT '',
         category TEXT NOT NULL DEFAULT 'General',
         notes TEXT NOT NULL DEFAULT '',
+        do_not_remind INTEGER NOT NULL DEFAULT 0,
         is_archived INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
@@ -83,29 +192,52 @@ class LedgerSchema {
     db.execute('''
       CREATE TABLE IF NOT EXISTS invoices (
         id TEXT PRIMARY KEY,
-        invoice_no TEXT NOT NULL,
-        invoice_type TEXT NOT NULL,
-        party_id TEXT NOT NULL REFERENCES parties(id) ON DELETE CASCADE,
+        invoice_no TEXT NOT NULL UNIQUE,
+        doc_type TEXT NOT NULL DEFAULT 'sale_invoice',
+        status TEXT NOT NULL DEFAULT 'sent',
+        source_doc_id TEXT REFERENCES invoices(id) ON DELETE RESTRICT,
+        party_id TEXT NOT NULL REFERENCES parties(id) ON DELETE RESTRICT,
         invoice_date TEXT NOT NULL,
         due_date TEXT,
-        place_of_supply_code TEXT NOT NULL DEFAULT '27',
+        fy_label TEXT NOT NULL DEFAULT '',
+        place_of_supply_code TEXT NOT NULL DEFAULT '',
         gst_applied INTEGER NOT NULL DEFAULT 0,
         is_interstate INTEGER NOT NULL DEFAULT 0,
+        is_union_territory INTEGER NOT NULL DEFAULT 0,
+        is_reverse_charge INTEGER NOT NULL DEFAULT 0,
+        is_composition INTEGER NOT NULL DEFAULT 0,
+        is_export_lut INTEGER NOT NULL DEFAULT 0,
         is_tax_inclusive INTEGER NOT NULL DEFAULT 0,
-        subtotal REAL NOT NULL DEFAULT 0,
-        discount_amount REAL NOT NULL DEFAULT 0,
-        taxable_amount REAL NOT NULL DEFAULT 0,
-        cgst_total REAL NOT NULL DEFAULT 0,
-        sgst_total REAL NOT NULL DEFAULT 0,
-        igst_total REAL NOT NULL DEFAULT 0,
-        cess_total REAL NOT NULL DEFAULT 0,
-        round_off REAL NOT NULL DEFAULT 0,
-        grand_total REAL NOT NULL DEFAULT 0,
-        paid_amount REAL NOT NULL DEFAULT 0,
+        subtotal_paise INTEGER NOT NULL DEFAULT 0,
+        discount_paise INTEGER NOT NULL DEFAULT 0,
+        extra_charges_paise INTEGER NOT NULL DEFAULT 0,
+        extra_charges_tax_paise INTEGER NOT NULL DEFAULT 0,
+        taxable_paise INTEGER NOT NULL DEFAULT 0,
+        cgst_paise INTEGER NOT NULL DEFAULT 0,
+        sgst_paise INTEGER NOT NULL DEFAULT 0,
+        igst_paise INTEGER NOT NULL DEFAULT 0,
+        cess_paise INTEGER NOT NULL DEFAULT 0,
+        round_off_paise INTEGER NOT NULL DEFAULT 0,
+        grand_total_paise INTEGER NOT NULL DEFAULT 0,
+        paid_paise INTEGER NOT NULL DEFAULT 0,
         payment_mode TEXT NOT NULL DEFAULT 'credit',
-        account_id TEXT REFERENCES payment_accounts(id) ON DELETE SET NULL,
+        account_id TEXT REFERENCES accounts(id) ON DELETE RESTRICT,
+        irn TEXT NOT NULL DEFAULT '',
+        ack_no TEXT NOT NULL DEFAULT '',
+        eway_bill_no TEXT NOT NULL DEFAULT '',
+        einvoice_qr TEXT NOT NULL DEFAULT '',
+        vehicle_no TEXT NOT NULL DEFAULT '',
+        lr_no TEXT NOT NULL DEFAULT '',
+        transporter_name TEXT NOT NULL DEFAULT '',
+        tds_paise INTEGER NOT NULL DEFAULT 0,
+        tcs_paise INTEGER NOT NULL DEFAULT 0,
         notes TEXT NOT NULL DEFAULT '',
         ledger_entry_id TEXT,
+        version INTEGER NOT NULL DEFAULT 1,
+        deleted_at TEXT,
+        deleted_by TEXT,
+        delete_reason TEXT,
+        cancel_reason TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -114,53 +246,91 @@ class LedgerSchema {
     db.execute('''
       CREATE TABLE IF NOT EXISTS invoice_items (
         id TEXT PRIMARY KEY,
-        invoice_id TEXT NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+        invoice_id TEXT NOT NULL REFERENCES invoices(id) ON DELETE RESTRICT,
         sort_order INTEGER NOT NULL DEFAULT 0,
+        item_id TEXT,
         item_name TEXT NOT NULL,
         hsn_sac TEXT NOT NULL DEFAULT '',
-        quantity REAL NOT NULL DEFAULT 1,
+        quantity_milli INTEGER NOT NULL DEFAULT 1000,
         unit TEXT NOT NULL DEFAULT 'PCS',
-        unit_price REAL NOT NULL DEFAULT 0,
-        discount_percent REAL NOT NULL DEFAULT 0,
-        gst_rate REAL NOT NULL DEFAULT 0,
-        cess_rate REAL NOT NULL DEFAULT 0,
-        taxable_value REAL NOT NULL DEFAULT 0,
-        cgst_amount REAL NOT NULL DEFAULT 0,
-        sgst_amount REAL NOT NULL DEFAULT 0,
-        igst_amount REAL NOT NULL DEFAULT 0,
-        cess_amount REAL NOT NULL DEFAULT 0,
-        line_total REAL NOT NULL DEFAULT 0
+        unit_price_paise INTEGER NOT NULL DEFAULT 0,
+        discount_bps INTEGER NOT NULL DEFAULT 0,
+        discount_flat_paise INTEGER NOT NULL DEFAULT 0,
+        gst_rate_bps INTEGER NOT NULL DEFAULT 0,
+        cess_rate_bps INTEGER NOT NULL DEFAULT 0,
+        taxable_paise INTEGER NOT NULL DEFAULT 0,
+        cgst_paise INTEGER NOT NULL DEFAULT 0,
+        sgst_paise INTEGER NOT NULL DEFAULT 0,
+        igst_paise INTEGER NOT NULL DEFAULT 0,
+        cess_paise INTEGER NOT NULL DEFAULT 0,
+        line_total_paise INTEGER NOT NULL DEFAULT 0
       );
     ''');
 
     db.execute('''
-      CREATE TABLE IF NOT EXISTS ledger_entries (
+      CREATE TABLE IF NOT EXISTS vouchers (
         id TEXT PRIMARY KEY,
+        entry_seq INTEGER NOT NULL DEFAULT 0,
+        idempotency_key TEXT UNIQUE,
         voucher_no TEXT NOT NULL,
         voucher_type TEXT NOT NULL,
+        fy_label TEXT NOT NULL DEFAULT '',
         entry_date TEXT NOT NULL,
         due_date TEXT,
-        party_id TEXT REFERENCES parties(id) ON DELETE CASCADE,
-        account_id TEXT REFERENCES payment_accounts(id) ON DELETE SET NULL,
-        to_account_id TEXT REFERENCES payment_accounts(id) ON DELETE SET NULL,
-        debit_amount REAL NOT NULL DEFAULT 0,
-        credit_amount REAL NOT NULL DEFAULT 0,
-        amount REAL NOT NULL DEFAULT 0,
-        taxable_amount REAL NOT NULL DEFAULT 0,
-        cgst_amount REAL NOT NULL DEFAULT 0,
-        sgst_amount REAL NOT NULL DEFAULT 0,
-        igst_amount REAL NOT NULL DEFAULT 0,
-        cess_amount REAL NOT NULL DEFAULT 0,
-        gst_rate REAL NOT NULL DEFAULT 0,
+        party_id TEXT REFERENCES parties(id) ON DELETE RESTRICT,
+        account_id TEXT REFERENCES accounts(id) ON DELETE RESTRICT,
+        to_account_id TEXT REFERENCES accounts(id) ON DELETE RESTRICT,
+        debit_paise INTEGER NOT NULL DEFAULT 0,
+        credit_paise INTEGER NOT NULL DEFAULT 0,
+        amount_paise INTEGER NOT NULL DEFAULT 0,
+        taxable_paise INTEGER NOT NULL DEFAULT 0,
+        cgst_paise INTEGER NOT NULL DEFAULT 0,
+        sgst_paise INTEGER NOT NULL DEFAULT 0,
+        igst_paise INTEGER NOT NULL DEFAULT 0,
+        cess_paise INTEGER NOT NULL DEFAULT 0,
+        gst_rate_bps INTEGER NOT NULL DEFAULT 0,
         is_interstate INTEGER NOT NULL DEFAULT 0,
         gst_applied INTEGER NOT NULL DEFAULT 0,
         payment_mode TEXT NOT NULL DEFAULT 'cash',
         reference_no TEXT NOT NULL DEFAULT '',
         category TEXT NOT NULL DEFAULT 'General',
         narration TEXT NOT NULL DEFAULT '',
-        invoice_id TEXT REFERENCES invoices(id) ON DELETE CASCADE,
+        invoice_id TEXT REFERENCES invoices(id) ON DELETE RESTRICT,
+        status TEXT NOT NULL DEFAULT 'active',
+        version INTEGER NOT NULL DEFAULT 1,
+        created_by_profile_id TEXT REFERENCES profiles(id) ON DELETE RESTRICT,
+        deleted_at TEXT,
+        deleted_by TEXT,
+        delete_reason TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
+      );
+    ''');
+
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS journal_lines (
+        id TEXT PRIMARY KEY,
+        voucher_id TEXT NOT NULL REFERENCES vouchers(id) ON DELETE RESTRICT,
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE RESTRICT,
+        party_id TEXT REFERENCES parties(id) ON DELETE RESTRICT,
+        debit_paise INTEGER NOT NULL DEFAULT 0 CHECK (debit_paise >= 0),
+        credit_paise INTEGER NOT NULL DEFAULT 0 CHECK (credit_paise >= 0),
+        narration TEXT NOT NULL DEFAULT '',
+        CHECK (NOT (debit_paise > 0 AND credit_paise > 0))
+      );
+    ''');
+
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS entity_versions (
+        id TEXT PRIMARY KEY,
+        entity_type TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        snapshot_json TEXT NOT NULL,
+        changed_at TEXT NOT NULL,
+        changed_by_profile_id TEXT,
+        changed_by_name TEXT NOT NULL DEFAULT 'Owner',
+        reason TEXT NOT NULL DEFAULT ''
       );
     ''');
 
@@ -171,21 +341,38 @@ class LedgerSchema {
         summary TEXT NOT NULL,
         entity_type TEXT,
         entity_id TEXT,
+        profile_id TEXT,
+        profile_name TEXT NOT NULL DEFAULT 'Owner',
+        old_values_json TEXT,
+        new_values_json TEXT,
         created_at TEXT NOT NULL
       );
     ''');
 
+    // Performance indexes (tuned for 100k+ vouchers & 5k+ parties §5 #15)
     db.execute(
-      'CREATE INDEX IF NOT EXISTS idx_entries_party_date ON ledger_entries(party_id, entry_date);',
+      'CREATE INDEX IF NOT EXISTS idx_vouchers_party_date ON vouchers(party_id, entry_date, entry_seq);',
     );
     db.execute(
-      'CREATE INDEX IF NOT EXISTS idx_entries_date ON ledger_entries(entry_date DESC);',
+      'CREATE INDEX IF NOT EXISTS idx_vouchers_date_seq ON vouchers(entry_date DESC, entry_seq DESC);',
     );
     db.execute(
-      'CREATE INDEX IF NOT EXISTS idx_entries_account ON ledger_entries(account_id);',
+      'CREATE INDEX IF NOT EXISTS idx_vouchers_deleted ON vouchers(deleted_at, status);',
     );
     db.execute(
-      'CREATE INDEX IF NOT EXISTS idx_entries_type ON ledger_entries(voucher_type);',
+      'CREATE INDEX IF NOT EXISTS idx_vouchers_type ON vouchers(voucher_type);',
+    );
+    db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_vouchers_account ON vouchers(account_id);',
+    );
+    db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_jlines_voucher ON journal_lines(voucher_id);',
+    );
+    db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_jlines_account ON journal_lines(account_id);',
+    );
+    db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_jlines_party ON journal_lines(party_id);',
     );
     db.execute(
       'CREATE INDEX IF NOT EXISTS idx_invoices_party ON invoices(party_id, invoice_date DESC);',
@@ -193,10 +380,628 @@ class LedgerSchema {
     db.execute(
       'CREATE INDEX IF NOT EXISTS idx_invoice_items_inv ON invoice_items(invoice_id);',
     );
+    db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_versions_entity ON entity_versions(entity_type, entity_id, version DESC);',
+    );
+    db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);',
+    );
 
     db.execute(
-      "INSERT OR REPLACE INTO vault_meta(key, value) VALUES ('schema_version', ?), ('app_version', '0.1.0');",
+      "INSERT OR REPLACE INTO vault_meta(key, value) VALUES ('schema_version', ?), ('app_version', '0.2.0');",
       ['$kLedgerSchemaVersion'],
     );
+  }
+
+  /// Seeds the default editable Indian Chart of Accounts (§3.7).
+  static void seedDefaultChartOfAccounts(CommonDatabase db, {String? nowIso}) {
+    final now = nowIso ?? DateTime.now().toIso8601String();
+    final defaults = <(String code, String name, AccountGroup grp, String sub)>[
+      (SystemAccountCodes.sundryDebtors, 'Sundry Debtors', AccountGroup.assets, 'Current Assets'),
+      (SystemAccountCodes.inputCgst, 'Input CGST (ITC)', AccountGroup.assets, 'Duties & Taxes'),
+      (SystemAccountCodes.inputSgst, 'Input SGST / UTGST (ITC)', AccountGroup.assets, 'Duties & Taxes'),
+      (SystemAccountCodes.inputIgst, 'Input IGST (ITC)', AccountGroup.assets, 'Duties & Taxes'),
+      (SystemAccountCodes.inputCess, 'Input GST Cess (ITC)', AccountGroup.assets, 'Duties & Taxes'),
+      (SystemAccountCodes.inventoryAsset, 'Stock / Inventory', AccountGroup.assets, 'Current Assets'),
+      (SystemAccountCodes.fixedAssets, 'Fixed Assets', AccountGroup.assets, 'Fixed Assets'),
+      (SystemAccountCodes.loansGiven, 'Loans & Advances Given', AccountGroup.assets, 'Current Assets'),
+      (SystemAccountCodes.prepaidExpenses, 'Prepaid Expenses', AccountGroup.assets, 'Current Assets'),
+      (SystemAccountCodes.sundryCreditors, 'Sundry Creditors', AccountGroup.liabilities, 'Current Liabilities'),
+      (SystemAccountCodes.outputCgst, 'Output CGST Payable', AccountGroup.liabilities, 'Duties & Taxes'),
+      (SystemAccountCodes.outputSgst, 'Output SGST / UTGST Payable', AccountGroup.liabilities, 'Duties & Taxes'),
+      (SystemAccountCodes.outputIgst, 'Output IGST Payable', AccountGroup.liabilities, 'Duties & Taxes'),
+      (SystemAccountCodes.outputCess, 'Output GST Cess Payable', AccountGroup.liabilities, 'Duties & Taxes'),
+      (SystemAccountCodes.tdsPayable, 'TDS / TCS Payable', AccountGroup.liabilities, 'Duties & Taxes'),
+      (SystemAccountCodes.loansTaken, 'Loans & Borrowings', AccountGroup.liabilities, 'Loans'),
+      (SystemAccountCodes.accruedExpenses, 'Accrued Expenses', AccountGroup.liabilities, 'Current Liabilities'),
+      (SystemAccountCodes.capital, 'Capital Account', AccountGroup.equity, 'Capital'),
+      (SystemAccountCodes.openingBalanceEquity, 'Opening Balance Equity', AccountGroup.equity, 'Capital'),
+      (SystemAccountCodes.drawings, 'Owner Drawings', AccountGroup.equity, 'Capital'),
+      (SystemAccountCodes.retainedEarnings, 'Retained Earnings', AccountGroup.equity, 'Capital'),
+      (SystemAccountCodes.suspense, 'Suspense Account', AccountGroup.equity, 'Suspense'),
+      (SystemAccountCodes.sales, 'Sales Account', AccountGroup.income, 'Direct Income'),
+      (SystemAccountCodes.salesReturn, 'Sales Returns & Allowances', AccountGroup.income, 'Direct Income'),
+      (SystemAccountCodes.directIncome, 'Direct / Cash Income', AccountGroup.income, 'Indirect Income'),
+      (SystemAccountCodes.interestIncome, 'Interest Income', AccountGroup.income, 'Indirect Income'),
+      (SystemAccountCodes.roundOffIncome, 'Round-Off Income', AccountGroup.income, 'Indirect Income'),
+      (SystemAccountCodes.discountReceived, 'Discount Received', AccountGroup.income, 'Indirect Income'),
+      (SystemAccountCodes.purchases, 'Purchase Account', AccountGroup.expenses, 'Direct Expenses'),
+      (SystemAccountCodes.purchaseReturn, 'Purchase Returns', AccountGroup.expenses, 'Direct Expenses'),
+      (SystemAccountCodes.operatingExpenses, 'Operating Expenses', AccountGroup.expenses, 'Indirect Expenses'),
+      (SystemAccountCodes.rentAndUtilities, 'Rent & Utilities', AccountGroup.expenses, 'Indirect Expenses'),
+      (SystemAccountCodes.salariesAndWages, 'Staff Salary & Wages', AccountGroup.expenses, 'Indirect Expenses'),
+      (SystemAccountCodes.transportAndFreight, 'Transport & Freight', AccountGroup.expenses, 'Indirect Expenses'),
+      (SystemAccountCodes.bankCharges, 'Bank Charges & Fees', AccountGroup.expenses, 'Indirect Expenses'),
+      (SystemAccountCodes.depreciationExpense, 'Depreciation Expense', AccountGroup.expenses, 'Indirect Expenses'),
+      (SystemAccountCodes.badDebtsExpense, 'Bad Debts Written Off', AccountGroup.expenses, 'Indirect Expenses'),
+      (SystemAccountCodes.roundOffExpense, 'Round-Off Expense', AccountGroup.expenses, 'Indirect Expenses'),
+      (SystemAccountCodes.discountAllowed, 'Discount Allowed', AccountGroup.expenses, 'Indirect Expenses'),
+    ];
+
+    for (final a in defaults) {
+      db.execute(
+        '''
+        INSERT OR IGNORE INTO accounts (
+          id, code, name, account_group, sub_group, normal_side, is_system, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 1, ?);
+        ''',
+        [_uuid.v4(), a.$1, a.$2, a.$3.label, a.$4, a.$3.normalSide, now],
+      );
+    }
+  }
+
+  /// Migrates a legacy v1 SQLite database (`REAL` money, `ledger_entries`) to Schema v2
+  /// (`INTEGER` paise, double-entry `journal_lines`), verifying total Debits, Credits,
+  /// Party net balances, and Account balances match before & after to the exact paisa (§3.1).
+  ///
+  /// Throws [VaultMigrationException] and rolls back completely on ANY discrepancy.
+  static void migrateV1ToV2(CommonDatabase db) {
+    final version = detectSchemaVersion(db);
+    if (version >= 2) {
+      initializeV2(db);
+      return;
+    }
+    if (version != 1) {
+      throw VaultMigrationException('Cannot migrate unsupported schema version $version.');
+    }
+
+    db.execute('PRAGMA foreign_keys = OFF;');
+    db.execute('BEGIN IMMEDIATE;');
+    try {
+      // 1. Capture pre-migration ground-truth totals in integer paise using round(x * 100)
+      final preParties = db.select('SELECT * FROM parties;');
+      final preEntries = db.select('SELECT * FROM ledger_entries ORDER BY entry_date ASC, created_at ASC;');
+      final preAccounts = db.select('SELECT * FROM payment_accounts;');
+      final preInvoices = db.select('SELECT * FROM invoices;');
+      final preInvoiceItems = db.select('SELECT * FROM invoice_items;');
+      final preProfileRows = db.select('SELECT * FROM business_profile WHERE id = 1;');
+      final preAudit = db.select('SELECT * FROM audit_logs;');
+
+      final expectedPartyNetPaise = <String, int>{};
+      for (final p in preParties) {
+        final pid = p['id'] as String;
+        expectedPartyNetPaise[pid] = Money.fromLegacyDouble(
+          ((p['opening_balance'] as num?) ?? 0).toDouble(),
+        ).paise;
+      }
+      var expectedTotalDrPaise = 0;
+      var expectedTotalCrPaise = 0;
+      for (final e in preEntries) {
+        final dr = Money.fromLegacyDouble(((e['debit_amount'] as num?) ?? 0).toDouble()).paise;
+        final cr = Money.fromLegacyDouble(((e['credit_amount'] as num?) ?? 0).toDouble()).paise;
+        expectedTotalDrPaise += dr;
+        expectedTotalCrPaise += cr;
+        final pid = e['party_id'] as String?;
+        if (pid != null && expectedPartyNetPaise.containsKey(pid)) {
+          expectedPartyNetPaise[pid] = expectedPartyNetPaise[pid]! + dr - cr;
+        }
+      }
+
+      // 2. Rename legacy tables out of the way
+      for (final t in [
+        'business_profile',
+        'payment_accounts',
+        'parties',
+        'invoices',
+        'invoice_items',
+        'ledger_entries',
+        'audit_logs',
+      ]) {
+        db.execute('ALTER TABLE $t RENAME TO _v1_$t;');
+      }
+
+      // 3. Create fresh Schema v2 tables + default Chart of Accounts
+      initializeV2(db);
+      final now = DateTime.now().toIso8601String();
+      seedDefaultChartOfAccounts(db, nowIso: now);
+
+      String sysAcctId(String code) =>
+          db.select('SELECT id FROM accounts WHERE code = ?;', [code]).first['id'] as String;
+
+      // 4. Migrate business_profile
+      String fyLabel = DateHelpers.currentFinancialYear();
+      if (preProfileRows.isNotEmpty) {
+        final r = preProfileRows.first;
+        fyLabel = (r['financial_year'] as String?) ?? fyLabel;
+        db.execute(
+          '''
+          INSERT INTO business_profile (
+            id, business_name, owner_name, phone, email, address, city, state_code,
+            gstin, pan, upi_id, gst_enabled, currency_symbol, indian_numbering,
+            fy_start_month, financial_year, invoice_prefix, purchase_prefix,
+            payment_prefix, receipt_prefix, terms_and_notes, created_at, updated_at
+          ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 4, ?, ?, ?, ?, ?, ?, ?, ?);
+          ''',
+          [
+            r['business_name'],
+            r['owner_name'] ?? '',
+            r['phone'] ?? '',
+            r['email'] ?? '',
+            r['address'] ?? '',
+            r['city'] ?? '',
+            r['state_code'] ?? '',
+            r['gstin'] ?? '',
+            r['pan'] ?? '',
+            r['upi_id'] ?? '',
+            r['gst_enabled'] ?? 1,
+            r['currency_symbol'] ?? '₹',
+            r['indian_numbering'] ?? 1,
+            fyLabel,
+            r['invoice_prefix'] ?? 'INV',
+            r['purchase_prefix'] ?? 'PUR',
+            r['payment_prefix'] ?? 'PMT',
+            r['receipt_prefix'] ?? 'RCP',
+            r['terms_and_notes'] ?? '',
+            r['created_at'] ?? now,
+            now,
+          ],
+        );
+      }
+
+      // Seed default Owner profile & active FY
+      final ownerId = _uuid.v4();
+      final ownerName = preProfileRows.isNotEmpty &&
+              ((preProfileRows.first['owner_name'] as String?) ?? '').isNotEmpty
+          ? preProfileRows.first['owner_name'] as String
+          : 'Owner';
+      db.execute(
+        '''
+        INSERT INTO profiles (id, name, role, permissions_json, is_active, created_at)
+        VALUES (?, ?, 'owner', '{}', 1, ?);
+        ''',
+        [ownerId, ownerName, now],
+      );
+      final fyBounds = DateHelpers.financialYearBounds(fyLabel);
+      db.execute(
+        '''
+        INSERT OR IGNORE INTO financial_years (id, label, start_date, end_date, is_closed)
+        VALUES (?, ?, ?, ?, 0);
+        ''',
+        [_uuid.v4(), fyLabel, fyBounds.$1.toIso8601String(), fyBounds.$2.toIso8601String()],
+      );
+
+      // 5. Migrate payment_accounts into `accounts` + opening balance journal vouchers
+      var seq = 0;
+      var acctCodeNum = 1010;
+      final openEqId = sysAcctId(SystemAccountCodes.openingBalanceEquity);
+      String? fallbackCashId;
+      for (final a in preAccounts) {
+        final aid = a['id'] as String;
+        final openPaise = Money.fromLegacyDouble(((a['opening_balance'] as num?) ?? 0).toDouble()).paise;
+        final aType = (a['account_type'] as String?) ?? 'cash';
+        final code = '${acctCodeNum++}';
+        db.execute(
+          '''
+          INSERT INTO accounts (
+            id, code, name, account_group, sub_group, normal_side, is_system,
+            payment_account_type, account_number, ifsc_code, upi_id,
+            opening_balance_paise, is_default, is_archived, created_at
+          ) VALUES (?, ?, ?, 'Assets', 'Cash & Bank', 'debit', 0, ?, ?, ?, ?, ?, ?, ?, ?);
+          ''',
+          [
+            aid,
+            code,
+            a['name'],
+            aType,
+            a['account_number'] ?? '',
+            a['ifsc_code'] ?? '',
+            a['upi_id'] ?? '',
+            openPaise,
+            a['is_default'] ?? 0,
+            a['is_archived'] ?? 0,
+            a['created_at'] ?? now,
+          ],
+        );
+        fallbackCashId ??= aid;
+
+        if (openPaise != 0) {
+          final vid = _uuid.v4();
+          seq++;
+          final absP = openPaise.abs();
+          db.execute(
+            '''
+            INSERT INTO vouchers (
+              id, entry_seq, voucher_no, voucher_type, fy_label, entry_date,
+              account_id, debit_paise, credit_paise, amount_paise,
+              narration, created_by_profile_id, created_at, updated_at
+            ) VALUES (?, ?, ?, 'opening', ?, ?, ?, ?, ?, ?, 'Opening balance migrated from v1', ?, ?, ?);
+            ''',
+            [
+              vid, seq, 'OPN-A-$seq', fyLabel, a['created_at'] ?? now,
+              aid, openPaise > 0 ? absP : 0, openPaise < 0 ? absP : 0, absP,
+              ownerId, now, now,
+            ],
+          );
+          db.execute(
+            'INSERT INTO journal_lines (id, voucher_id, account_id, debit_paise, credit_paise) VALUES (?, ?, ?, ?, ?);',
+            [_uuid.v4(), vid, aid, openPaise > 0 ? absP : 0, openPaise < 0 ? absP : 0],
+          );
+          db.execute(
+            'INSERT INTO journal_lines (id, voucher_id, account_id, debit_paise, credit_paise) VALUES (?, ?, ?, ?, ?);',
+            [_uuid.v4(), vid, openEqId, openPaise < 0 ? absP : 0, openPaise > 0 ? absP : 0],
+          );
+        }
+      }
+
+      // 6. Migrate parties + party opening balances via journal_lines
+      final debtorsId = sysAcctId(SystemAccountCodes.sundryDebtors);
+      final creditorsId = sysAcctId(SystemAccountCodes.sundryCreditors);
+      final partyTypes = <String, String>{};
+      for (final p in preParties) {
+        final pid = p['id'] as String;
+        final pType = (p['party_type'] as String?) ?? 'customer';
+        partyTypes[pid] = pType;
+        final openPaise = Money.fromLegacyDouble(((p['opening_balance'] as num?) ?? 0).toDouble()).paise;
+        final limitPaise = Money.fromLegacyDouble(((p['credit_limit'] as num?) ?? 0).toDouble()).paise;
+        db.execute(
+          '''
+          INSERT INTO parties (
+            id, name, party_type, phone, email, billing_address, city, state_code,
+            gstin, pan, opening_balance_paise, credit_limit_paise, credit_days,
+            category, notes, is_archived, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+          ''',
+          [
+            pid,
+            p['name'],
+            pType,
+            p['phone'] ?? '',
+            p['email'] ?? '',
+            p['address'] ?? '',
+            p['city'] ?? '',
+            p['state_code'] ?? '',
+            p['gstin'] ?? '',
+            p['pan'] ?? '',
+            openPaise,
+            limitPaise,
+            p['credit_days'] ?? 30,
+            p['category'] ?? 'General',
+            p['notes'] ?? '',
+            p['is_archived'] ?? 0,
+            p['created_at'] ?? now,
+            p['updated_at'] ?? now,
+          ],
+        );
+
+        if (openPaise != 0) {
+          final vid = _uuid.v4();
+          seq++;
+          final absP = openPaise.abs();
+          final ctrlAcct = pType == 'supplier' ? creditorsId : debtorsId;
+          db.execute(
+            '''
+            INSERT INTO vouchers (
+              id, entry_seq, voucher_no, voucher_type, fy_label, entry_date,
+              party_id, debit_paise, credit_paise, amount_paise,
+              narration, created_by_profile_id, created_at, updated_at
+            ) VALUES (?, ?, ?, 'opening', ?, ?, ?, ?, ?, ?, 'Opening balance b/f', ?, ?, ?);
+            ''',
+            [
+              vid, seq, 'OPN-P-$seq', fyLabel, p['created_at'] ?? now,
+              pid, openPaise > 0 ? absP : 0, openPaise < 0 ? absP : 0, absP,
+              ownerId, now, now,
+            ],
+          );
+          db.execute(
+            'INSERT INTO journal_lines (id, voucher_id, account_id, party_id, debit_paise, credit_paise) VALUES (?, ?, ?, ?, ?, ?);',
+            [_uuid.v4(), vid, ctrlAcct, pid, openPaise > 0 ? absP : 0, openPaise < 0 ? absP : 0],
+          );
+          db.execute(
+            'INSERT INTO journal_lines (id, voucher_id, account_id, debit_paise, credit_paise) VALUES (?, ?, ?, ?, ?);',
+            [_uuid.v4(), vid, openEqId, openPaise < 0 ? absP : 0, openPaise > 0 ? absP : 0],
+          );
+        }
+      }
+
+      // 7. Migrate invoices & invoice_items
+      for (final inv in preInvoices) {
+        final d = DateTime.tryParse((inv['invoice_date'] as String?) ?? '') ?? DateTime.now();
+        final invFy = DateHelpers.financialYearForDate(d);
+        final grand = Money.fromLegacyDouble(((inv['grand_total'] as num?) ?? 0).toDouble()).paise;
+        final paid = Money.fromLegacyDouble(((inv['paid_amount'] as num?) ?? 0).toDouble()).paise;
+        final status = paid >= grand && grand > 0
+            ? 'paid'
+            : (paid > 0 ? 'partly_paid' : 'sent');
+        db.execute(
+          '''
+          INSERT INTO invoices (
+            id, invoice_no, doc_type, status, party_id, invoice_date, due_date,
+            fy_label, place_of_supply_code, gst_applied, is_interstate, is_tax_inclusive,
+            subtotal_paise, discount_paise, taxable_paise,
+            cgst_paise, sgst_paise, igst_paise, cess_paise, round_off_paise,
+            grand_total_paise, paid_paise, payment_mode, account_id, notes,
+            ledger_entry_id, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+          ''',
+          [
+            inv['id'],
+            inv['invoice_no'],
+            inv['invoice_type'],
+            status,
+            inv['party_id'],
+            inv['invoice_date'],
+            inv['due_date'],
+            invFy,
+            inv['place_of_supply_code'] ?? '',
+            inv['gst_applied'] ?? 0,
+            inv['is_interstate'] ?? 0,
+            inv['is_tax_inclusive'] ?? 0,
+            Money.fromLegacyDouble(((inv['subtotal'] as num?) ?? 0).toDouble()).paise,
+            Money.fromLegacyDouble(((inv['discount_amount'] as num?) ?? 0).toDouble()).paise,
+            Money.fromLegacyDouble(((inv['taxable_amount'] as num?) ?? 0).toDouble()).paise,
+            Money.fromLegacyDouble(((inv['cgst_total'] as num?) ?? 0).toDouble()).paise,
+            Money.fromLegacyDouble(((inv['sgst_total'] as num?) ?? 0).toDouble()).paise,
+            Money.fromLegacyDouble(((inv['igst_total'] as num?) ?? 0).toDouble()).paise,
+            Money.fromLegacyDouble(((inv['cess_total'] as num?) ?? 0).toDouble()).paise,
+            Money.fromLegacyDouble(((inv['round_off'] as num?) ?? 0).toDouble()).paise,
+            grand,
+            paid,
+            inv['payment_mode'] ?? 'credit',
+            inv['account_id'],
+            inv['notes'] ?? '',
+            inv['ledger_entry_id'],
+            inv['created_at'] ?? now,
+            inv['updated_at'] ?? now,
+          ],
+        );
+      }
+
+      for (final it in preInvoiceItems) {
+        db.execute(
+          '''
+          INSERT INTO invoice_items (
+            id, invoice_id, sort_order, item_name, hsn_sac, quantity_milli, unit,
+            unit_price_paise, discount_bps, gst_rate_bps, cess_rate_bps,
+            taxable_paise, cgst_paise, sgst_paise, igst_paise, cess_paise, line_total_paise
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+          ''',
+          [
+            it['id'],
+            it['invoice_id'],
+            it['sort_order'] ?? 0,
+            it['item_name'],
+            it['hsn_sac'] ?? '',
+            QtyMilli.fromLegacyDouble(((it['quantity'] as num?) ?? 1).toDouble()).milli,
+            it['unit'] ?? 'PCS',
+            Money.fromLegacyDouble(((it['unit_price'] as num?) ?? 0).toDouble()).paise,
+            RateBps.fromLegacyPercent(((it['discount_percent'] as num?) ?? 0).toDouble()).bps,
+            RateBps.fromLegacyPercent(((it['gst_rate'] as num?) ?? 0).toDouble()).bps,
+            RateBps.fromLegacyPercent(((it['cess_rate'] as num?) ?? 0).toDouble()).bps,
+            Money.fromLegacyDouble(((it['taxable_value'] as num?) ?? 0).toDouble()).paise,
+            Money.fromLegacyDouble(((it['cgst_amount'] as num?) ?? 0).toDouble()).paise,
+            Money.fromLegacyDouble(((it['sgst_amount'] as num?) ?? 0).toDouble()).paise,
+            Money.fromLegacyDouble(((it['igst_amount'] as num?) ?? 0).toDouble()).paise,
+            Money.fromLegacyDouble(((it['cess_amount'] as num?) ?? 0).toDouble()).paise,
+            Money.fromLegacyDouble(((it['line_total'] as num?) ?? 0).toDouble()).paise,
+          ],
+        );
+      }
+
+      // 8. Migrate ledger_entries -> vouchers + balanced double-entry journal_lines
+      final salesId = sysAcctId(SystemAccountCodes.sales);
+      final purchasesId = sysAcctId(SystemAccountCodes.purchases);
+      final directIncId = sysAcctId(SystemAccountCodes.directIncome);
+      final opExpId = sysAcctId(SystemAccountCodes.operatingExpenses);
+      final outCgstId = sysAcctId(SystemAccountCodes.outputCgst);
+      final outSgstId = sysAcctId(SystemAccountCodes.outputSgst);
+      final outIgstId = sysAcctId(SystemAccountCodes.outputIgst);
+      final outCessId = sysAcctId(SystemAccountCodes.outputCess);
+      final inCgstId = sysAcctId(SystemAccountCodes.inputCgst);
+      final inSgstId = sysAcctId(SystemAccountCodes.inputSgst);
+      final inIgstId = sysAcctId(SystemAccountCodes.inputIgst);
+      final inCessId = sysAcctId(SystemAccountCodes.inputCess);
+      final roundIncId = sysAcctId(SystemAccountCodes.roundOffIncome);
+      final roundExpId = sysAcctId(SystemAccountCodes.roundOffExpense);
+      final suspenseId = sysAcctId(SystemAccountCodes.suspense);
+
+      for (final e in preEntries) {
+        final vid = e['id'] as String;
+        seq++;
+        final vType = VoucherType.fromValue(e['voucher_type'] as String?);
+        final dr = Money.fromLegacyDouble(((e['debit_amount'] as num?) ?? 0).toDouble()).paise;
+        final cr = Money.fromLegacyDouble(((e['credit_amount'] as num?) ?? 0).toDouble()).paise;
+        final amt = Money.fromLegacyDouble(((e['amount'] as num?) ?? 0).toDouble()).paise;
+        final taxable = Money.fromLegacyDouble(((e['taxable_amount'] as num?) ?? 0).toDouble()).paise;
+        final cgst = Money.fromLegacyDouble(((e['cgst_amount'] as num?) ?? 0).toDouble()).paise;
+        final sgst = Money.fromLegacyDouble(((e['sgst_amount'] as num?) ?? 0).toDouble()).paise;
+        final igst = Money.fromLegacyDouble(((e['igst_amount'] as num?) ?? 0).toDouble()).paise;
+        final cess = Money.fromLegacyDouble(((e['cess_amount'] as num?) ?? 0).toDouble()).paise;
+        final pid = e['party_id'] as String?;
+        final aid = (e['account_id'] as String?) ?? fallbackCashId ?? suspenseId;
+        final toAid = e['to_account_id'] as String?;
+        final d = DateTime.tryParse((e['entry_date'] as String?) ?? '') ?? DateTime.now();
+        final vFy = DateHelpers.financialYearForDate(d);
+
+        db.execute(
+          '''
+          INSERT INTO vouchers (
+            id, entry_seq, voucher_no, voucher_type, fy_label, entry_date, due_date,
+            party_id, account_id, to_account_id, debit_paise, credit_paise, amount_paise,
+            taxable_paise, cgst_paise, sgst_paise, igst_paise, cess_paise,
+            gst_rate_bps, is_interstate, gst_applied, payment_mode, reference_no,
+            category, narration, invoice_id, created_by_profile_id, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+          ''',
+          [
+            vid, seq, e['voucher_no'], vType.value, vFy, e['entry_date'], e['due_date'],
+            pid, e['account_id'], toAid, dr, cr, amt,
+            taxable, cgst, sgst, igst, cess,
+            RateBps.fromLegacyPercent(((e['gst_rate'] as num?) ?? 0).toDouble()).bps,
+            e['is_interstate'] ?? 0, e['gst_applied'] ?? 0,
+            e['payment_mode'] ?? 'cash', e['reference_no'] ?? '',
+            e['category'] ?? 'General', e['narration'] ?? '',
+            e['invoice_id'], ownerId, e['created_at'] ?? now, e['updated_at'] ?? now,
+          ],
+        );
+
+        final partyCtrlAcct = (pid != null && partyTypes[pid] == 'supplier')
+            ? creditorsId
+            : debtorsId;
+
+        void post(String acct, int dP, int cP, {String? pId}) {
+          if (dP == 0 && cP == 0) return;
+          db.execute(
+            'INSERT INTO journal_lines (id, voucher_id, account_id, party_id, debit_paise, credit_paise) VALUES (?, ?, ?, ?, ?, ?);',
+            [_uuid.v4(), vid, acct, pId, dP, cP],
+          );
+        }
+
+        switch (vType) {
+          case VoucherType.saleInvoice:
+            post(partyCtrlAcct, amt, 0, pId: pid);
+            final sumCredit = taxable + cgst + sgst + igst + cess;
+            post(salesId, 0, taxable > 0 ? taxable : amt);
+            if (taxable > 0) {
+              post(outCgstId, 0, cgst);
+              post(outSgstId, 0, sgst);
+              post(outIgstId, 0, igst);
+              post(outCessId, 0, cess);
+              final diff = amt - sumCredit;
+              if (diff > 0) post(roundIncId, 0, diff);
+              if (diff < 0) post(roundExpId, -diff, 0);
+            }
+          case VoucherType.purchaseBill:
+            post(partyCtrlAcct, 0, amt, pId: pid);
+            final sumDebit = taxable + cgst + sgst + igst + cess;
+            post(purchasesId, taxable > 0 ? taxable : amt, 0);
+            if (taxable > 0) {
+              post(inCgstId, cgst, 0);
+              post(inSgstId, sgst, 0);
+              post(inIgstId, igst, 0);
+              post(inCessId, cess, 0);
+              final diff = amt - sumDebit;
+              if (diff > 0) post(roundExpId, diff, 0);
+              if (diff < 0) post(roundIncId, 0, -diff);
+            }
+          case VoucherType.youGave:
+            post(partyCtrlAcct, amt, 0, pId: pid);
+            post(aid, 0, amt);
+          case VoucherType.youGot:
+            post(aid, amt, 0);
+            post(partyCtrlAcct, 0, amt, pId: pid);
+          case VoucherType.cashIn:
+            post(aid, amt, 0);
+            post(directIncId, 0, amt);
+          case VoucherType.cashOut:
+            post(opExpId, amt, 0);
+            post(aid, 0, amt);
+          case VoucherType.contra:
+            post(toAid ?? aid, amt, 0);
+            post(aid, 0, amt);
+          default:
+            if (dr > 0) {
+              post(pid != null ? partyCtrlAcct : opExpId, dr, 0, pId: pid);
+              post(aid, 0, dr);
+            } else if (cr > 0) {
+              post(aid, cr, 0);
+              post(pid != null ? partyCtrlAcct : directIncId, 0, cr, pId: pid);
+            }
+        }
+      }
+
+      // 9. Migrate audit_logs
+      for (final a in preAudit) {
+        db.execute(
+          '''
+          INSERT INTO audit_logs (id, event_type, summary, entity_type, entity_id, profile_name, created_at)
+          VALUES (?, ?, ?, ?, ?, 'Owner', ?);
+          ''',
+          [a['id'], a['event_type'], a['summary'], a['entity_type'], a['entity_id'], a['created_at']],
+        );
+      }
+
+      db.execute(
+        "INSERT OR REPLACE INTO vault_meta(key, value) VALUES ('next_entry_seq', ?);",
+        ['${seq + 1}'],
+      );
+
+      // 10. STRICT VERIFICATION (§3.1): Refuse migration if ANY total or party balance differs!
+      final postDr = ((db.select(
+        "SELECT COALESCE(SUM(debit_paise), 0) AS s FROM vouchers WHERE voucher_type != 'opening';",
+      ).first['s'] as num)).toInt();
+      final postCr = ((db.select(
+        "SELECT COALESCE(SUM(credit_paise), 0) AS s FROM vouchers WHERE voucher_type != 'opening';",
+      ).first['s'] as num)).toInt();
+
+      if (postDr != expectedTotalDrPaise || postCr != expectedTotalCrPaise) {
+        throw VaultMigrationException(
+          'Migration verification failed: voucher totals mismatch (pre Dr=$expectedTotalDrPaise/Cr=$expectedTotalCrPaise vs post Dr=$postDr/Cr=$postCr). Original v1 file left untouched.',
+        );
+      }
+
+      // Verify double-entry sum(debit) == sum(credit) across ALL journal_lines
+      final jlTotals = db.select(
+        'SELECT COALESCE(SUM(debit_paise), 0) AS dr, COALESCE(SUM(credit_paise), 0) AS cr FROM journal_lines;',
+      ).first;
+      if (((jlTotals['dr'] as num)).toInt() != ((jlTotals['cr'] as num)).toInt()) {
+        throw const VaultMigrationException(
+          'Migration verification failed: journal lines are unbalanced.',
+        );
+      }
+
+      // Verify every single party net balance matches pre-migration rounded paise!
+      for (final entry in expectedPartyNetPaise.entries) {
+        final actual = ((db.select(
+          'SELECT COALESCE(SUM(debit_paise - credit_paise), 0) AS net FROM journal_lines WHERE party_id = ?;',
+          [entry.key],
+        ).first['net'] as num)).toInt();
+        if (actual != entry.value) {
+          throw VaultMigrationException(
+            'Migration verification failed for party ${entry.key}: expected ${entry.value} paise, got $actual paise.',
+          );
+        }
+      }
+
+      // 11. Drop temporary renamed v1 tables & record migration audit event
+      for (final t in [
+        'audit_logs',
+        'ledger_entries',
+        'invoice_items',
+        'invoices',
+        'parties',
+        'payment_accounts',
+        'business_profile',
+      ]) {
+        db.execute('DROP TABLE IF EXISTS _v1_$t;');
+      }
+
+      db.execute(
+        '''
+        INSERT INTO audit_logs (id, event_type, summary, profile_id, profile_name, created_at)
+        VALUES (?, 'SCHEMA_MIGRATED', 'Migrated vault database from v1 (REAL) to v2 (integer paise + double-entry); all totals verified.', ?, ?, ?);
+        ''',
+        [_uuid.v4(), ownerId, ownerName, now],
+      );
+
+      db.execute('COMMIT;');
+      db.execute('PRAGMA foreign_keys = ON;');
+    } catch (e) {
+      try {
+        db.execute('ROLLBACK;');
+      } catch (_) {}
+      db.execute('PRAGMA foreign_keys = ON;');
+      if (e is VaultMigrationException) rethrow;
+      throw VaultMigrationException('v1 → v2 migration failed: $e');
+    }
   }
 }

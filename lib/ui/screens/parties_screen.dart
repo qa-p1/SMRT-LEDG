@@ -2,10 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/constants/accounting_constants.dart';
+import '../../core/models/money.dart';
 import '../../core/models/party.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
-import '../../core/utils/indian_currency.dart';
 import '../sheets/party_form_sheet.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
@@ -14,7 +14,6 @@ import 'party_detail_screen.dart';
 enum _PartyFilter { all, customers, suppliers, receivable, payable, overdue, settled }
 enum _PartySort { recent, highestReceivable, highestPayable, nameAsc }
 
-/// Khatabook Parties Hub with Split Master-Detail on Tablet/Desktop and Push Route on Mobile.
 class PartiesScreen extends StatefulWidget {
   final String? initialSelectedPartyId;
   const PartiesScreen({super.key, this.initialSelectedPartyId});
@@ -57,6 +56,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
         final match = s.party.name.toLowerCase().contains(q) ||
             s.party.phone.toLowerCase().contains(q) ||
             s.party.city.toLowerCase().contains(q) ||
+            s.party.areaRoute.toLowerCase().contains(q) ||
             s.party.gstin.toLowerCase().contains(q);
         if (!match) return false;
       }
@@ -92,7 +92,8 @@ class _PartiesScreenState extends State<PartiesScreen> {
       case _PartySort.highestPayable:
         list.sort((a, b) => a.netBalance.compareTo(b.netBalance));
       case _PartySort.nameAsc:
-        list.sort((a, b) => a.party.name.toLowerCase().compareTo(b.party.name.toLowerCase()));
+        list.sort((a, b) =>
+            a.party.name.toLowerCase().compareTo(b.party.name.toLowerCase()));
     }
     return list;
   }
@@ -106,18 +107,19 @@ class _PartiesScreenState extends State<PartiesScreen> {
 
     final totalRec = ctrl.parties
         .where((p) => p.isReceivable)
-        .fold(0.0, (s, p) => s + p.netBalance);
+        .fold(Money.zero, (s, p) => s + p.netBalance);
     final totalPay = ctrl.parties
         .where((p) => p.isPayable)
-        .fold(0.0, (s, p) => s + p.netBalance.abs());
+        .fold(Money.zero, (s, p) => s + p.netBalance.abs());
 
-    String fmt(double v) => IndianCurrency.format(
-          v,
-          symbol: ctrl.profile.currencySymbol,
-          indianGrouping: ctrl.profile.indianNumbering,
-        );
+    String fmt(Money v) {
+      if (ctrl.privacyMode) return '${ctrl.profile.currencySymbol} ••••••';
+      return v.format(
+        symbol: ctrl.profile.currencySymbol,
+        indianGrouping: ctrl.profile.indianNumbering,
+      );
+    }
 
-    // Ensure valid split selection on wide screens
     if (isSplit &&
         filtered.isNotEmpty &&
         (_selectedPartyId == null ||
@@ -127,7 +129,6 @@ class _PartiesScreenState extends State<PartiesScreen> {
 
     final listColumn = Column(
       children: [
-        // Top Khata Summary Strip
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
           child: Column(
@@ -199,7 +200,6 @@ class _PartiesScreenState extends State<PartiesScreen> {
               ),
               const SizedBox(height: 12),
 
-              // Search + Sort + Add Party Row
               Row(
                 children: [
                   Expanded(
@@ -207,7 +207,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
                       controller: _searchCtrl,
                       onChanged: (_) => setState(() {}),
                       decoration: InputDecoration(
-                        hintText: 'Search party, phone, city, GSTIN...',
+                        hintText: 'Search party, phone, city, route, GSTIN...',
                         prefixIcon: const Icon(LucideIcons.search, size: 17),
                         isDense: true,
                         suffixIcon: _searchCtrl.text.isNotEmpty
@@ -280,7 +280,6 @@ class _PartiesScreenState extends State<PartiesScreen> {
               ),
               const SizedBox(height: 10),
 
-              // Filter Chips
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(
@@ -300,7 +299,6 @@ class _PartiesScreenState extends State<PartiesScreen> {
         ),
         const Divider(height: 1),
 
-        // Party List
         Expanded(
           child: filtered.isEmpty
               ? EmptyStateView(
@@ -383,13 +381,12 @@ class _PartiesScreenState extends State<PartiesScreen> {
     PartySummary s,
     bool isSelected,
     bool isSplit,
-    String Function(double) fmt,
+    String Function(Money) fmt,
   ) {
     final c = context.colors;
     final p = s.party;
-    final balColor = s.isReceivable
-        ? c.credit
-        : (s.isPayable ? c.debit : c.inkMuted);
+    final balColor =
+        s.isReceivable ? c.credit : (s.isPayable ? c.debit : c.inkMuted);
 
     return Material(
       color: isSelected ? c.brandSoft.withValues(alpha: 0.65) : c.surface,
@@ -453,6 +450,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
                       [
                         p.partyType.label,
                         if (p.city.isNotEmpty) p.city,
+                        if (p.areaRoute.isNotEmpty) p.areaRoute,
                         if (s.lastEntryDate != null)
                           DateHelpers.relativeLabel(s.lastEntryDate!),
                       ].join(' · '),

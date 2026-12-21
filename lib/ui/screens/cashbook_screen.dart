@@ -3,9 +3,9 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/constants/accounting_constants.dart';
 import '../../core/models/ledger_entry.dart';
+import '../../core/models/money.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
-import '../../core/utils/indian_currency.dart';
 import '../sheets/entry_detail_sheet.dart';
 import '../sheets/quick_entry_sheet.dart';
 import '../sheets/vault_security_sheets.dart';
@@ -59,8 +59,8 @@ class _CashbookScreenState extends State<CashbookScreen> {
         )
         .toList();
 
-    var periodIn = 0.0;
-    var periodOut = 0.0;
+    var periodIn = Money.zero;
+    var periodOut = Money.zero;
     for (final e in entries) {
       if (e.voucherType == VoucherType.contra) {
         if (_selectedAccountId != null) {
@@ -75,13 +75,16 @@ class _CashbookScreenState extends State<CashbookScreen> {
       }
     }
 
-    final totalLiquid = accounts.fold(0.0, (s, a) => s + a.currentBalance);
+    final totalLiquid = accounts.fold(Money.zero, (s, a) => s + a.currentBalance);
+    final netFlow = periodIn - periodOut;
 
-    String fmt(double v) => IndianCurrency.format(
-          v,
-          symbol: ctrl.profile.currencySymbol,
-          indianGrouping: ctrl.profile.indianNumbering,
-        );
+    String fmt(Money v) {
+      if (ctrl.privacyMode) return '${ctrl.profile.currencySymbol} ••••••';
+      return v.format(
+        symbol: ctrl.profile.currencySymbol,
+        indianGrouping: ctrl.profile.indianNumbering,
+      );
+    }
 
     return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
@@ -151,7 +154,8 @@ class _CashbookScreenState extends State<CashbookScreen> {
                       title: acct.name,
                       subtitle: acct.accountType.label,
                       balance: fmt(acct.currentBalance),
-                      icon: acct.accountType == AccountType.cash
+                      icon: acct.accountType == AccountType.cash ||
+                              acct.accountType == AccountType.pettyCash
                           ? LucideIcons.banknote
                           : acct.accountType == AccountType.upi
                               ? LucideIcons.smartphone
@@ -272,12 +276,10 @@ class _CashbookScreenState extends State<CashbookScreen> {
                                   style: Theme.of(context).textTheme.labelSmall),
                               const SizedBox(height: 2),
                               Text(
-                                fmt(periodIn - periodOut),
+                                fmt(netFlow),
                                 style: SmrtTheme.numeric(
                                   size: 16,
-                                  color: (periodIn - periodOut) >= 0
-                                      ? c.brand
-                                      : c.debit,
+                                  color: netFlow.paise >= 0 ? c.brand : c.debit,
                                 ),
                               ),
                             ],
@@ -293,7 +295,7 @@ class _CashbookScreenState extends State<CashbookScreen> {
               // Cashbook Entries List
               SectionHeader(
                 title: 'Cashbook Entries (${entries.length})',
-                subtitle: 'Tap any row to inspect, print, or delete',
+                subtitle: 'Tap any row to inspect, view edit history, or move to Recycle Bin',
               ),
               const SizedBox(height: 10),
               if (entries.isEmpty)
@@ -355,8 +357,7 @@ class _CashbookScreenState extends State<CashbookScreen> {
             children: [
               Row(
                 children: [
-                  Icon(icon,
-                      size: 16, color: selected ? c.brandOn : c.brand),
+                  Icon(icon, size: 16, color: selected ? c.brandOn : c.brand),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
@@ -427,7 +428,7 @@ class _CashbookScreenState extends State<CashbookScreen> {
     BuildContext context,
     LedgerEntry e,
     SmrtColors c,
-    String Function(double) fmt,
+    String Function(Money) fmt,
   ) {
     final isIn = e.voucherType == VoucherType.youGot ||
         e.voucherType == VoucherType.cashIn;

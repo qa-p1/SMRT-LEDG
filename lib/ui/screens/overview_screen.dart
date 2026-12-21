@@ -3,10 +3,11 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/constants/accounting_constants.dart';
 import '../../core/models/ledger_entry.dart';
+import '../../core/models/money.dart';
 import '../../core/models/party.dart';
+import '../../core/models/report_models.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
-import '../../core/utils/indian_currency.dart';
 import '../sheets/entry_detail_sheet.dart';
 import '../sheets/invoice_builder_sheet.dart';
 import '../sheets/party_form_sheet.dart';
@@ -33,11 +34,13 @@ class OverviewScreen extends StatelessWidget {
     final profile = ctrl.profile;
     final isWide = MediaQuery.sizeOf(context).width >= 960;
 
-    String fmt(double v) => IndianCurrency.format(
-          v,
-          symbol: profile.currencySymbol,
-          indianGrouping: profile.indianNumbering,
-        );
+    String fmt(Money v) {
+      if (ctrl.privacyMode) return '${profile.currencySymbol} ••••••';
+      return v.format(
+        symbol: profile.currencySymbol,
+        indianGrouping: profile.indianNumbering,
+      );
+    }
 
     if (stats == null) {
       return const Center(child: CircularProgressIndicator());
@@ -56,11 +59,9 @@ class OverviewScreen extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Greeting & Quick Action Strip
               _buildHeroBar(context, ctrl),
               const SizedBox(height: 18),
 
-              // 4 Executive KPI Cards (Responsive 2x2 on mobile, 4-across on desktop)
               LayoutBuilder(
                 builder: (context, constraints) {
                   final cols = constraints.maxWidth >= 820 ? 4 : 2;
@@ -113,13 +114,13 @@ class OverviewScreen extends StatelessWidget {
                         child: MetricCard(
                           label: 'Net Party Position',
                           value: fmt(stats.netPosition.abs()),
-                          subtitle: stats.netPosition >= 0
+                          subtitle: !stats.netPosition.isNegative
                               ? 'Net Receivable · FY ${profile.financialYear}'
                               : 'Net Payable · FY ${profile.financialYear}',
                           icon: LucideIcons.scale,
                           accentColor:
-                              stats.netPosition >= 0 ? c.credit : c.debit,
-                          accentSoft: stats.netPosition >= 0
+                              !stats.netPosition.isNegative ? c.credit : c.debit,
+                          accentSoft: !stats.netPosition.isNegative
                               ? c.creditSoft
                               : c.debitSoft,
                           onTap: () => onSwitchTab(3),
@@ -131,11 +132,9 @@ class OverviewScreen extends StatelessWidget {
               ),
               const SizedBox(height: 18),
 
-              // Quick Action Buttons Bar
               _buildQuickActions(context, ctrl),
               const SizedBox(height: 22),
 
-              // Main Two-Column Section on Desktop / Stacked on Mobile
               if (isWide)
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -159,7 +158,8 @@ class OverviewScreen extends StatelessWidget {
                             _buildGstSnapshotCard(context, stats, fmt),
                             const SizedBox(height: 16),
                           ],
-                          _buildOverdueRemindersCard(context, stats.overdueParties, fmt),
+                          _buildOverdueRemindersCard(
+                              context, stats.overdueParties, fmt),
                           const SizedBox(height: 16),
                           _buildAccountsSnapshot(context, ctrl, fmt),
                         ],
@@ -226,6 +226,16 @@ class OverviewScreen extends StatelessWidget {
                     'FY ${ctrl.profile.financialYear}',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
+                  if (ctrl.profile.periodLockedUntil != null) ...[
+                    Text('·', style: TextStyle(color: c.inkMuted)),
+                    StatusTag(
+                      label:
+                          'Locked ≤ ${DateHelpers.compactDate.format(ctrl.profile.periodLockedUntil!)}',
+                      fg: c.warning,
+                      bg: c.warningSoft,
+                      icon: LucideIcons.lock,
+                    ),
+                  ],
                   if (ctrl.gstEnabled && ctrl.profile.gstin.isNotEmpty) ...[
                     Text('·', style: TextStyle(color: c.inkMuted)),
                     Text(
@@ -409,8 +419,8 @@ class OverviewScreen extends StatelessWidget {
   Widget _buildCashflowCard(
     BuildContext context,
     LedgerController ctrl,
-    dynamic stats,
-    String Function(double) fmt,
+    DashboardStats stats,
+    String Function(Money) fmt,
   ) {
     final c = context.colors;
     return SmrtSurface(
@@ -459,7 +469,7 @@ class OverviewScreen extends StatelessWidget {
                   context,
                   'Monthly Net Cash',
                   fmt(stats.netMonthCashflow),
-                  stats.netMonthCashflow >= 0 ? c.brand : c.debit,
+                  !stats.netMonthCashflow.isNegative ? c.brand : c.debit,
                 ),
               ),
             ],
@@ -491,11 +501,11 @@ class OverviewScreen extends StatelessWidget {
 
   Widget _buildGstSnapshotCard(
     BuildContext context,
-    dynamic stats,
-    String Function(double) fmt,
+    DashboardStats stats,
+    String Function(Money) fmt,
   ) {
     final c = context.colors;
-    final netGst = stats.netGstPayable as double;
+    final netGst = stats.netGstPayable;
     return SmrtSurface(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -515,7 +525,8 @@ class OverviewScreen extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Output GST', style: Theme.of(context).textTheme.bodySmall),
+                    Text('Output GST',
+                        style: Theme.of(context).textTheme.bodySmall),
                     const SizedBox(height: 2),
                     Text(
                       fmt(stats.outputGstThisMonth),
@@ -528,7 +539,8 @@ class OverviewScreen extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Input ITC', style: Theme.of(context).textTheme.bodySmall),
+                    Text('Input ITC',
+                        style: Theme.of(context).textTheme.bodySmall),
                     const SizedBox(height: 2),
                     Text(
                       fmt(stats.inputGstThisMonth),
@@ -542,7 +554,7 @@ class OverviewScreen extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      netGst >= 0 ? 'Net Payable' : 'ITC Surplus',
+                      !netGst.isNegative ? 'Net Payable' : 'ITC Surplus',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                     const SizedBox(height: 2),
@@ -550,7 +562,7 @@ class OverviewScreen extends StatelessWidget {
                       fmt(netGst.abs()),
                       style: SmrtTheme.numeric(
                         size: 16,
-                        color: netGst >= 0 ? c.warning : c.credit,
+                        color: !netGst.isNegative ? c.warning : c.credit,
                       ),
                     ),
                   ],
@@ -566,7 +578,7 @@ class OverviewScreen extends StatelessWidget {
   Widget _buildOverdueRemindersCard(
     BuildContext context,
     List<PartySummary> overdue,
-    String Function(double) fmt,
+    String Function(Money) fmt,
   ) {
     final c = context.colors;
     return SmrtSurface(
@@ -671,7 +683,7 @@ class OverviewScreen extends StatelessWidget {
   Widget _buildAccountsSnapshot(
     BuildContext context,
     LedgerController ctrl,
-    String Function(double) fmt,
+    String Function(Money) fmt,
   ) {
     final c = context.colors;
     return SmrtSurface(
@@ -725,7 +737,7 @@ class OverviewScreen extends StatelessWidget {
                     fmt(a.currentBalance),
                     style: SmrtTheme.numeric(
                       size: 14.5,
-                      color: a.currentBalance >= 0 ? c.inkPrimary : c.debit,
+                      color: !a.currentBalance.isNegative ? c.inkPrimary : c.debit,
                     ),
                   ),
                 ],
@@ -740,7 +752,7 @@ class OverviewScreen extends StatelessWidget {
   Widget _buildRecentActivityCard(
     BuildContext context,
     LedgerController ctrl,
-    String Function(double) fmt,
+    String Function(Money) fmt,
   ) {
     final c = context.colors;
     final entries = ctrl.recentEntries.take(8).toList();
@@ -752,7 +764,7 @@ class OverviewScreen extends StatelessWidget {
         children: [
           SectionHeader(
             title: 'Recent Ledger Activity',
-            subtitle: 'Latest vouchers across all parties & accounts',
+            subtitle: 'Latest double-entry vouchers across all parties & accounts',
             trailing: TextButton(
               onPressed: () => onSwitchTab(3),
               child: const Text('View Daybook'),
@@ -782,7 +794,7 @@ class OverviewScreen extends StatelessWidget {
     BuildContext context,
     LedgerEntry e,
     SmrtColors c,
-    String Function(double) fmt,
+    String Function(Money) fmt,
   ) {
     final isDr = e.isDebit;
     final color = e.voucherType == VoucherType.contra
@@ -841,7 +853,8 @@ class OverviewScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    '${e.voucherType.label} · ${e.voucherNo} · ${DateHelpers.relativeLabel(e.entryDate)}',
+                    '${e.voucherType.label} · ${e.voucherNo} · ${DateHelpers.relativeLabel(e.entryDate)}'
+                    '${e.hasEditHistory ? " · Edited ${e.version - 1}×" : ""}',
                     style: Theme.of(context)
                         .textTheme
                         .bodySmall

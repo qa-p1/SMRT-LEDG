@@ -1,4 +1,5 @@
-/// Standard Indian business & double-entry accounting enumerations.
+/// Core accounting, voucher, document, profile, and GST enumerations for SMRT Ledger v0.2.
+
 enum PartyType {
   customer('customer', 'Customer'),
   supplier('supplier', 'Supplier'),
@@ -16,18 +17,83 @@ enum PartyType {
   }
 }
 
+enum AccountingMode {
+  simple('simple', 'Simple Khata'),
+  accountant('accountant', 'Accountant');
+
+  final String value;
+  final String label;
+  const AccountingMode(this.value, this.label);
+
+  static AccountingMode fromValue(String? raw) {
+    return AccountingMode.values.firstWhere(
+      (e) => e.value == raw,
+      orElse: () => AccountingMode.simple,
+    );
+  }
+}
+
+enum BusinessType {
+  kirana('kirana', 'Kirana / Retail Shop'),
+  wholesale('wholesale', 'Wholesale / Distributor'),
+  services('services', 'Services / Agency'),
+  manufacturing('manufacturing', 'Manufacturing / Workshop'),
+  freelancer('freelancer', 'Freelancer / Consultant');
+
+  final String value;
+  final String label;
+  const BusinessType(this.value, this.label);
+
+  static BusinessType fromValue(String? raw) {
+    return BusinessType.values.firstWhere(
+      (e) => e.value == raw,
+      orElse: () => BusinessType.wholesale,
+    );
+  }
+}
+
+enum ProfileRole {
+  owner('owner', 'Owner'),
+  partner('partner', 'Partner'),
+  accountant('accountant', 'Accountant'),
+  staff('staff', 'Staff'),
+  readOnly('readonly', 'Read-only'),
+  custom('custom', 'Custom');
+
+  final String value;
+  final String label;
+  const ProfileRole(this.value, this.label);
+
+  static ProfileRole fromValue(String? raw) {
+    return ProfileRole.values.firstWhere(
+      (e) => e.value == raw,
+      orElse: () => ProfileRole.staff,
+    );
+  }
+}
+
 /// Every voucher / ledger transaction type supported by SMRT Ledger.
 enum VoucherType {
   youGave('you_gave', 'You Gave', 'PMT', true),
   youGot('you_got', 'You Got', 'RCP', false),
-  saleInvoice('sale_invoice', 'Sale Bill', 'INV', true),
+  saleInvoice('sale_invoice', 'Sale Invoice', 'INV', true),
   purchaseBill('purchase_bill', 'Purchase Bill', 'PUR', false),
+  estimate('estimate', 'Estimate / Quote', 'EST', true),
+  proforma('proforma', 'Proforma Invoice', 'PI', true),
+  salesOrder('sales_order', 'Sales Order', 'SO', true),
+  deliveryChallan('delivery_challan', 'Delivery Challan', 'DC', true),
+  purchaseOrder('purchase_order', 'Purchase Order', 'PO', false),
+  salesReturn('sales_return', 'Sales Return', 'SR', false),
+  purchaseReturn('purchase_return', 'Purchase Return', 'PR', true),
   debitNote('debit_note', 'Debit Note', 'DN', true),
   creditNote('credit_note', 'Credit Note', 'CN', false),
   cashIn('cash_in', 'Cash In', 'CIN', false),
   cashOut('cash_out', 'Cash Out', 'COUT', true),
   contra('contra', 'Contra Transfer', 'CTR', false),
-  journal('journal', 'Journal Entry', 'JRN', false);
+  journal('journal', 'Journal Entry', 'JRN', false),
+  opening('opening', 'Opening Balance', 'OPN', true),
+  interest('interest', 'Interest Charge', 'INT', true),
+  badDebt('bad_debt', 'Bad Debt Write-off', 'WOF', false);
 
   final String value;
   final String label;
@@ -41,12 +107,49 @@ enum VoucherType {
     this.defaultIsDebitOnParty,
   );
 
-  bool get isInvoice => this == saleInvoice || this == purchaseBill;
+  bool get isInvoice =>
+      this == saleInvoice ||
+      this == purchaseBill ||
+      this == salesReturn ||
+      this == purchaseReturn ||
+      this == estimate ||
+      this == proforma ||
+      this == salesOrder ||
+      this == deliveryChallan ||
+      this == purchaseOrder;
+
+  /// Non-posting documents (estimates, proforma, orders, challans) do not hit accounts until converted.
+  bool get isNonPostingDoc =>
+      this == estimate ||
+      this == proforma ||
+      this == salesOrder ||
+      this == deliveryChallan ||
+      this == purchaseOrder;
 
   static VoucherType fromValue(String? raw) {
     return VoucherType.values.firstWhere(
       (e) => e.value == raw,
       orElse: () => VoucherType.youGave,
+    );
+  }
+}
+
+enum InvoiceStatus {
+  draft('draft', 'Draft'),
+  sent('sent', 'Sent'),
+  partlyPaid('partly_paid', 'Partly Paid'),
+  paid('paid', 'Paid'),
+  overdue('overdue', 'Overdue'),
+  cancelled('cancelled', 'Cancelled');
+
+  final String value;
+  final String label;
+  const InvoiceStatus(this.value, this.label);
+
+  static InvoiceStatus fromValue(String? raw) {
+    return InvoiceStatus.values.firstWhere(
+      (e) => e.value == raw,
+      orElse: () => InvoiceStatus.sent,
     );
   }
 }
@@ -57,7 +160,9 @@ enum PaymentMode {
   bankTransfer('bank', 'Bank / NEFT / IMPS'),
   cheque('cheque', 'Cheque'),
   card('card', 'Card'),
-  credit('credit', 'On Credit (Udhaar)');
+  wallet('wallet', 'Wallet'),
+  credit('credit', 'On Credit (Udhaar)'),
+  custom('custom', 'Custom');
 
   final String value;
   final String label;
@@ -74,7 +179,9 @@ enum PaymentMode {
 enum AccountType {
   cash('cash', 'Cash in Hand'),
   bank('bank', 'Bank Account'),
-  upi('upi', 'UPI / Digital Wallet');
+  upi('upi', 'UPI / Digital'),
+  wallet('wallet', 'Digital Wallet'),
+  pettyCash('petty_cash', 'Petty Cash');
 
   final String value;
   final String label;
@@ -88,22 +195,79 @@ enum AccountType {
   }
 }
 
-const List<double> kStandardGstRates = [0, 5, 12, 18, 28];
+enum AccountGroup {
+  assets('Assets', 'debit'),
+  liabilities('Liabilities', 'credit'),
+  equity('Equity', 'credit'),
+  income('Income', 'credit'),
+  expenses('Expenses', 'debit');
+
+  final String label;
+  final String normalSide;
+  const AccountGroup(this.label, this.normalSide);
+
+  static AccountGroup fromLabel(String? raw) {
+    return AccountGroup.values.firstWhere(
+      (e) => e.label == raw,
+      orElse: () => AccountGroup.assets,
+    );
+  }
+}
+
+/// System account codes seeded in the default Indian Chart of Accounts (§3.7).
+class SystemAccountCodes {
+  static const String cashDefault = '1001';
+  static const String bankDefault = '1002';
+  static const String sundryDebtors = '1100';
+  static const String inputCgst = '1201';
+  static const String inputSgst = '1202';
+  static const String inputIgst = '1203';
+  static const String inputCess = '1204';
+  static const String inventoryAsset = '1300';
+  static const String fixedAssets = '1500';
+  static const String loansGiven = '1600';
+  static const String prepaidExpenses = '1700';
+
+  static const String sundryCreditors = '2100';
+  static const String outputCgst = '2201';
+  static const String outputSgst = '2202';
+  static const String outputIgst = '2203';
+  static const String outputCess = '2204';
+  static const String tdsPayable = '2210';
+  static const String loansTaken = '2500';
+  static const String accruedExpenses = '2600';
+
+  static const String capital = '3001';
+  static const String openingBalanceEquity = '3002';
+  static const String drawings = '3003';
+  static const String retainedEarnings = '3004';
+  static const String suspense = '3999';
+
+  static const String sales = '4001';
+  static const String salesReturn = '4002';
+  static const String directIncome = '4100';
+  static const String interestIncome = '4101';
+  static const String roundOffIncome = '4102';
+  static const String discountReceived = '4103';
+
+  static const String purchases = '5001';
+  static const String purchaseReturn = '5002';
+  static const String operatingExpenses = '5100';
+  static const String rentAndUtilities = '5101';
+  static const String salariesAndWages = '5102';
+  static const String transportAndFreight = '5103';
+  static const String bankCharges = '5104';
+  static const String depreciationExpense = '5105';
+  static const String badDebtsExpense = '5106';
+  static const String roundOffExpense = '5107';
+  static const String discountAllowed = '5108';
+}
+
+/// Standard Indian GST rate slabs in basis points (18% = 1800 bps).
+const List<int> kStandardGstRatesBps = [0, 500, 1200, 1800, 2800];
 
 const List<String> kItemUnits = [
-  'PCS',
-  'NOS',
-  'KG',
-  'GM',
-  'BOX',
-  'PKT',
-  'LTR',
-  'MTR',
-  'SET',
-  'DOZ',
-  'BAG',
-  'HRS',
-  'JOB',
+  'PCS', 'NOS', 'KG', 'GM', 'BOX', 'PKT', 'LTR', 'MTR', 'SET', 'DOZ', 'BAG', 'HRS', 'JOB',
 ];
 
 const List<String> kExpenseCategories = [
@@ -121,10 +285,12 @@ const List<String> kExpenseCategories = [
   'Taxes & Compliance',
   'Sales & Services',
   'Commission & Rebates',
+  'Bank Charges',
   'Miscellaneous',
 ];
 
 const String kVaultFileExtension = 'smrtledg';
+const String kVaultLockExtension = 'smrtlock';
 const String kVaultMagic = 'SMRTLEDG';
-const int kVaultFormatVersion = 1;
-const int kDefaultPbkdf2Iterations = 100000;
+const int kVaultFormatVersion = 2;
+const int kMaxGstVoucherNoLength = 16;

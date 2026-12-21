@@ -18,7 +18,7 @@ class CsvExportService {
   static Uint8List exportPartiesCsv(List<PartySummary> parties) {
     final buf = StringBuffer();
     buf.writeln(
-      'Party Name,Type,Phone,City,State Code,GSTIN,Opening Balance,Total Debit (Dr),Total Credit (Cr),Net Balance,Status,Credit Limit',
+      'Party Name,Type,Phone,City,State Code,GSTIN,Opening Balance,Total Debit (Dr),Total Credit (Cr),Net Balance,Status,Credit Limit,Area/Route',
     );
     for (final s in parties) {
       final p = s.party;
@@ -35,12 +35,13 @@ class CsvExportService {
           p.city,
           p.stateCode,
           p.gstin,
-          p.openingBalance.toStringAsFixed(2),
-          s.totalDebit.toStringAsFixed(2),
-          s.totalCredit.toStringAsFixed(2),
-          s.netBalance.toStringAsFixed(2),
+          p.openingBalance.toInputString(),
+          s.totalDebit.toInputString(),
+          s.totalCredit.toInputString(),
+          s.netBalance.toInputString(),
           status,
-          p.creditLimit.toStringAsFixed(2),
+          p.creditLimit.toInputString(),
+          p.areaRoute,
         ].map(_esc).join(','),
       );
     }
@@ -50,7 +51,7 @@ class CsvExportService {
   static Uint8List exportDaybookCsv(List<LedgerEntry> entries) {
     final buf = StringBuffer();
     buf.writeln(
-      'Date,Voucher No,Type,Party,Account,Payment Mode,Debit (Dr),Credit (Cr),Taxable,CGST,SGST,IGST,Category,Reference,Narration',
+      'Date,Voucher No,Type,FY,Party,Account,Payment Mode,Debit (Dr),Credit (Cr),Taxable,CGST,SGST,IGST,Cess,Category,Reference,Narration,Version',
     );
     for (final e in entries) {
       buf.writeln(
@@ -58,18 +59,21 @@ class CsvExportService {
           DateHelpers.isoDate.format(e.entryDate),
           e.voucherNo,
           e.voucherType.label,
+          e.fyLabel,
           e.partyName ?? '',
           e.accountName ?? '',
           e.paymentMode.label,
-          e.debitAmount.toStringAsFixed(2),
-          e.creditAmount.toStringAsFixed(2),
-          e.taxableAmount.toStringAsFixed(2),
-          e.cgstAmount.toStringAsFixed(2),
-          e.sgstAmount.toStringAsFixed(2),
-          e.igstAmount.toStringAsFixed(2),
+          e.debitAmount.toInputString(),
+          e.creditAmount.toInputString(),
+          e.taxableAmount.toInputString(),
+          e.cgstAmount.toInputString(),
+          e.sgstAmount.toInputString(),
+          e.igstAmount.toInputString(),
+          e.cessAmount.toInputString(),
           e.category,
           e.referenceNo,
           e.narration,
+          'v${e.version}',
         ].map(_esc).join(','),
       );
     }
@@ -78,19 +82,21 @@ class CsvExportService {
 
   static Uint8List exportGstSummaryCsv(GstSummaryReport report) {
     final buf = StringBuffer();
-    buf.writeln('Section,GST Rate %,Invoices,Taxable Value,CGST,SGST,IGST,Cess,Total Tax');
+    buf.writeln(
+      'Section,GST Rate %,Invoices,Taxable Value,CGST,SGST/UTGST,IGST,Cess,Total Tax',
+    );
     for (final b in report.outwardRateBuckets) {
       buf.writeln(
         [
           'Outward (GSTR-1)',
-          '${b.rate.toStringAsFixed(1)}%',
+          b.rate.format(),
           b.invoiceCount,
-          b.taxableValue.toStringAsFixed(2),
-          b.cgst.toStringAsFixed(2),
-          b.sgst.toStringAsFixed(2),
-          b.igst.toStringAsFixed(2),
-          b.cess.toStringAsFixed(2),
-          b.totalTax.toStringAsFixed(2),
+          b.taxableValue.toInputString(),
+          b.cgst.toInputString(),
+          b.sgst.toInputString(),
+          b.igst.toInputString(),
+          b.cess.toInputString(),
+          b.totalTax.toInputString(),
         ].map(_esc).join(','),
       );
     }
@@ -98,30 +104,31 @@ class CsvExportService {
       buf.writeln(
         [
           'Inward ITC (GSTR-2)',
-          '${b.rate.toStringAsFixed(1)}%',
+          b.rate.format(),
           b.invoiceCount,
-          b.taxableValue.toStringAsFixed(2),
-          b.cgst.toStringAsFixed(2),
-          b.sgst.toStringAsFixed(2),
-          b.igst.toStringAsFixed(2),
-          b.cess.toStringAsFixed(2),
-          b.totalTax.toStringAsFixed(2),
+          b.taxableValue.toInputString(),
+          b.cgst.toInputString(),
+          b.sgst.toInputString(),
+          b.igst.toInputString(),
+          b.cess.toInputString(),
+          b.totalTax.toInputString(),
         ].map(_esc).join(','),
       );
     }
     buf.writeln('');
-    buf.writeln('HSN/SAC,Qty,Unit,Taxable Value,CGST,SGST,IGST,Total Tax');
+    buf.writeln('HSN/SAC,Qty,Unit,Taxable Value,CGST,SGST,IGST,Cess,Total Tax');
     for (final h in report.hsnRows) {
       buf.writeln(
         [
           h.hsnSac,
-          h.quantity,
+          h.quantity.format(),
           h.unit,
-          h.taxableValue.toStringAsFixed(2),
-          h.cgst.toStringAsFixed(2),
-          h.sgst.toStringAsFixed(2),
-          h.igst.toStringAsFixed(2),
-          h.totalTax.toStringAsFixed(2),
+          h.taxableValue.toInputString(),
+          h.cgst.toInputString(),
+          h.sgst.toInputString(),
+          h.igst.toInputString(),
+          h.cess.toInputString(),
+          h.totalTax.toInputString(),
         ].map(_esc).join(','),
       );
     }

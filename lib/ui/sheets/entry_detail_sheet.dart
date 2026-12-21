@@ -1,28 +1,41 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../core/database/ledger_database.dart';
 import '../../core/models/ledger_entry.dart';
+import '../../core/models/money.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
-import '../../core/utils/indian_currency.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
+import 'quick_entry_sheet.dart';
 
-/// Displays full voucher details, linked itemized Invoice breakdown, PDF export, and delete action.
-class EntryDetailSheet extends StatelessWidget {
+/// Displays voucher details, version edit history ("Edited Nx · view history"),
+/// double-entry journal lines, invoice breakdown, PDF export, edit, cancel, and soft-delete to Recycle Bin.
+class EntryDetailSheet extends StatefulWidget {
   final LedgerEntry entry;
   const EntryDetailSheet({super.key, required this.entry});
+
+  @override
+  State<EntryDetailSheet> createState() => _EntryDetailSheetState();
+}
+
+class _EntryDetailSheetState extends State<EntryDetailSheet> {
+  bool _showHistory = false;
+  bool _showJournalLines = false;
 
   @override
   Widget build(BuildContext context) {
     final ctrl = LedgerScope.of(context);
     final c = context.colors;
+    final entry = widget.entry;
     final invoice = entry.invoiceId != null
         ? ctrl.getInvoiceById(entry.invoiceId!)
         : null;
+    final versions = ctrl.getEntityVersions('voucher', entry.id);
+    final journalLines = ctrl.getJournalLinesForVoucher(entry.id);
 
-    String fmt(double v) => IndianCurrency.format(
-          v,
+    String fmt(Money v) => v.format(
           symbol: ctrl.profile.currencySymbol,
           indianGrouping: ctrl.profile.indianNumbering,
         );
@@ -43,9 +56,26 @@ class EntryDetailSheet extends StatelessWidget {
                   children: [
                     Text(entry.voucherType.label,
                         style: Theme.of(context).textTheme.headlineSmall),
-                    Text(
-                      entry.voucherNo,
-                      style: SmrtTheme.mono(size: 12, color: c.inkMuted),
+                    Row(
+                      children: [
+                        Text(
+                          entry.voucherNo,
+                          style: SmrtTheme.mono(size: 12, color: c.inkMuted),
+                        ),
+                        if (entry.hasEditHistory) ...[
+                          const SizedBox(width: 8),
+                          InkWell(
+                            onTap: () =>
+                                setState(() => _showHistory = !_showHistory),
+                            child: StatusTag(
+                              label:
+                                  'Edited ${entry.version - 1}× · ${_showHistory ? "hide" : "view history"}',
+                              fg: c.brass,
+                              bg: c.brassSoft,
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ],
                 ),
@@ -57,6 +87,7 @@ class EntryDetailSheet extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 14),
+
           SmrtSurface(
             color: entry.isDebit ? c.debitSoft : c.creditSoft,
             padding: const EdgeInsets.all(16),
@@ -67,7 +98,9 @@ class EntryDetailSheet extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      entry.isDebit ? 'DEBIT (DR)' : 'CREDIT (CR)',
+                      entry.isCancelled
+                          ? 'CANCELLED (NUMBER RETAINED)'
+                          : (entry.isDebit ? 'DEBIT (DR)' : 'CREDIT (CR)'),
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
@@ -89,14 +122,55 @@ class EntryDetailSheet extends StatelessWidget {
               ],
             ),
           ),
+
+          // Immutable Edit Version History Drawer (§3.2)
+          if (_showHistory && versions.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            SmrtSurface(
+              color: c.surfaceElevated,
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('VERSION HISTORY (${versions.length})',
+                      style: Theme.of(context).textTheme.labelSmall),
+                  const SizedBox(height: 6),
+                  ...versions.map(
+                    (v) => Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        children: [
+                          StatusTag(
+                            label: 'v${v.version}',
+                            fg: c.brand,
+                            bg: c.brandSoft,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '${v.changedByName} · ${v.reason}',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ),
+                          Text(
+                            DateHelpers.shortDate.format(v.changedAt),
+                            style: SmrtTheme.mono(size: 10.5, color: c.inkMuted),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+
           const SizedBox(height: 14),
           _infoRow(context, 'Date', DateHelpers.dateTime.format(entry.entryDate)),
+          if (entry.fyLabel.isNotEmpty)
+            _infoRow(context, 'Financial Year', 'FY ${entry.fyLabel}'),
           if (entry.dueDate != null)
-            _infoRow(
-              context,
-              'Due Date',
-              DateHelpers.shortDate.format(entry.dueDate!),
-            ),
+            _infoRow(context, 'Due Date', DateHelpers.shortDate.format(entry.dueDate!)),
           if (entry.partyName != null && entry.partyName!.isNotEmpty)
             _infoRow(context, 'Party', entry.partyName!),
           if (entry.accountName != null && entry.accountName!.isNotEmpty)
@@ -106,18 +180,20 @@ class EntryDetailSheet extends StatelessWidget {
           _infoRow(context, 'Category', entry.category),
           if (entry.referenceNo.isNotEmpty)
             _infoRow(context, 'Reference / UTR', entry.referenceNo),
+
           if (entry.gstApplied) ...[
             const Divider(height: 20),
             Text('GST BREAKDOWN', style: Theme.of(context).textTheme.labelSmall),
             const SizedBox(height: 6),
             _infoRow(context, 'Taxable Value', fmt(entry.taxableAmount)),
-            if (entry.cgstAmount > 0)
+            if (entry.cgstAmount.isPositive)
               _infoRow(context, 'CGST', fmt(entry.cgstAmount)),
-            if (entry.sgstAmount > 0)
-              _infoRow(context, 'SGST', fmt(entry.sgstAmount)),
-            if (entry.igstAmount > 0)
+            if (entry.sgstAmount.isPositive)
+              _infoRow(context, 'SGST / UTGST', fmt(entry.sgstAmount)),
+            if (entry.igstAmount.isPositive)
               _infoRow(context, 'IGST', fmt(entry.igstAmount)),
           ],
+
           if (entry.narration.isNotEmpty) ...[
             const Divider(height: 20),
             Text('PARTICULARS / NOTES',
@@ -125,6 +201,7 @@ class EntryDetailSheet extends StatelessWidget {
             const SizedBox(height: 4),
             Text(entry.narration),
           ],
+
           if (invoice != null && invoice.items.isNotEmpty) ...[
             const Divider(height: 24),
             Text(
@@ -144,84 +221,217 @@ class EntryDetailSheet extends StatelessWidget {
                           Text(it.itemName,
                               style: const TextStyle(fontWeight: FontWeight.w600)),
                           Text(
-                            '${it.quantity} ${it.unit} × ${fmt(it.unitPrice)}'
-                            '${invoice.gstApplied ? " · GST ${it.gstRate.toInt()}%" : ""}',
+                            '${it.quantity.format()} ${it.unit} × ${fmt(it.unitPrice)}'
+                            '${invoice.gstApplied ? " · GST ${it.gstRate.format()}" : ""}',
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ],
                       ),
                     ),
-                    Text(fmt(it.lineTotal),
-                        style: SmrtTheme.numeric(size: 14)),
+                    Text(fmt(it.lineTotal), style: SmrtTheme.numeric(size: 14)),
                   ],
                 ),
               ),
             ),
           ],
-          const SizedBox(height: 20),
-          Row(
-            children: [
-              if (invoice != null) ...[
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: () async {
-                      try {
-                        final msg = await ctrl.exportInvoicePdf(invoice.id);
-                        if (context.mounted) showSmrtSnack(context, msg);
-                      } catch (e) {
-                        if (context.mounted) {
-                          showSmrtSnack(context, 'PDF export failed: $e',
-                              isError: true);
-                        }
-                      }
-                    },
-                    icon: const Icon(LucideIcons.fileText, size: 16),
-                    label: const Text('Export Invoice PDF'),
-                  ),
+
+          // Double-entry Journal Lines Inspection (§3.7)
+          if (journalLines.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            InkWell(
+              onTap: () => setState(() => _showJournalLines = !_showJournalLines),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  children: [
+                    Icon(LucideIcons.scale, size: 14, color: c.brand),
+                    const SizedBox(width: 6),
+                    Text(
+                      _showJournalLines
+                          ? 'Hide Double-Entry Journal Lines'
+                          : 'View Double-Entry Journal Lines (${journalLines.length})',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: c.brand,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 10),
-              ],
-              Expanded(
-                child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: c.debit,
-                    side: BorderSide(color: c.debit.withValues(alpha: 0.45)),
-                  ),
-                  onPressed: () async {
-                    final confirm = await showDialog<bool>(
-                      context: context,
-                      builder: (dCtx) => AlertDialog(
-                        title: const Text('Delete Voucher?'),
-                        content: Text(
-                          invoice != null
-                              ? 'Deleting ${entry.voucherNo} will remove the invoice and its linked ledger entries. Party balances will update automatically.'
-                              : 'Delete ${entry.voucherNo} (${fmt(entry.amount)})? Party & account balances will recalculate automatically.',
-                        ),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(dCtx, false),
-                            child: const Text('Cancel'),
+              ),
+            ),
+            if (_showJournalLines)
+              SmrtSurface(
+                color: c.surfaceElevated,
+                padding: const EdgeInsets.all(10),
+                child: Column(
+                  children: journalLines.map((jl) {
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 3),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '${jl.accountCode ?? ""} ${jl.accountName ?? jl.accountId}',
+                              style: const TextStyle(fontSize: 12),
+                            ),
                           ),
-                          FilledButton(
-                            style: FilledButton.styleFrom(
-                                backgroundColor: c.debit),
-                            onPressed: () => Navigator.pop(dCtx, true),
-                            child: const Text('Delete'),
+                          Text(
+                            jl.debit.isPositive
+                                ? 'Dr ${fmt(jl.debit)}'
+                                : 'Cr ${fmt(jl.credit)}',
+                            style: SmrtTheme.numeric(
+                              size: 12,
+                              color: jl.debit.isPositive ? c.debit : c.credit,
+                            ),
                           ),
                         ],
                       ),
                     );
-                    if (confirm == true && context.mounted) {
-                      await ctrl.deleteLedgerEntry(entry.id);
+                  }).toList(),
+                ),
+              ),
+          ],
+
+          const SizedBox(height: 18),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (invoice != null)
+                FilledButton.icon(
+                  onPressed: () async {
+                    try {
+                      final msg = await ctrl.exportInvoicePdf(invoice.id);
+                      if (context.mounted) showSmrtSnack(context, msg);
+                    } catch (e) {
                       if (context.mounted) {
-                        Navigator.of(context).pop(true);
-                        showSmrtSnack(context, 'Voucher ${entry.voucherNo} deleted.');
+                        showSmrtSnack(context, 'PDF export failed: $e',
+                            isError: true);
                       }
                     }
                   },
-                  icon: const Icon(LucideIcons.trash2, size: 16),
-                  label: const Text('Delete'),
+                  icon: const Icon(LucideIcons.fileText, size: 16),
+                  label: const Text('Invoice PDF'),
                 ),
+              if (invoice == null && !entry.isCancelled)
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    Navigator.of(context).pop();
+                    await showSmrtSheet(
+                      context: context,
+                      builder: (_) => QuickEntrySheet(existing: entry),
+                    );
+                  },
+                  icon: const Icon(LucideIcons.pencil, size: 15),
+                  label: const Text('Edit'),
+                ),
+              if (invoice != null && !invoice.isCancelled)
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final reasonCtrl = TextEditingController();
+                    final ok = await showDialog<bool>(
+                      context: context,
+                      builder: (dCtx) => AlertDialog(
+                        title: Text('Cancel ${invoice.invoiceNo}?'),
+                        content: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Text(
+                              'The invoice number is retained permanently as CANCELLED (never reused) and excluded from balances & GST.',
+                            ),
+                            const SizedBox(height: 12),
+                            TextField(
+                              controller: reasonCtrl,
+                              decoration: const InputDecoration(
+                                labelText: 'Cancellation Reason',
+                              ),
+                            ),
+                          ],
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(dCtx, false),
+                            child: const Text('Keep Active'),
+                          ),
+                          FilledButton(
+                            style: FilledButton.styleFrom(backgroundColor: c.warning),
+                            onPressed: () => Navigator.pop(dCtx, true),
+                            child: const Text('Mark Cancelled'),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (ok == true && context.mounted) {
+                      try {
+                        await ctrl.cancelInvoice(
+                          invoice.id,
+                          reason: reasonCtrl.text.trim().isEmpty
+                              ? 'Cancelled by operator'
+                              : reasonCtrl.text.trim(),
+                        );
+                        if (context.mounted) {
+                          Navigator.of(context).pop(true);
+                          showSmrtSnack(
+                            context,
+                            '${invoice.invoiceNo} marked CANCELLED.',
+                          );
+                        }
+                      } on PeriodLockedException catch (e) {
+                        if (context.mounted) {
+                          showSmrtSnack(context, e.message, isError: true);
+                        }
+                      }
+                    }
+                  },
+                  icon: const Icon(LucideIcons.ban, size: 15),
+                  label: const Text('Cancel Bill'),
+                ),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: c.debit,
+                  side: BorderSide(color: c.debit.withValues(alpha: 0.45)),
+                ),
+                onPressed: () async {
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (dCtx) => AlertDialog(
+                      title: const Text('Move to Recycle Bin?'),
+                      content: Text(
+                        '${entry.voucherNo} (${fmt(entry.amount)}) will be excluded from all balances and moved to the Recycle Bin. You can restore it anytime from Vault Settings.',
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(dCtx, false),
+                          child: const Text('Cancel'),
+                        ),
+                        FilledButton(
+                          style: FilledButton.styleFrom(backgroundColor: c.debit),
+                          onPressed: () => Navigator.pop(dCtx, true),
+                          child: const Text('Move to Bin'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (ok == true && context.mounted) {
+                    try {
+                      await ctrl.deleteLedgerEntry(entry.id);
+                      if (context.mounted) {
+                        Navigator.of(context).pop(true);
+                        showSmrtSnack(
+                          context,
+                          '${entry.voucherNo} moved to Recycle Bin.',
+                        );
+                      }
+                    } on PeriodLockedException catch (e) {
+                      if (context.mounted) {
+                        showSmrtSnack(context, e.message, isError: true);
+                      }
+                    }
+                  }
+                },
+                icon: const Icon(LucideIcons.trash2, size: 15),
+                label: const Text('Recycle Bin'),
               ),
             ],
           ),

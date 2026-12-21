@@ -1,33 +1,47 @@
 import '../constants/accounting_constants.dart';
-import '../utils/indian_currency.dart';
+import 'money.dart';
 
+/// Itemized Invoice / Bill line computed with exact integer paise, milli-units, and bps rates (§3.1).
+///
+/// Per-Line GST Rule:
+/// 1. `gross = unitPrice.multiplyMilliUnits(quantityMilli)`
+/// 2. `afterDiscount = gross - gross.multiplyBps(discountBps) - discountFlat` (clamped >= 0)
+/// 3. If GST applied & tax inclusive: `taxable = afterDiscount.extractTaxableFromInclusive(gstRateBps + cessRateBps)`
+///    Else: `taxable = afterDiscount`
+/// 4. `gst = taxable.calculateGst(gstRateBps, cessRateBps, isInterstate)`
+///    Guarantees `cgst + sgst == totalGst` to the exact paisa on intra-state supplies.
+/// 5. `lineTotal = taxable + gst.totalTax`
 class InvoiceLineItem {
   final String id;
+  final String? itemId;
   final String itemName;
   final String hsnSac;
-  final double quantity;
+  final QtyMilli quantity;
   final String unit;
-  final double unitPrice;
-  final double discountPercent;
-  final double gstRate;
-  final double cessRate;
-  final double taxableValue;
-  final double cgstAmount;
-  final double sgstAmount;
-  final double igstAmount;
-  final double cessAmount;
-  final double lineTotal;
+  final Money unitPrice;
+  final RateBps discountRate;
+  final Money discountFlat;
+  final RateBps gstRate;
+  final RateBps cessRate;
+  final Money taxableValue;
+  final Money cgstAmount;
+  final Money sgstAmount;
+  final Money igstAmount;
+  final Money cessAmount;
+  final Money lineTotal;
 
   const InvoiceLineItem({
     required this.id,
+    this.itemId,
     required this.itemName,
     this.hsnSac = '',
     required this.quantity,
     this.unit = 'PCS',
     required this.unitPrice,
-    this.discountPercent = 0,
-    this.gstRate = 0,
-    this.cessRate = 0,
+    this.discountRate = RateBps.zero,
+    this.discountFlat = Money.zero,
+    this.gstRate = RateBps.zero,
+    this.cessRate = RateBps.zero,
     required this.taxableValue,
     required this.cgstAmount,
     required this.sgstAmount,
@@ -36,71 +50,71 @@ class InvoiceLineItem {
     required this.lineTotal,
   });
 
-  double get totalTax => cgstAmount + sgstAmount + igstAmount + cessAmount;
+  Money get totalTax => cgstAmount + sgstAmount + igstAmount + cessAmount;
 
-  /// Precision Indian GST / Non-GST line calculation supporting both
-  /// Tax Exclusive and Tax Inclusive pricing, plus Intra-State (CGST+SGST) vs Inter-State (IGST).
   static InvoiceLineItem calculate({
     required String id,
+    String? itemId,
     required String itemName,
     String hsnSac = '',
-    required double quantity,
+    required QtyMilli quantity,
     String unit = 'PCS',
-    required double unitPrice,
-    double discountPercent = 0,
-    required double gstRate,
-    double cessRate = 0,
+    required Money unitPrice,
+    RateBps discountRate = RateBps.zero,
+    Money discountFlat = Money.zero,
+    required RateBps gstRate,
+    RateBps cessRate = RateBps.zero,
     required bool gstApplied,
     required bool isInterstate,
     required bool isTaxInclusive,
   }) {
-    final gross = quantity * unitPrice;
-    final afterDiscount = gross * (1 - (discountPercent.clamp(0, 100) / 100));
-    final effectiveGst = gstApplied ? gstRate : 0.0;
-    final effectiveCess = gstApplied ? cessRate : 0.0;
+    final gross = unitPrice.multiplyMilliUnits(quantity.milli);
+    final pctDiscount = gross.multiplyBps(discountRate.bps.clamp(0, 10000));
+    final netAfterDiscPaise = (gross.paise - pctDiscount.paise - discountFlat.paise);
+    final afterDiscount = Money.paise(netAfterDiscPaise < 0 ? 0 : netAfterDiscPaise);
 
-    double taxable;
-    if (gstApplied && isTaxInclusive && (effectiveGst + effectiveCess) > 0) {
-      taxable = afterDiscount / (1 + (effectiveGst + effectiveCess) / 100);
+    final effGstBps = gstApplied ? gstRate.bps : 0;
+    final effCessBps = gstApplied ? cessRate.bps : 0;
+
+    final Money taxable;
+    if (gstApplied && isTaxInclusive && (effGstBps + effCessBps) > 0) {
+      taxable = afterDiscount.extractTaxableFromInclusive(effGstBps + effCessBps);
     } else {
       taxable = afterDiscount;
     }
 
-    taxable = IndianCurrency.roundMoney(taxable);
-    double cgst = 0;
-    double sgst = 0;
-    double igst = 0;
-    double cess = 0;
+    final breakdown = gstApplied
+        ? taxable.calculateGst(
+            gstRateBps: effGstBps,
+            cessRateBps: effCessBps,
+            isInterstate: isInterstate,
+          )
+        : const GstTaxBreakdown(
+            cgst: Money.zero,
+            sgst: Money.zero,
+            igst: Money.zero,
+            cess: Money.zero,
+          );
 
-    if (gstApplied) {
-      if (isInterstate) {
-        igst = IndianCurrency.roundMoney(taxable * effectiveGst / 100);
-      } else {
-        cgst = IndianCurrency.roundMoney(taxable * (effectiveGst / 2) / 100);
-        sgst = IndianCurrency.roundMoney(taxable * (effectiveGst / 2) / 100);
-      }
-      if (effectiveCess > 0) {
-        cess = IndianCurrency.roundMoney(taxable * effectiveCess / 100);
-      }
-    }
-
-    final total = IndianCurrency.roundMoney(taxable + cgst + sgst + igst + cess);
+    final total = taxable + breakdown.totalTax;
 
     return InvoiceLineItem(
       id: id,
+      itemId: itemId,
       itemName: itemName,
       hsnSac: hsnSac,
       quantity: quantity,
       unit: unit,
       unitPrice: unitPrice,
-      discountPercent: discountPercent,
-      gstRate: effectiveGst,
-      cessRate: effectiveCess,
+      discountRate: discountRate,
+      discountFlat: discountFlat,
+      gstRate: RateBps(effGstBps),
+      cessRate: RateBps(effCessBps),
       taxableValue: taxable,
-      cgstAmount: cgst,
-      sgstAmount: sgst,
-      igstAmount: igst,
-      cessAmount: cess,
+      cgstAmount: breakdown.cgst,
+      sgstAmount: breakdown.sgst,
+      igstAmount: breakdown.igst,
+      cessAmount: breakdown.cess,
       lineTotal: total,
     );
   }
@@ -108,20 +122,23 @@ class InvoiceLineItem {
   factory InvoiceLineItem.fromRow(Map<String, Object?> row) {
     return InvoiceLineItem(
       id: row['id'] as String,
+      itemId: row['item_id'] as String?,
       itemName: row['item_name'] as String,
       hsnSac: (row['hsn_sac'] as String?) ?? '',
-      quantity: ((row['quantity'] as num?) ?? 1).toDouble(),
+      quantity: QtyMilli(((row['quantity_milli'] as num?) ?? 1000).toInt()),
       unit: (row['unit'] as String?) ?? 'PCS',
-      unitPrice: ((row['unit_price'] as num?) ?? 0).toDouble(),
-      discountPercent: ((row['discount_percent'] as num?) ?? 0).toDouble(),
-      gstRate: ((row['gst_rate'] as num?) ?? 0).toDouble(),
-      cessRate: ((row['cess_rate'] as num?) ?? 0).toDouble(),
-      taxableValue: ((row['taxable_value'] as num?) ?? 0).toDouble(),
-      cgstAmount: ((row['cgst_amount'] as num?) ?? 0).toDouble(),
-      sgstAmount: ((row['sgst_amount'] as num?) ?? 0).toDouble(),
-      igstAmount: ((row['igst_amount'] as num?) ?? 0).toDouble(),
-      cessAmount: ((row['cess_amount'] as num?) ?? 0).toDouble(),
-      lineTotal: ((row['line_total'] as num?) ?? 0).toDouble(),
+      unitPrice: Money.paise(((row['unit_price_paise'] as num?) ?? 0).toInt()),
+      discountRate: RateBps(((row['discount_bps'] as num?) ?? 0).toInt()),
+      discountFlat:
+          Money.paise(((row['discount_flat_paise'] as num?) ?? 0).toInt()),
+      gstRate: RateBps(((row['gst_rate_bps'] as num?) ?? 0).toInt()),
+      cessRate: RateBps(((row['cess_rate_bps'] as num?) ?? 0).toInt()),
+      taxableValue: Money.paise(((row['taxable_paise'] as num?) ?? 0).toInt()),
+      cgstAmount: Money.paise(((row['cgst_paise'] as num?) ?? 0).toInt()),
+      sgstAmount: Money.paise(((row['sgst_paise'] as num?) ?? 0).toInt()),
+      igstAmount: Money.paise(((row['igst_paise'] as num?) ?? 0).toInt()),
+      cessAmount: Money.paise(((row['cess_paise'] as num?) ?? 0).toInt()),
+      lineTotal: Money.paise(((row['line_total_paise'] as num?) ?? 0).toInt()),
     );
   }
 }
@@ -129,30 +146,51 @@ class InvoiceLineItem {
 class Invoice {
   final String id;
   final String invoiceNo;
-  final VoucherType invoiceType; // saleInvoice or purchaseBill
+  final VoucherType invoiceType;
+  final InvoiceStatus status;
+  final String? sourceDocId;
   final String partyId;
   final String partyName;
   final String partyGstin;
   final DateTime invoiceDate;
   final DateTime? dueDate;
+  final String fyLabel;
   final String placeOfSupplyCode;
   final bool gstApplied;
   final bool isInterstate;
+  final bool isUnionTerritory;
+  final bool isReverseCharge;
+  final bool isComposition;
+  final bool isExportLut;
   final bool isTaxInclusive;
-  final double subtotal;
-  final double discountAmount;
-  final double taxableAmount;
-  final double cgstTotal;
-  final double sgstTotal;
-  final double igstTotal;
-  final double cessTotal;
-  final double roundOff;
-  final double grandTotal;
-  final double paidAmount;
+  final Money subtotal;
+  final Money discountAmount;
+  final Money extraCharges;
+  final Money extraChargesTax;
+  final Money taxableAmount;
+  final Money cgstTotal;
+  final Money sgstTotal;
+  final Money igstTotal;
+  final Money cessTotal;
+  final Money roundOff;
+  final Money grandTotal;
+  final Money paidAmount;
   final PaymentMode paymentMode;
   final String? accountId;
+  final String irn;
+  final String ackNo;
+  final String ewayBillNo;
+  final String einvoiceQr;
+  final String vehicleNo;
+  final String lrNo;
+  final String transporterName;
+  final Money tdsAmount;
+  final Money tcsAmount;
   final String notes;
   final String? ledgerEntryId;
+  final int version;
+  final DateTime? deletedAt;
+  final String? cancelReason;
   final List<InvoiceLineItem> items;
   final DateTime createdAt;
 
@@ -160,17 +198,26 @@ class Invoice {
     required this.id,
     required this.invoiceNo,
     required this.invoiceType,
+    this.status = InvoiceStatus.sent,
+    this.sourceDocId,
     required this.partyId,
     required this.partyName,
     this.partyGstin = '',
     required this.invoiceDate,
     this.dueDate,
+    this.fyLabel = '',
     required this.placeOfSupplyCode,
     required this.gstApplied,
     required this.isInterstate,
+    this.isUnionTerritory = false,
+    this.isReverseCharge = false,
+    this.isComposition = false,
+    this.isExportLut = false,
     this.isTaxInclusive = false,
     required this.subtotal,
     required this.discountAmount,
+    this.extraCharges = Money.zero,
+    this.extraChargesTax = Money.zero,
     required this.taxableAmount,
     required this.cgstTotal,
     required this.sgstTotal,
@@ -178,18 +225,36 @@ class Invoice {
     required this.cessTotal,
     required this.roundOff,
     required this.grandTotal,
-    this.paidAmount = 0,
+    this.paidAmount = Money.zero,
     this.paymentMode = PaymentMode.credit,
     this.accountId,
+    this.irn = '',
+    this.ackNo = '',
+    this.ewayBillNo = '',
+    this.einvoiceQr = '',
+    this.vehicleNo = '',
+    this.lrNo = '',
+    this.transporterName = '',
+    this.tdsAmount = Money.zero,
+    this.tcsAmount = Money.zero,
     this.notes = '',
     this.ledgerEntryId,
+    this.version = 1,
+    this.deletedAt,
+    this.cancelReason,
     this.items = const [],
     required this.createdAt,
   });
 
-  double get totalTax => cgstTotal + sgstTotal + igstTotal + cessTotal;
-  double get balanceDue => IndianCurrency.roundMoney(grandTotal - paidAmount);
-  bool get isSale => invoiceType == VoucherType.saleInvoice;
+  Money get totalTax => cgstTotal + sgstTotal + igstTotal + cessTotal;
+  Money get balanceDue => grandTotal - paidAmount;
+  bool get isSale =>
+      invoiceType == VoucherType.saleInvoice ||
+      invoiceType == VoucherType.estimate ||
+      invoiceType == VoucherType.proforma ||
+      invoiceType == VoucherType.salesOrder ||
+      invoiceType == VoucherType.deliveryChallan;
+  bool get isCancelled => status == InvoiceStatus.cancelled;
 
   factory Invoice.fromRow(
     Map<String, Object?> row, {
@@ -198,7 +263,9 @@ class Invoice {
     return Invoice(
       id: row['id'] as String,
       invoiceNo: row['invoice_no'] as String,
-      invoiceType: VoucherType.fromValue(row['invoice_type'] as String?),
+      invoiceType: VoucherType.fromValue(row['doc_type'] as String?),
+      status: InvoiceStatus.fromValue(row['status'] as String?),
+      sourceDocId: row['source_doc_id'] as String?,
       partyId: row['party_id'] as String,
       partyName: (row['party_name'] as String?) ?? '',
       partyGstin: (row['party_gstin'] as String?) ?? '',
@@ -207,24 +274,49 @@ class Invoice {
       dueDate: row['due_date'] != null && (row['due_date'] as String).isNotEmpty
           ? DateTime.tryParse(row['due_date'] as String)
           : null,
-      placeOfSupplyCode: (row['place_of_supply_code'] as String?) ?? '27',
+      fyLabel: (row['fy_label'] as String?) ?? '',
+      placeOfSupplyCode: (row['place_of_supply_code'] as String?) ?? '',
       gstApplied: ((row['gst_applied'] as num?)?.toInt() ?? 0) == 1,
       isInterstate: ((row['is_interstate'] as num?)?.toInt() ?? 0) == 1,
+      isUnionTerritory: ((row['is_union_territory'] as num?)?.toInt() ?? 0) == 1,
+      isReverseCharge: ((row['is_reverse_charge'] as num?)?.toInt() ?? 0) == 1,
+      isComposition: ((row['is_composition'] as num?)?.toInt() ?? 0) == 1,
+      isExportLut: ((row['is_export_lut'] as num?)?.toInt() ?? 0) == 1,
       isTaxInclusive: ((row['is_tax_inclusive'] as num?)?.toInt() ?? 0) == 1,
-      subtotal: ((row['subtotal'] as num?) ?? 0).toDouble(),
-      discountAmount: ((row['discount_amount'] as num?) ?? 0).toDouble(),
-      taxableAmount: ((row['taxable_amount'] as num?) ?? 0).toDouble(),
-      cgstTotal: ((row['cgst_total'] as num?) ?? 0).toDouble(),
-      sgstTotal: ((row['sgst_total'] as num?) ?? 0).toDouble(),
-      igstTotal: ((row['igst_total'] as num?) ?? 0).toDouble(),
-      cessTotal: ((row['cess_total'] as num?) ?? 0).toDouble(),
-      roundOff: ((row['round_off'] as num?) ?? 0).toDouble(),
-      grandTotal: ((row['grand_total'] as num?) ?? 0).toDouble(),
-      paidAmount: ((row['paid_amount'] as num?) ?? 0).toDouble(),
+      subtotal: Money.paise(((row['subtotal_paise'] as num?) ?? 0).toInt()),
+      discountAmount:
+          Money.paise(((row['discount_paise'] as num?) ?? 0).toInt()),
+      extraCharges:
+          Money.paise(((row['extra_charges_paise'] as num?) ?? 0).toInt()),
+      extraChargesTax:
+          Money.paise(((row['extra_charges_tax_paise'] as num?) ?? 0).toInt()),
+      taxableAmount: Money.paise(((row['taxable_paise'] as num?) ?? 0).toInt()),
+      cgstTotal: Money.paise(((row['cgst_paise'] as num?) ?? 0).toInt()),
+      sgstTotal: Money.paise(((row['sgst_paise'] as num?) ?? 0).toInt()),
+      igstTotal: Money.paise(((row['igst_paise'] as num?) ?? 0).toInt()),
+      cessTotal: Money.paise(((row['cess_paise'] as num?) ?? 0).toInt()),
+      roundOff: Money.paise(((row['round_off_paise'] as num?) ?? 0).toInt()),
+      grandTotal: Money.paise(((row['grand_total_paise'] as num?) ?? 0).toInt()),
+      paidAmount: Money.paise(((row['paid_paise'] as num?) ?? 0).toInt()),
       paymentMode: PaymentMode.fromValue(row['payment_mode'] as String?),
       accountId: row['account_id'] as String?,
+      irn: (row['irn'] as String?) ?? '',
+      ackNo: (row['ack_no'] as String?) ?? '',
+      ewayBillNo: (row['eway_bill_no'] as String?) ?? '',
+      einvoiceQr: (row['einvoice_qr'] as String?) ?? '',
+      vehicleNo: (row['vehicle_no'] as String?) ?? '',
+      lrNo: (row['lr_no'] as String?) ?? '',
+      transporterName: (row['transporter_name'] as String?) ?? '',
+      tdsAmount: Money.paise(((row['tds_paise'] as num?) ?? 0).toInt()),
+      tcsAmount: Money.paise(((row['tcs_paise'] as num?) ?? 0).toInt()),
       notes: (row['notes'] as String?) ?? '',
       ledgerEntryId: row['ledger_entry_id'] as String?,
+      version: ((row['version'] as num?) ?? 1).toInt(),
+      deletedAt:
+          row['deleted_at'] != null && (row['deleted_at'] as String).isNotEmpty
+              ? DateTime.tryParse(row['deleted_at'] as String)
+              : null,
+      cancelReason: row['cancel_reason'] as String?,
       items: items,
       createdAt: DateTime.tryParse((row['created_at'] as String?) ?? '') ??
           DateTime.now(),

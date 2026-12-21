@@ -5,6 +5,7 @@ import '../../core/constants/accounting_constants.dart';
 import '../../core/state/ledger_controller.dart';
 import '../sheets/invoice_builder_sheet.dart';
 import '../sheets/quick_entry_sheet.dart';
+import '../sheets/vault_security_sheets.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 import 'cashbook_screen.dart';
@@ -28,10 +29,8 @@ const _kNavItems = [
   _NavItem('Vault', LucideIcons.shieldCheck),
 ];
 
-/// Adaptive Cross-Platform Shell:
-/// - Desktop (>= 1080px): Persistent Sidebar + Top Command Bar
-/// - Tablet  (720..1079px): NavigationRail + Top Bar
-/// - Mobile  (< 720px): Clean AppBar + Docked Bottom Navigation + Quick FAB
+/// Adaptive Cross-Platform Shell with live Save Status chip, Unsaved-to-Original banner,
+/// v1→v2 Upgrade prompt, Conflict Resolution dialog, and Privacy Mode toggle (§3.3, §3.4).
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
 
@@ -83,6 +82,192 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  Widget _buildStatusBanners(BuildContext context, LedgerController ctrl) {
+    final c = context.colors;
+    final banners = <Widget>[];
+
+    // 1. Legacy v1 → v2 Upgrade Banner (§3.3)
+    if (ctrl.needsV1FormatUpgrade) {
+      banners.add(
+        Container(
+          width: double.infinity,
+          color: c.brassSoft,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          child: Row(
+            children: [
+              Icon(LucideIcons.arrowUpCircle, size: 17, color: c.brass),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Legacy v1 vault opened in read-only mode. Upgrade to v2 (Argon2id + integer paise)? A .v1.bak backup is preserved.',
+                  style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: c.inkPrimary),
+                ),
+              ),
+              const SizedBox(width: 10),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: c.brass,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                ),
+                onPressed: () async {
+                  try {
+                    final (bakPath, phrase) = await ctrl.approveV1ToV2Upgrade();
+                    if (context.mounted) {
+                      showSmrtSnack(context, 'Upgraded to v2! Backup saved: $bakPath');
+                      await showSmrtSheet(
+                        context: context,
+                        maxDialogWidth: 540,
+                        builder: (_) => RecoveryKeyRevealSheet(
+                          recoveryPhrase: phrase,
+                          vaultName: ctrl.profile.businessName,
+                        ),
+                      );
+                    }
+                  } catch (e) {
+                    if (context.mounted) {
+                      showSmrtSnack(context, 'Upgrade failed: $e', isError: true);
+                    }
+                  }
+                },
+                child: const Text('Upgrade to v2'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // 2. External Conflict Banner (§3.4)
+    if (ctrl.pendingConflict != null) {
+      banners.add(
+        Container(
+          width: double.infinity,
+          color: c.debitSoft,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          child: Row(
+            children: [
+              Icon(LucideIcons.triangleAlert, size: 17, color: c.debit),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  ctrl.pendingConflict!.message,
+                  style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: c.debit),
+                ),
+              ),
+              TextButton(
+                onPressed: () async {
+                  await ctrl.resolveConflictSaveAsCopy();
+                  if (context.mounted) {
+                    showSmrtSnack(context, 'Saved your version as a new copy.');
+                  }
+                },
+                child: const Text('Save Copy'),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: c.debit,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                ),
+                onPressed: () async {
+                  await ctrl.resolveConflictOverwrite();
+                  if (context.mounted) {
+                    showSmrtSnack(context, 'Overwrote external file.');
+                  }
+                },
+                child: const Text('Overwrite'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // 3. Persistent "Not saved to original" Banner (§3.4)
+    if (ctrl.hasPendingExportToOriginal && !ctrl.needsV1FormatUpgrade) {
+      banners.add(
+        Container(
+          width: double.infinity,
+          color: c.warningSoft,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Row(
+            children: [
+              Icon(LucideIcons.cloudOff, size: 15, color: c.warning),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Unsaved to original file on this platform — export to carry updated .smrtledg.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: c.warning,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: () async {
+                  final msg = await ctrl.exportEncryptedVaultCopy();
+                  if (context.mounted) showSmrtSnack(context, msg);
+                },
+                child: const Text('Export Now'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (banners.isEmpty) return const SizedBox.shrink();
+    return Column(mainAxisSize: MainAxisSize.min, children: banners);
+  }
+
+  Widget _buildSaveStatusChip(BuildContext context, LedgerController ctrl) {
+    final c = context.colors;
+    switch (ctrl.saveStatus) {
+      case VaultSaveStatus.saving:
+        return StatusTag(
+          label: 'Saving…',
+          fg: c.brand,
+          bg: c.brandSoft,
+          icon: LucideIcons.loader,
+        );
+      case VaultSaveStatus.readOnly:
+        return StatusTag(
+          label: 'Read-Only',
+          fg: c.warning,
+          bg: c.warningSoft,
+          icon: LucideIcons.eye,
+        );
+      case VaultSaveStatus.unsavedToOriginal:
+        return StatusTag(
+          label: 'Export Needed',
+          fg: c.warning,
+          bg: c.warningSoft,
+          icon: LucideIcons.download,
+        );
+      case VaultSaveStatus.conflict:
+        return StatusTag(
+          label: 'Conflict!',
+          fg: c.debit,
+          bg: c.debitSoft,
+          icon: LucideIcons.triangleAlert,
+        );
+      case VaultSaveStatus.saved:
+        final rev = ctrl.vaultMeta?.revision ?? 1;
+        return StatusTag(
+          label: 'Saved · r$rev',
+          fg: c.credit,
+          bg: c.creditSoft,
+          icon: LucideIcons.check,
+        );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final ctrl = LedgerScope.of(context);
@@ -103,6 +288,7 @@ class _AppShellState extends State<AppShell> {
                 children: [
                   _buildTopBar(context, ctrl, showTitle: false),
                   const Divider(height: 1),
+                  _buildStatusBanners(context, ctrl),
                   Expanded(child: _buildActiveScreen()),
                 ],
               ),
@@ -141,6 +327,7 @@ class _AppShellState extends State<AppShell> {
                 children: [
                   _buildTopBar(context, ctrl, showTitle: true),
                   const Divider(height: 1),
+                  _buildStatusBanners(context, ctrl),
                   Expanded(child: _buildActiveScreen()),
                 ],
               ),
@@ -189,6 +376,15 @@ class _AppShellState extends State<AppShell> {
             onTap: () => _toggleGstWithFeedback(context, ctrl),
           ),
           IconButton(
+            tooltip: ctrl.privacyMode ? 'Show Amounts' : 'Privacy Mode',
+            onPressed: ctrl.togglePrivacyMode,
+            icon: Icon(
+              ctrl.privacyMode ? LucideIcons.eyeOff : LucideIcons.eye,
+              size: 18,
+              color: ctrl.privacyMode ? c.brass : c.inkSecondary,
+            ),
+          ),
+          IconButton(
             tooltip: 'Lock Vault',
             onPressed: () => ctrl.lockVault(),
             icon: Icon(LucideIcons.lock, size: 18, color: c.inkSecondary),
@@ -199,7 +395,12 @@ class _AppShellState extends State<AppShell> {
           child: Divider(height: 1, color: c.border),
         ),
       ),
-      body: _buildActiveScreen(),
+      body: Column(
+        children: [
+          _buildStatusBanners(context, ctrl),
+          Expanded(child: _buildActiveScreen()),
+        ],
+      ),
       floatingActionButton: (_tabIndex == 0 || _tabIndex == 1 || _tabIndex == 2)
           ? FloatingActionButton.extended(
               backgroundColor: c.brand,
@@ -269,7 +470,7 @@ class _AppShellState extends State<AppShell> {
                       ),
                     ),
                     Text(
-                      'Encrypted SQLite v0.1.0',
+                      'Argon2id SQLite v0.2.0',
                       style: SmrtTheme.mono(size: 10, color: c.inkMuted),
                     ),
                   ],
@@ -279,7 +480,6 @@ class _AppShellState extends State<AppShell> {
           ),
           const SizedBox(height: 18),
 
-          // Primary Quick Entry Button
           SizedBox(
             width: double.infinity,
             child: FilledButton.icon(
@@ -293,7 +493,6 @@ class _AppShellState extends State<AppShell> {
           ),
           const SizedBox(height: 18),
 
-          // Navigation Links
           ...List.generate(_kNavItems.length, (idx) {
             final item = _kNavItems[idx];
             final active = _tabIndex == idx;
@@ -337,7 +536,6 @@ class _AppShellState extends State<AppShell> {
 
           const Spacer(),
 
-          // Active Vault Security Footer Card
           SmrtSurface(
             color: c.surfaceElevated,
             padding: const EdgeInsets.all(12),
@@ -358,11 +556,8 @@ class _AppShellState extends State<AppShell> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  'AES-256-GCM · Auto-saved',
-                  style: TextStyle(fontSize: 11, color: c.inkMuted),
-                ),
+                const SizedBox(height: 6),
+                _buildSaveStatusChip(context, ctrl),
                 const SizedBox(height: 10),
                 SizedBox(
                   width: double.infinity,
@@ -401,12 +596,20 @@ class _AppShellState extends State<AppShell> {
                 : _kNavItems[_tabIndex].label,
             style: Theme.of(context).textTheme.titleMedium,
           ),
+          const SizedBox(width: 12),
+          _buildSaveStatusChip(context, ctrl),
           const Spacer(),
+          StatusTag(
+            label: ctrl.accountingMode.label,
+            fg: c.inkSecondary,
+            bg: c.surfaceSubtle,
+          ),
+          const SizedBox(width: 8),
           GstModePill(
             enabled: ctrl.gstEnabled,
             onTap: () => _toggleGstWithFeedback(context, ctrl),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 8),
           OutlinedButton.icon(
             style: OutlinedButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -419,7 +622,16 @@ class _AppShellState extends State<AppShell> {
             icon: const Icon(LucideIcons.filePlus, size: 15),
             label: Text(ctrl.gstEnabled ? 'GST Bill' : 'New Bill'),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
+          IconButton(
+            tooltip: ctrl.privacyMode ? 'Show Amounts' : 'Privacy Mode (Hide Amounts)',
+            onPressed: ctrl.togglePrivacyMode,
+            icon: Icon(
+              ctrl.privacyMode ? LucideIcons.eyeOff : LucideIcons.eye,
+              size: 18,
+              color: ctrl.privacyMode ? c.brass : c.inkSecondary,
+            ),
+          ),
           IconButton(
             tooltip: 'Toggle Light / Dark Theme',
             onPressed: () => ctrl.setThemeMode(
@@ -450,7 +662,7 @@ class _AppShellState extends State<AppShell> {
       showSmrtSnack(
         context,
         next
-            ? 'GST Mode ON — GSTIN, HSN & CGST/SGST/IGST enabled.'
+            ? 'GST Mode ON — GSTIN, HSN & CGST/SGST/UTGST/IGST enabled.'
             : 'GST Mode OFF — Switched to simple Non-GST Khata mode.',
       );
     }

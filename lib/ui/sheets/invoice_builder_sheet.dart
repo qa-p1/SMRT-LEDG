@@ -4,10 +4,11 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/constants/accounting_constants.dart';
 import '../../core/constants/indian_states.dart';
+import '../../core/database/ledger_database.dart';
 import '../../core/models/invoice.dart';
+import '../../core/models/money.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
-import '../../core/utils/indian_currency.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 
@@ -19,7 +20,7 @@ class _DraftLine {
   final TextEditingController rateCtrl = TextEditingController();
   final TextEditingController discCtrl = TextEditingController(text: '0');
   String unit = 'PCS';
-  double gstRate = 18;
+  int gstRateBps = 1800;
 
   void dispose() {
     nameCtrl.dispose();
@@ -30,9 +31,10 @@ class _DraftLine {
   }
 }
 
-/// Full Itemized GST Tax Invoice / Non-GST Bill of Supply / Purchase Bill Builder.
+/// Multi-Item GST Tax Invoice / Bill of Supply / Purchase Bill Builder backed strictly by
+/// integer paise [Money], [QtyMilli], and [RateBps] (§3.1).
 class InvoiceBuilderSheet extends StatefulWidget {
-  final VoucherType initialType; // saleInvoice or purchaseBill
+  final VoucherType initialType;
   final String? preselectedPartyId;
 
   const InvoiceBuilderSheet({
@@ -47,9 +49,12 @@ class InvoiceBuilderSheet extends StatefulWidget {
 
 class _InvoiceBuilderSheetState extends State<InvoiceBuilderSheet> {
   final _formKey = GlobalKey<FormState>();
+  final String _idempotencyKey = const Uuid().v4();
   final List<_DraftLine> _lines = [_DraftLine()];
   final _paidNowCtrl = TextEditingController(text: '0');
   final _notesCtrl = TextEditingController();
+  final _vehicleCtrl = TextEditingController();
+  final _ewayCtrl = TextEditingController();
 
   late VoucherType _invoiceType;
   String? _partyId;
@@ -94,41 +99,47 @@ class _InvoiceBuilderSheetState extends State<InvoiceBuilderSheet> {
     }
     _paidNowCtrl.dispose();
     _notesCtrl.dispose();
+    _vehicleCtrl.dispose();
+    _ewayCtrl.dispose();
     super.dispose();
   }
 
   bool _isInterstate(LedgerController ctrl) {
     if (_partyId == null) return false;
     final party = ctrl.getPartySummary(_partyId!)?.party;
-    if (party == null) return false;
+    if (party == null ||
+        party.stateCode.isEmpty ||
+        ctrl.profile.stateCode.isEmpty) {
+      return false;
+    }
     return party.stateCode != ctrl.profile.stateCode;
   }
 
   String _placeOfSupply(LedgerController ctrl) {
     if (_partyId == null) return ctrl.profile.stateCode;
-    return ctrl.getPartySummary(_partyId!)?.party.stateCode ??
-        ctrl.profile.stateCode;
+    final code = ctrl.getPartySummary(_partyId!)?.party.stateCode ?? '';
+    return code.isNotEmpty ? code : ctrl.profile.stateCode;
   }
 
   List<InvoiceLineItem> _computedItems(LedgerController ctrl) {
     final interstate = _isInterstate(ctrl);
     final result = <InvoiceLineItem>[];
     for (final l in _lines) {
-      final qty = double.tryParse(l.qtyCtrl.text.trim()) ?? 0;
-      final rate = double.tryParse(l.rateCtrl.text.trim()) ?? 0;
-      final disc = double.tryParse(l.discCtrl.text.trim()) ?? 0;
-      if (l.nameCtrl.text.trim().isEmpty && rate <= 0) continue;
+      final qty = QtyMilli.tryParse(l.qtyCtrl.text.trim()) ?? QtyMilli.one;
+      final rate = Money.tryParse(l.rateCtrl.text.trim()) ?? Money.zero;
+      final disc = RateBps.tryParse(l.discCtrl.text.trim()) ?? RateBps.zero;
+      if (l.nameCtrl.text.trim().isEmpty && rate.isZero) continue;
       result.add(
         InvoiceLineItem.calculate(
           id: l.id,
           itemName:
               l.nameCtrl.text.trim().isEmpty ? 'Item' : l.nameCtrl.text.trim(),
           hsnSac: l.hsnCtrl.text.trim(),
-          quantity: qty <= 0 ? 1 : qty,
+          quantity: qty.milli <= 0 ? QtyMilli.one : qty,
           unit: l.unit,
-          unitPrice: rate < 0 ? 0 : rate,
-          discountPercent: disc,
-          gstRate: l.gstRate,
+          unitPrice: rate.isNegative ? Money.zero : rate,
+          discountRate: disc,
+          gstRate: RateBps(l.gstRateBps),
           gstApplied: _gstOnBill,
           isInterstate: interstate,
           isTaxInclusive: _taxInclusive,
@@ -139,6 +150,7 @@ class _InvoiceBuilderSheetState extends State<InvoiceBuilderSheet> {
   }
 
   Future<void> _submit() async {
+    if (_saving) return;
     if (!_formKey.currentState!.validate()) return;
     final ctrl = LedgerScope.of(context);
     if (_partyId == null) {
@@ -146,7 +158,7 @@ class _InvoiceBuilderSheetState extends State<InvoiceBuilderSheet> {
       return;
     }
     final items = _computedItems(ctrl);
-    if (items.isEmpty || items.every((i) => i.lineTotal <= 0)) {
+    if (items.isEmpty || items.every((i) => !i.lineTotal.isPositive)) {
       showSmrtSnack(context, 'Add at least one item with a rate > 0.',
           isError: true);
       return;
@@ -154,7 +166,7 @@ class _InvoiceBuilderSheetState extends State<InvoiceBuilderSheet> {
 
     setState(() => _saving = true);
     try {
-      final paid = double.tryParse(_paidNowCtrl.text.trim()) ?? 0;
+      final paid = Money.tryParse(_paidNowCtrl.text.trim()) ?? Money.zero;
       final invId = await ctrl.createInvoice(
         invoiceType: _invoiceType,
         partyId: _partyId!,
@@ -167,16 +179,24 @@ class _InvoiceBuilderSheetState extends State<InvoiceBuilderSheet> {
         items: items,
         autoRoundOff: _autoRoundOff,
         paidAmount: paid,
-        paymentMode: paid > 0 ? _paymentMode : PaymentMode.credit,
-        accountId: paid > 0 ? _accountId : null,
+        paymentMode: paid.isPositive ? _paymentMode : PaymentMode.credit,
+        accountId: paid.isPositive ? _accountId : null,
+        vehicleNo: _vehicleCtrl.text.trim(),
+        ewayBillNo: _ewayCtrl.text.trim(),
         notes: _notesCtrl.text.trim(),
+        idempotencyKey: _idempotencyKey,
       );
       if (mounted) {
         Navigator.of(context).pop(invId);
         showSmrtSnack(
           context,
-          '${_invoiceType.label} saved & posted to Party Ledger.',
+          '${_invoiceType.label} saved & posted to double-entry ledger.',
         );
+      }
+    } on PeriodLockedException catch (e) {
+      if (mounted) {
+        setState(() => _saving = false);
+        showSmrtSnack(context, e.message, isError: true);
       }
     } catch (e) {
       if (mounted) {
@@ -193,17 +213,18 @@ class _InvoiceBuilderSheetState extends State<InvoiceBuilderSheet> {
     final items = _computedItems(ctrl);
     final interstate = _isInterstate(ctrl);
     final posState = findIndianStateByCode(_placeOfSupply(ctrl));
+    final sgstLabel = (posState?.usesUtgst ?? false) ? 'UTGST' : 'SGST';
 
-    final taxable = items.fold(0.0, (s, i) => s + i.taxableValue);
-    final cgst = items.fold(0.0, (s, i) => s + i.cgstAmount);
-    final sgst = items.fold(0.0, (s, i) => s + i.sgstAmount);
-    final igst = items.fold(0.0, (s, i) => s + i.igstAmount);
+    final taxable =
+        items.fold(Money.zero, (s, i) => s + i.taxableValue);
+    final cgst = items.fold(Money.zero, (s, i) => s + i.cgstAmount);
+    final sgst = items.fold(Money.zero, (s, i) => s + i.sgstAmount);
+    final igst = items.fold(Money.zero, (s, i) => s + i.igstAmount);
     final rawTotal = taxable + cgst + sgst + igst;
-    final grand = _autoRoundOff ? rawTotal.roundToDouble() : rawTotal;
-    final roundOff = IndianCurrency.roundMoney(grand - rawTotal);
+    final grand = _autoRoundOff ? rawTotal.roundToRupee() : rawTotal;
+    final roundOff = grand - rawTotal;
 
-    String fmt(double v) => IndianCurrency.format(
-          v,
+    String fmt(Money v) => v.format(
           symbol: ctrl.profile.currencySymbol,
           indianGrouping: ctrl.profile.indianNumbering,
         );
@@ -232,7 +253,7 @@ class _InvoiceBuilderSheetState extends State<InvoiceBuilderSheet> {
                         Text(
                           interstate
                               ? 'Inter-State Supply → IGST · PoS: ${posState?.displayLabel ?? ""}'
-                              : 'Intra-State Supply → CGST + SGST · PoS: ${posState?.displayLabel ?? ""}',
+                              : 'Intra-State Supply → CGST + $sgstLabel · PoS: ${posState?.displayLabel ?? ""}',
                           style: Theme.of(context)
                               .textTheme
                               .bodySmall
@@ -249,7 +270,6 @@ class _InvoiceBuilderSheetState extends State<InvoiceBuilderSheet> {
             ),
             const SizedBox(height: 12),
 
-            // Sale vs Purchase + GST Toggle Row
             Wrap(
               spacing: 10,
               runSpacing: 10,
@@ -289,7 +309,6 @@ class _InvoiceBuilderSheetState extends State<InvoiceBuilderSheet> {
             ),
             const SizedBox(height: 14),
 
-            // Party & Dates
             DropdownButtonFormField<String>(
               initialValue: ctrl.parties.any((p) => p.party.id == _partyId)
                   ? _partyId
@@ -327,7 +346,8 @@ class _InvoiceBuilderSheetState extends State<InvoiceBuilderSheet> {
                       if (d != null) setState(() => _invoiceDate = d);
                     },
                     icon: const Icon(LucideIcons.calendar, size: 15),
-                    label: Text('Bill: ${DateHelpers.compactDate.format(_invoiceDate)}'),
+                    label: Text(
+                        'Bill: ${DateHelpers.compactDate.format(_invoiceDate)}'),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -336,8 +356,8 @@ class _InvoiceBuilderSheetState extends State<InvoiceBuilderSheet> {
                     onPressed: () async {
                       final d = await showDatePicker(
                         context: context,
-                        initialDate:
-                            _dueDate ?? DateTime.now().add(const Duration(days: 15)),
+                        initialDate: _dueDate ??
+                            DateTime.now().add(const Duration(days: 15)),
                         firstDate: DateTime(2015),
                         lastDate: DateTime(2035),
                       );
@@ -355,7 +375,6 @@ class _InvoiceBuilderSheetState extends State<InvoiceBuilderSheet> {
             ),
             const SizedBox(height: 16),
 
-            // Line Items
             SectionHeader(
               title: 'Line Items (${_lines.length})',
               trailing: TextButton.icon(
@@ -385,8 +404,9 @@ class _InvoiceBuilderSheetState extends State<InvoiceBuilderSheet> {
                                 labelText: 'Item #${idx + 1} Description *',
                                 isDense: true,
                               ),
-                              validator: (v) =>
-                                  (v == null || v.trim().isEmpty) ? 'Required' : null,
+                              validator: (v) => (v == null || v.trim().isEmpty)
+                                  ? 'Required'
+                                  : null,
                             ),
                           ),
                           if (_gstOnBill) ...[
@@ -423,7 +443,8 @@ class _InvoiceBuilderSheetState extends State<InvoiceBuilderSheet> {
                               controller: l.qtyCtrl,
                               onChanged: (_) => setState(() {}),
                               keyboardType:
-                                  const TextInputType.numberWithOptions(decimal: true),
+                                  const TextInputType.numberWithOptions(
+                                      decimal: true),
                               decoration: const InputDecoration(
                                 labelText: 'Qty',
                                 isDense: true,
@@ -454,7 +475,8 @@ class _InvoiceBuilderSheetState extends State<InvoiceBuilderSheet> {
                               controller: l.rateCtrl,
                               onChanged: (_) => setState(() {}),
                               keyboardType:
-                                  const TextInputType.numberWithOptions(decimal: true),
+                                  const TextInputType.numberWithOptions(
+                                      decimal: true),
                               decoration: const InputDecoration(
                                 labelText: 'Rate (₹)',
                                 isDense: true,
@@ -467,7 +489,8 @@ class _InvoiceBuilderSheetState extends State<InvoiceBuilderSheet> {
                               controller: l.discCtrl,
                               onChanged: (_) => setState(() {}),
                               keyboardType:
-                                  const TextInputType.numberWithOptions(decimal: true),
+                                  const TextInputType.numberWithOptions(
+                                      decimal: true),
                               decoration: const InputDecoration(
                                 labelText: 'Disc%',
                                 isDense: true,
@@ -483,12 +506,13 @@ class _InvoiceBuilderSheetState extends State<InvoiceBuilderSheet> {
                             Text('GST:',
                                 style: Theme.of(context).textTheme.bodySmall),
                             const SizedBox(width: 8),
-                            ...kStandardGstRates.map((rate) {
-                              final sel = l.gstRate == rate;
+                            ...kStandardGstRatesBps.map((bps) {
+                              final sel = l.gstRateBps == bps;
                               return Padding(
                                 padding: const EdgeInsets.only(right: 4),
                                 child: InkWell(
-                                  onTap: () => setState(() => l.gstRate = rate),
+                                  onTap: () =>
+                                      setState(() => l.gstRateBps = bps),
                                   borderRadius: BorderRadius.circular(6),
                                   child: Container(
                                     padding: const EdgeInsets.symmetric(
@@ -501,11 +525,12 @@ class _InvoiceBuilderSheetState extends State<InvoiceBuilderSheet> {
                                       ),
                                     ),
                                     child: Text(
-                                      '${rate.toInt()}%',
+                                      RateBps(bps).format(),
                                       style: TextStyle(
                                         fontSize: 11.5,
                                         fontWeight: FontWeight.w700,
-                                        color: sel ? c.brandOn : c.inkSecondary,
+                                        color:
+                                            sel ? c.brandOn : c.inkSecondary,
                                       ),
                                     ),
                                   ),
@@ -521,7 +546,6 @@ class _InvoiceBuilderSheetState extends State<InvoiceBuilderSheet> {
               );
             }),
 
-            // Live Totals Card
             SmrtSurface(
               color: c.brandSoft.withValues(alpha: 0.45),
               padding: const EdgeInsets.all(14),
@@ -529,14 +553,13 @@ class _InvoiceBuilderSheetState extends State<InvoiceBuilderSheet> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   _summaryRow('Taxable Subtotal', fmt(taxable)),
-                  if (_gstOnBill && cgst > 0)
+                  if (_gstOnBill && cgst.isPositive)
                     _summaryRow('CGST', fmt(cgst)),
-                  if (_gstOnBill && sgst > 0)
-                    _summaryRow('SGST', fmt(sgst)),
-                  if (_gstOnBill && igst > 0)
+                  if (_gstOnBill && sgst.isPositive)
+                    _summaryRow(sgstLabel, fmt(sgst)),
+                  if (_gstOnBill && igst.isPositive)
                     _summaryRow('IGST', fmt(igst)),
-                  if (roundOff.abs() > 0.001)
-                    _summaryRow('Round Off', fmt(roundOff)),
+                  if (!roundOff.isZero) _summaryRow('Round Off', fmt(roundOff)),
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 6),
                     child: Divider(),
@@ -552,10 +575,10 @@ class _InvoiceBuilderSheetState extends State<InvoiceBuilderSheet> {
                       ),
                     ],
                   ),
-                  if (grand > 0) ...[
+                  if (grand.isPositive) ...[
                     const SizedBox(height: 4),
                     Text(
-                      IndianCurrency.toIndianWords(grand),
+                      grand.toIndianWords(),
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                             fontSize: 11.5,
                             fontStyle: FontStyle.italic,
@@ -567,7 +590,6 @@ class _InvoiceBuilderSheetState extends State<InvoiceBuilderSheet> {
             ),
             const SizedBox(height: 14),
 
-            // Optional Instant Payment Received/Paid Now
             Row(
               children: [
                 Expanded(
@@ -582,7 +604,7 @@ class _InvoiceBuilderSheetState extends State<InvoiceBuilderSheet> {
                           : 'Paid Now (₹)',
                       suffixIcon: TextButton(
                         onPressed: () => setState(
-                          () => _paidNowCtrl.text = grand.toStringAsFixed(2),
+                          () => _paidNowCtrl.text = grand.toInputString(),
                         ),
                         child: const Text('Full'),
                       ),
@@ -600,7 +622,8 @@ class _InvoiceBuilderSheetState extends State<InvoiceBuilderSheet> {
                         .where((m) => m != PaymentMode.credit)
                         .map((m) => DropdownMenuItem(
                             value: m,
-                            child: Text(m.label, overflow: TextOverflow.ellipsis)))
+                            child: Text(m.label,
+                                overflow: TextOverflow.ellipsis)))
                         .toList(),
                     onChanged: (v) =>
                         setState(() => _paymentMode = v ?? PaymentMode.upi),
@@ -608,11 +631,35 @@ class _InvoiceBuilderSheetState extends State<InvoiceBuilderSheet> {
                 ),
               ],
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    controller: _vehicleCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Vehicle / LR No (Optional)',
+                    ),
+                  ),
+                ),
+                if (_gstOnBill) ...[
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextFormField(
+                      controller: _ewayCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'E-Way Bill No (Optional)',
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 10),
             TextFormField(
               controller: _notesCtrl,
               decoration: const InputDecoration(
-                labelText: 'Transport / LR No / Invoice Notes',
+                labelText: 'Invoice Notes / Terms',
               ),
             ),
             const SizedBox(height: 18),
@@ -641,7 +688,8 @@ class _InvoiceBuilderSheetState extends State<InvoiceBuilderSheet> {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(label, style: const TextStyle(fontSize: 13)),
-          Text(value, style: SmrtTheme.numeric(size: 13.5, weight: FontWeight.w600)),
+          Text(value,
+              style: SmrtTheme.numeric(size: 13.5, weight: FontWeight.w600)),
         ],
       ),
     );

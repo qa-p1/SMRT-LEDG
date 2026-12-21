@@ -3,23 +3,25 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smrt_ledger/core/constants/accounting_constants.dart';
 import 'package:smrt_ledger/core/constants/indian_states.dart';
+import 'package:smrt_ledger/core/crypto/recovery_key.dart';
 import 'package:smrt_ledger/core/crypto/smrt_vault_codec.dart';
 import 'package:smrt_ledger/core/database/ledger_database.dart';
 import 'package:smrt_ledger/core/database/sample_vault_seeder.dart';
 import 'package:smrt_ledger/core/models/invoice.dart';
+import 'package:smrt_ledger/core/models/money.dart';
 import 'package:smrt_ledger/core/storage/sqlite_engine.dart';
 import 'package:smrt_ledger/core/utils/indian_currency.dart';
 
 void main() {
-  group('Indian Currency & GSTIN Utilities', () {
+  group('Indian Currency (Integer Paise) & GSTIN Utilities', () {
     test('formats INR with Indian numbering and Lakhs/Crores accurately', () {
-      expect(IndianCurrency.format(1245800.5), '₹12,45,800.50');
-      expect(IndianCurrency.format(999), '₹999.00');
-      expect(IndianCurrency.format(-45200), '-₹45,200.00');
-      expect(IndianCurrency.formatCompact(1250000), '₹12.50 L');
-      expect(IndianCurrency.formatCompact(25000000), '₹2.50 Cr');
+      expect(IndianCurrency.formatMoney(Money.parse('1245800.50')), '₹12,45,800.50');
+      expect(IndianCurrency.formatMoney(Money.rupees(999)), '₹999.00');
+      expect(IndianCurrency.formatMoney(Money.rupees(-45200)), '-₹45,200.00');
+      expect(Money.rupees(1250000).formatCompact(), '₹12.50 L');
+      expect(Money.rupees(25000000).formatCompact(), '₹2.50 Cr');
       expect(
-        IndianCurrency.toIndianWords(124580.50),
+        Money.parse('124580.50').toIndianWords(),
         'Rupees One Lakh Twenty Four Thousand Five Hundred Eighty and Fifty Paise Only',
       );
     });
@@ -33,8 +35,8 @@ void main() {
     });
   });
 
-  group('SMRTLEDG Encrypted SQLite Vault Codec', () {
-    test('encrypts real SQLite DB, blocks wrong password & tampering, and roundtrips cleanly', () async {
+  group('SMRTLEDG v2 Encrypted SQLite Vault Codec (Argon2id + DEK)', () {
+    test('encrypts real SQLite DB with zero plaintext header leaks, blocks wrong password & tampering, and roundtrips cleanly', () async {
       final session = await SmrtSqliteEngine.openEmpty();
       final ledger = LedgerDatabase(session.db);
       SampleVaultSeeder.seedIndianBusinessDemo(ledger);
@@ -42,31 +44,48 @@ void main() {
       final sqliteBytes = session.exportSqliteBytes();
       session.disposeAndWipe();
 
-      // Encrypt into .smrtledg container
-      final key = await SmrtVaultCodec.deriveKey(
+      final recoveryPhrase = VaultRecoveryKey.generatePhrase();
+      final key = await SmrtVaultCodec.createNewSessionKey(
         password: 'StrongVaultPass#2026',
-        iterations: 5000, // fast iterations in unit test; production uses 100,000
+        recoveryKeyPhrase: recoveryPhrase,
+        params: Argon2Params.testFast,
       );
-      final encryptedBytes = await SmrtVaultCodec.encrypt(
+      final now = DateTime.now().toUtc();
+      final encryptedBytes = await SmrtVaultCodec.encryptV2(
         sqliteBytes: sqliteBytes,
         sessionKey: key,
-        vaultDisplayName: 'Bharat Apex Distributors',
+        metadata: VaultEncryptedMetadata(
+          businessName: 'Bharat Apex Distributors',
+          schemaVersion: 2,
+          appVersion: '0.2.0',
+          revision: 1,
+          lastSavedDevice: 'TestDevice',
+          lastSavedAt: now,
+          createdAt: now,
+        ),
       );
       key.wipe();
 
-      // Verify binary magic header & zero plaintext SQLite exposure
+      // Verify binary magic header & zero plaintext business name leak (§3.3)
       expect(SmrtVaultCodec.isSmrtVaultBytes(encryptedBytes), isTrue);
       final header = SmrtVaultCodec.inspectHeader(encryptedBytes);
-      expect(header.displayName, 'Bharat Apex Distributors');
       expect(header.formatVersion, kVaultFormatVersion);
+      expect(header.legacyDisplayName, isNull);
+      expect(header.hasRecoverySlot, isTrue);
+      final rawLatin1 = String.fromCharCodes(encryptedBytes);
+      expect(rawLatin1.contains('Bharat Apex'), isFalse);
+      expect(rawLatin1.contains('SQLite format 3'), isFalse);
 
       // Wrong password must fail authentication
       await expectLater(
         () => SmrtVaultCodec.decrypt(
           fileBytes: encryptedBytes,
-          password: 'wrong-password',
+          passwordOrRecoveryKey: 'wrong-password',
         ),
-        throwsA(isA<VaultCryptoException>().having((e) => e.isWrongPassword, 'isWrongPassword', true)),
+        throwsA(
+          isA<VaultCryptoException>()
+              .having((e) => e.isWrongPassword, 'isWrongPassword', true),
+        ),
       );
 
       // 1-bit tamper in ciphertext must fail GCM tag verification
@@ -75,19 +94,23 @@ void main() {
       await expectLater(
         () => SmrtVaultCodec.decrypt(
           fileBytes: tampered,
-          password: 'StrongVaultPass#2026',
+          passwordOrRecoveryKey: 'StrongVaultPass#2026',
         ),
         throwsA(isA<VaultCryptoException>()),
       );
 
-      // Correct password restores full SQLite database identically
+      // Correct password restores full SQLite database & encrypted metadata identically
       final decrypted = await SmrtVaultCodec.decrypt(
         fileBytes: encryptedBytes,
-        password: 'StrongVaultPass#2026',
+        passwordOrRecoveryKey: 'StrongVaultPass#2026',
       );
-      final restoredSession = await SmrtSqliteEngine.openFromBytes(decrypted.sqliteBytes);
+      expect(decrypted.metadata.businessName, 'Bharat Apex Distributors');
+      expect(decrypted.metadata.revision, 1);
+      final restoredSession =
+          await SmrtSqliteEngine.openFromBytes(decrypted.sqliteBytes);
       final restoredLedger = LedgerDatabase(restoredSession.db);
-      expect(restoredLedger.getBusinessProfile().businessName, 'Bharat Apex Distributors');
+      expect(restoredLedger.getBusinessProfile().businessName,
+          'Bharat Apex Distributors');
       expect(restoredLedger.getPartySummaries().length, originalPartyCount);
 
       decrypted.sessionKey.wipe();
@@ -95,16 +118,16 @@ void main() {
     });
   });
 
-  group('Accounting, Khatabook, GST ON/OFF & Reports Integrity', () {
-    test('maintains accurate Party Khata running balances, GST split, Contra, and balanced Trial Balance', () async {
+  group('Accounting, Khatabook, GST ON/OFF & Double-Entry Reports Integrity', () {
+    test('maintains accurate Party Khata running balances, GST split, Contra, Balance Sheet & balanced Trial Balance', () async {
       final session = await SmrtSqliteEngine.openEmpty();
       final ledger = LedgerDatabase(session.db);
       ledger.initializeNewVault(
         businessName: 'Test Enterprise',
         stateCode: '27',
         gstEnabled: true,
-        openingCashBalance: 10000,
-        openingBankBalance: 50000,
+        openingCashBalance: Money.rupees(10000),
+        openingBankBalance: Money.rupees(50000),
       );
 
       final accounts = ledger.getPaymentAccounts();
@@ -115,7 +138,7 @@ void main() {
         name: 'Aarav Retail',
         partyType: PartyType.customer,
         stateCode: '27', // Intra-state MH -> CGST + SGST
-        openingBalance: 1000,
+        openingBalance: Money.rupees(1000),
       );
       final interCustId = ledger.saveParty(
         name: 'Gujarat Wholesale',
@@ -131,7 +154,7 @@ void main() {
         placeOfSupplyCode: '27',
         gstApplied: true,
         isInterstate: false,
-        paidAmount: 3800,
+        paidAmount: Money.rupees(3800),
         paymentMode: PaymentMode.cash,
         accountId: cashId,
         items: [
@@ -139,9 +162,9 @@ void main() {
             id: 'line1',
             itemName: 'LED Fixture',
             hsnSac: '9405',
-            quantity: 10,
-            unitPrice: 1000,
-            gstRate: 18,
+            quantity: const QtyMilli(10000),
+            unitPrice: Money.rupees(1000),
+            gstRate: const RateBps(1800),
             gstApplied: true,
             isInterstate: false,
             isTaxInclusive: false,
@@ -151,7 +174,7 @@ void main() {
 
       // Party Balance: Opening 1000 + Bill 11800 - Receipt 3800 = 9000 Dr
       final custSummary = ledger.getPartySummary(custId)!;
-      expect(custSummary.netBalance, 9000.0);
+      expect(custSummary.netBalance, Money.rupees(9000));
 
       // 2. Inter-state IGST Sale Invoice (₹5,000 + 12% IGST = ₹5,600)
       ledger.createInvoice(
@@ -166,9 +189,9 @@ void main() {
             id: 'line2',
             itemName: 'Cable Drum',
             hsnSac: '8544',
-            quantity: 5,
-            unitPrice: 1000,
-            gstRate: 12,
+            quantity: const QtyMilli(5000),
+            unitPrice: Money.rupees(1000),
+            gstRate: const RateBps(1200),
             gstApplied: true,
             isInterstate: true,
             isTaxInclusive: false,
@@ -178,33 +201,43 @@ void main() {
 
       // Check GST Summary: CGST 900 + SGST 900 + IGST 600 = 2400 Output GST
       final gst = ledger.getGstSummary();
-      expect(gst.outwardCgst, 900.0);
-      expect(gst.outwardSgst, 900.0);
-      expect(gst.outwardIgst, 600.0);
-      expect(gst.totalOutputTax, 2400.0);
+      expect(gst.outwardCgst, Money.rupees(900));
+      expect(gst.outwardSgst, Money.rupees(900));
+      expect(gst.outwardIgst, Money.rupees(600));
+      expect(gst.totalOutputTax, Money.rupees(2400));
 
       // 3. Toggle GST OFF and verify non-GST billing works while preserving history
       ledger.setGstEnabled(false);
       expect(ledger.getBusinessProfile().gstEnabled, isFalse);
-      expect(ledger.getGstSummary().totalOutputTax, 2400.0);
+      expect(ledger.getGstSummary().totalOutputTax, Money.rupees(2400));
 
       // 4. Contra transfer Cash -> Bank (₹4,000)
       ledger.addLedgerEntry(
         voucherType: VoucherType.contra,
-        amount: 4000,
+        amount: Money.rupees(4000),
         accountId: cashId,
         toAccountId: bankId,
         paymentMode: PaymentMode.cash,
       );
       final updatedAccts = ledger.getPaymentAccounts();
       // Cash: 10000 + 3800 - 4000 = 9800; Bank: 50000 + 4000 = 54000
-      expect(updatedAccts.firstWhere((a) => a.id == cashId).currentBalance, 9800.0);
-      expect(updatedAccts.firstWhere((a) => a.id == bankId).currentBalance, 54000.0);
+      expect(
+        updatedAccts.firstWhere((a) => a.id == cashId).currentBalance,
+        Money.rupees(9800),
+      );
+      expect(
+        updatedAccts.firstWhere((a) => a.id == bankId).currentBalance,
+        Money.rupees(54000),
+      );
 
-      // 5. Trial Balance must balance cleanly (Dr == Cr)
+      // 5. Trial Balance and Balance Sheet must balance to the exact paisa
       final tb = ledger.getTrialBalance();
       expect(tb.isBalanced, isTrue);
       expect(tb.totalDebit, tb.totalCredit);
+
+      final bs = ledger.getBalanceSheet();
+      expect(bs.isBalanced, isTrue);
+      expect(bs.totalAssets, bs.totalLiabilitiesAndEquity);
 
       session.disposeAndWipe();
     });

@@ -3,8 +3,15 @@ class IndianState {
   final String code;
   final String name;
   final String shortCode;
+  /// True for Union Territories without legislature where UTGST applies instead of SGST.
+  final bool usesUtgst;
 
-  const IndianState(this.code, this.name, this.shortCode);
+  const IndianState(
+    this.code,
+    this.name,
+    this.shortCode, {
+    this.usesUtgst = false,
+  });
 
   String get displayLabel => '$code - $name';
 }
@@ -13,7 +20,7 @@ const List<IndianState> kIndianStates = [
   IndianState('01', 'Jammu and Kashmir', 'JK'),
   IndianState('02', 'Himachal Pradesh', 'HP'),
   IndianState('03', 'Punjab', 'PB'),
-  IndianState('04', 'Chandigarh', 'CH'),
+  IndianState('04', 'Chandigarh', 'CH', usesUtgst: true),
   IndianState('05', 'Uttarakhand', 'UK'),
   IndianState('06', 'Haryana', 'HR'),
   IndianState('07', 'Delhi', 'DL'),
@@ -34,18 +41,23 @@ const List<IndianState> kIndianStates = [
   IndianState('22', 'Chhattisgarh', 'CG'),
   IndianState('23', 'Madhya Pradesh', 'MP'),
   IndianState('24', 'Gujarat', 'GJ'),
-  IndianState('26', 'Dadra and Nagar Haveli and Daman and Diu', 'DN'),
+  IndianState(
+    '26',
+    'Dadra and Nagar Haveli and Daman and Diu',
+    'DN',
+    usesUtgst: true,
+  ),
   IndianState('27', 'Maharashtra', 'MH'),
   IndianState('29', 'Karnataka', 'KA'),
   IndianState('30', 'Goa', 'GA'),
-  IndianState('31', 'Lakshadweep', 'LD'),
+  IndianState('31', 'Lakshadweep', 'LD', usesUtgst: true),
   IndianState('32', 'Kerala', 'KL'),
   IndianState('33', 'Tamil Nadu', 'TN'),
   IndianState('34', 'Puducherry', 'PY'),
-  IndianState('35', 'Andaman and Nicobar Islands', 'AN'),
+  IndianState('35', 'Andaman and Nicobar Islands', 'AN', usesUtgst: true),
   IndianState('36', 'Telangana', 'TS'),
   IndianState('37', 'Andhra Pradesh', 'AP'),
-  IndianState('38', 'Ladakh', 'LA'),
+  IndianState('38', 'Ladakh', 'LA', usesUtgst: true),
 ];
 
 IndianState? findIndianStateByCode(String? code) {
@@ -65,7 +77,7 @@ class GstinValidator {
 
   static bool isValid(String input) {
     final clean = input.trim().toUpperCase();
-    if (clean.isEmpty) return true; // optional when blank
+    if (clean.isEmpty) return true;
     if (!_gstinRegex.hasMatch(clean)) return false;
     final stateCode = clean.substring(0, 2);
     return findIndianStateByCode(stateCode) != null;

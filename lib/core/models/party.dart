@@ -1,23 +1,35 @@
 import '../constants/accounting_constants.dart';
 import '../constants/indian_states.dart';
+import 'money.dart';
 
 class Party {
   final String id;
   final String name;
   final PartyType partyType;
   final String phone;
+  final String secondaryPhones;
   final String email;
   final String address;
+  final String shippingAddress;
   final String city;
   final String stateCode;
   final String gstin;
   final String pan;
+  final String udyamNo;
+  final bool isMsme;
   /// Positive (+) = Receivable (You'll Get / Dr), Negative (-) = Payable (You'll Give / Cr)
-  final double openingBalance;
-  final double creditLimit;
+  final Money openingBalance;
+  final DateTime? openingBalanceDate;
+  final Money creditLimit;
+  final String creditLimitAction; // 'warn' or 'block'
   final int creditDays;
+  final RateBps discountRate;
+  final String partyGroup;
+  final String tags;
+  final String areaRoute;
   final String category;
   final String notes;
+  final bool doNotRemind;
   final bool isArchived;
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -27,17 +39,28 @@ class Party {
     required this.name,
     this.partyType = PartyType.customer,
     this.phone = '',
+    this.secondaryPhones = '',
     this.email = '',
     this.address = '',
+    this.shippingAddress = '',
     this.city = '',
-    this.stateCode = '27',
+    this.stateCode = '',
     this.gstin = '',
     this.pan = '',
-    this.openingBalance = 0,
-    this.creditLimit = 0,
+    this.udyamNo = '',
+    this.isMsme = false,
+    this.openingBalance = Money.zero,
+    this.openingBalanceDate,
+    this.creditLimit = Money.zero,
+    this.creditLimitAction = 'warn',
     this.creditDays = 30,
+    this.discountRate = RateBps.zero,
+    this.partyGroup = '',
+    this.tags = '',
+    this.areaRoute = '',
     this.category = 'General',
     this.notes = '',
+    this.doNotRemind = false,
     this.isArchived = false,
     required this.createdAt,
     required this.updatedAt,
@@ -46,52 +69,15 @@ class Party {
   IndianState? get state => findIndianStateByCode(stateCode);
 
   String get initials {
-    final words = name.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    final words =
+        name.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
     if (words.isEmpty) return 'P';
     if (words.length == 1) {
-      return words.first.substring(0, words.first.length >= 2 ? 2 : 1).toUpperCase();
+      return words.first
+          .substring(0, words.first.length >= 2 ? 2 : 1)
+          .toUpperCase();
     }
     return '${words[0][0]}${words[1][0]}'.toUpperCase();
-  }
-
-  Party copyWith({
-    String? name,
-    PartyType? partyType,
-    String? phone,
-    String? email,
-    String? address,
-    String? city,
-    String? stateCode,
-    String? gstin,
-    String? pan,
-    double? openingBalance,
-    double? creditLimit,
-    int? creditDays,
-    String? category,
-    String? notes,
-    bool? isArchived,
-    DateTime? updatedAt,
-  }) {
-    return Party(
-      id: id,
-      name: name ?? this.name,
-      partyType: partyType ?? this.partyType,
-      phone: phone ?? this.phone,
-      email: email ?? this.email,
-      address: address ?? this.address,
-      city: city ?? this.city,
-      stateCode: stateCode ?? this.stateCode,
-      gstin: gstin ?? this.gstin,
-      pan: pan ?? this.pan,
-      openingBalance: openingBalance ?? this.openingBalance,
-      creditLimit: creditLimit ?? this.creditLimit,
-      creditDays: creditDays ?? this.creditDays,
-      category: category ?? this.category,
-      notes: notes ?? this.notes,
-      isArchived: isArchived ?? this.isArchived,
-      createdAt: createdAt,
-      updatedAt: updatedAt ?? this.updatedAt,
-    );
   }
 
   factory Party.fromRow(Map<String, Object?> row) {
@@ -100,17 +86,35 @@ class Party {
       name: row['name'] as String,
       partyType: PartyType.fromValue(row['party_type'] as String?),
       phone: (row['phone'] as String?) ?? '',
+      secondaryPhones: (row['secondary_phones'] as String?) ?? '',
       email: (row['email'] as String?) ?? '',
-      address: (row['address'] as String?) ?? '',
+      address: (row['billing_address'] as String?) ??
+          (row['address'] as String?) ??
+          '',
+      shippingAddress: (row['shipping_address'] as String?) ?? '',
       city: (row['city'] as String?) ?? '',
-      stateCode: (row['state_code'] as String?) ?? '27',
+      stateCode: (row['state_code'] as String?) ?? '',
       gstin: (row['gstin'] as String?) ?? '',
       pan: (row['pan'] as String?) ?? '',
-      openingBalance: ((row['opening_balance'] as num?) ?? 0).toDouble(),
-      creditLimit: ((row['credit_limit'] as num?) ?? 0).toDouble(),
+      udyamNo: (row['udyam_no'] as String?) ?? '',
+      isMsme: ((row['is_msme'] as num?)?.toInt() ?? 0) == 1,
+      openingBalance:
+          Money.paise(((row['opening_balance_paise'] as num?) ?? 0).toInt()),
+      openingBalanceDate: row['opening_balance_date'] != null &&
+              (row['opening_balance_date'] as String).isNotEmpty
+          ? DateTime.tryParse(row['opening_balance_date'] as String)
+          : null,
+      creditLimit:
+          Money.paise(((row['credit_limit_paise'] as num?) ?? 0).toInt()),
+      creditLimitAction: (row['credit_limit_action'] as String?) ?? 'warn',
       creditDays: ((row['credit_days'] as num?) ?? 30).toInt(),
+      discountRate: RateBps(((row['discount_bps'] as num?) ?? 0).toInt()),
+      partyGroup: (row['party_group'] as String?) ?? '',
+      tags: (row['tags'] as String?) ?? '',
+      areaRoute: (row['area_route'] as String?) ?? '',
       category: (row['category'] as String?) ?? 'General',
       notes: (row['notes'] as String?) ?? '',
+      doNotRemind: ((row['do_not_remind'] as num?)?.toInt() ?? 0) == 1,
       isArchived: ((row['is_archived'] as num?)?.toInt() ?? 0) == 1,
       createdAt: DateTime.tryParse((row['created_at'] as String?) ?? '') ??
           DateTime.now(),
@@ -120,13 +124,13 @@ class Party {
   }
 }
 
-/// Party enriched with live SQLite aggregate totals (Net Balance, Debit, Credit, Overdue status).
+/// Party enriched with live double-entry totals derived strictly from `journal_lines`.
 class PartySummary {
   final Party party;
-  final double totalDebit;
-  final double totalCredit;
-  /// Net Balance: > 0 means Receivable (To Collect / Dr), < 0 means Payable (To Pay / Cr)
-  final double netBalance;
+  final Money totalDebit;
+  final Money totalCredit;
+  /// Derived net balance: > 0 = Receivable (You'll Get / Dr), < 0 = Payable (You'll Give / Cr).
+  final Money netBalance;
   final int entryCount;
   final DateTime? lastEntryDate;
   final DateTime? earliestOverdueDate;
@@ -141,11 +145,11 @@ class PartySummary {
     this.earliestOverdueDate,
   });
 
-  bool get isReceivable => netBalance > 0.004;
-  bool get isPayable => netBalance < -0.004;
-  bool get isSettled => !isReceivable && !isPayable;
+  bool get isReceivable => netBalance.isPositive;
+  bool get isPayable => netBalance.isNegative;
+  bool get isSettled => netBalance.isZero;
   bool get isOverCreditLimit =>
-      party.creditLimit > 0 && netBalance > party.creditLimit;
+      party.creditLimit.isPositive && netBalance > party.creditLimit;
   bool get hasOverdue {
     if (isSettled || earliestOverdueDate == null) return false;
     final now = DateTime.now();

@@ -1,21 +1,26 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../core/constants/accounting_constants.dart';
+import '../../core/database/ledger_database.dart';
+import '../../core/models/ledger_entry.dart';
+import '../../core/models/money.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
-import '../../core/utils/indian_currency.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 
-/// Fast Khatabook ("You Gave" / "You Got") & General Accounting Voucher Entry Sheet
-/// supporting Party Debit/Credit, Cashbook In/Out, Contra Transfers, Debit/Credit Notes, and Journal!
+/// Fast Khatabook ("You Gave" / "You Got") & General Accounting Voucher Entry Sheet.
+/// Supports create AND versioned edit (`existing`), exact integer `Money`, idempotency key
+/// (preventing duplicate double-tap saves), and locked-period Credit/Debit Note guidance.
 class QuickEntrySheet extends StatefulWidget {
   final VoucherType initialType;
   final String? preselectedPartyId;
-  final double? prefillAmount;
+  final Money? prefillAmount;
   final String? prefillNarration;
   final bool lockParty;
+  final LedgerEntry? existing;
 
   const QuickEntrySheet({
     super.key,
@@ -24,6 +29,7 @@ class QuickEntrySheet extends StatefulWidget {
     this.prefillAmount,
     this.prefillNarration,
     this.lockParty = false,
+    this.existing,
   });
 
   @override
@@ -32,20 +38,22 @@ class QuickEntrySheet extends StatefulWidget {
 
 class _QuickEntrySheetState extends State<QuickEntrySheet> {
   final _formKey = GlobalKey<FormState>();
+  final String _idempotencyKey = const Uuid().v4();
   late final TextEditingController _amountCtrl;
-  final _refCtrl = TextEditingController();
+  late final TextEditingController _refCtrl;
   late final TextEditingController _narrationCtrl;
+  final _editReasonCtrl = TextEditingController();
 
   late VoucherType _voucherType;
   String? _partyId;
   String? _accountId;
   String? _toAccountId;
-  PaymentMode _paymentMode = PaymentMode.cash;
-  String _category = 'General';
-  DateTime _entryDate = DateTime.now();
+  late PaymentMode _paymentMode;
+  late String _category;
+  late DateTime _entryDate;
   DateTime? _dueDate;
   bool _applyQuickGst = false;
-  double _gstRate = 18;
+  int _gstRateBps = 1800;
   bool _taxInclusive = false;
   bool _saving = false;
 
@@ -58,19 +66,31 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
     VoucherType.debitNote,
     VoucherType.creditNote,
     VoucherType.journal,
+    VoucherType.interest,
+    VoucherType.badDebt,
   ];
 
   @override
   void initState() {
     super.initState();
-    _voucherType = widget.initialType;
-    _partyId = widget.preselectedPartyId;
+    final e = widget.existing;
+    _voucherType = e?.voucherType ?? widget.initialType;
+    _partyId = e?.partyId ?? widget.preselectedPartyId;
+    _accountId = e?.accountId;
+    _toAccountId = e?.toAccountId;
+    _paymentMode = e?.paymentMode ?? PaymentMode.cash;
+    _category = e?.category ?? 'General';
+    _entryDate = e?.entryDate ?? DateTime.now();
+    _dueDate = e?.dueDate;
+    final initialMoney = e?.amount ?? widget.prefillAmount;
     _amountCtrl = TextEditingController(
-      text: widget.prefillAmount != null && widget.prefillAmount! > 0
-          ? widget.prefillAmount!.toStringAsFixed(2)
+      text: initialMoney != null && initialMoney.isPositive
+          ? initialMoney.toInputString()
           : '',
     );
-    _narrationCtrl = TextEditingController(text: widget.prefillNarration ?? '');
+    _refCtrl = TextEditingController(text: e?.referenceNo ?? '');
+    _narrationCtrl =
+        TextEditingController(text: e?.narration ?? widget.prefillNarration ?? '');
   }
 
   @override
@@ -93,24 +113,32 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
     _amountCtrl.dispose();
     _refCtrl.dispose();
     _narrationCtrl.dispose();
+    _editReasonCtrl.dispose();
     super.dispose();
   }
+
+  bool get _isEdit => widget.existing != null;
 
   bool get _needsParty =>
       _voucherType == VoucherType.youGave ||
       _voucherType == VoucherType.youGot ||
       _voucherType == VoucherType.debitNote ||
-      _voucherType == VoucherType.creditNote;
+      _voucherType == VoucherType.creditNote ||
+      _voucherType == VoucherType.interest ||
+      _voucherType == VoucherType.badDebt;
 
   bool get _isContra => _voucherType == VoucherType.contra;
 
   bool get _isDebitTone =>
       _voucherType == VoucherType.youGave ||
       _voucherType == VoucherType.cashOut ||
-      _voucherType == VoucherType.debitNote;
+      _voucherType == VoucherType.debitNote ||
+      _voucherType == VoucherType.interest;
 
   Future<void> _pickDate({required bool isDue}) async {
-    final initial = isDue ? (_dueDate ?? DateTime.now().add(const Duration(days: 15))) : _entryDate;
+    final initial = isDue
+        ? (_dueDate ?? DateTime.now().add(const Duration(days: 15)))
+        : _entryDate;
     final picked = await showDatePicker(
       context: context,
       initialDate: initial,
@@ -129,6 +157,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
   }
 
   Future<void> _submit() async {
+    if (_saving) return;
     if (!_formKey.currentState!.validate()) return;
     final ctrl = LedgerScope.of(context);
 
@@ -136,7 +165,8 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
       showSmrtSnack(context, 'Please add or select a party first.', isError: true);
       return;
     }
-    if (_isContra && (_accountId == null || _toAccountId == null || _accountId == _toAccountId)) {
+    if (_isContra &&
+        (_accountId == null || _toAccountId == null || _accountId == _toAccountId)) {
       showSmrtSnack(
         context,
         'Choose two different accounts for Contra transfer.',
@@ -145,37 +175,73 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
       return;
     }
 
+    final parsedAmt = Money.tryParse(_amountCtrl.text.trim());
+    if (parsedAmt == null || !parsedAmt.isPositive) {
+      showSmrtSnack(context, 'Enter a valid amount greater than zero.',
+          isError: true);
+      return;
+    }
+
     setState(() => _saving = true);
     try {
-      final rawAmt = double.parse(_amountCtrl.text.trim());
-      final partySummary = _partyId != null ? ctrl.getPartySummary(_partyId!) : null;
-      final isInterstate = partySummary != null &&
-          partySummary.party.stateCode != ctrl.profile.stateCode;
-
-      await ctrl.addLedgerEntry(
-        voucherType: _voucherType,
-        amount: rawAmt,
-        entryDate: _entryDate,
-        dueDate: _dueDate,
-        partyId: _needsParty ? _partyId : null,
-        accountId: _paymentMode == PaymentMode.credit ? null : _accountId,
-        toAccountId: _isContra ? _toAccountId : null,
-        gstApplied: ctrl.gstEnabled && _applyQuickGst,
-        gstRate: _gstRate,
-        isInterstate: isInterstate,
-        isTaxInclusive: _taxInclusive,
-        paymentMode: _paymentMode,
-        referenceNo: _refCtrl.text.trim(),
-        category: _category,
-        narration: _narrationCtrl.text.trim(),
-      );
-
-      if (mounted) {
-        Navigator.of(context).pop(true);
-        showSmrtSnack(
-          context,
-          '${_voucherType.label} of ${IndianCurrency.format(rawAmt, symbol: ctrl.profile.currencySymbol)} recorded.',
+      if (_isEdit) {
+        await ctrl.updateLedgerEntry(
+          id: widget.existing!.id,
+          amount: parsedAmt,
+          entryDate: _entryDate,
+          dueDate: _dueDate,
+          accountId: _paymentMode == PaymentMode.credit ? null : _accountId,
+          paymentMode: _paymentMode,
+          referenceNo: _refCtrl.text.trim(),
+          category: _category,
+          narration: _narrationCtrl.text.trim(),
+          reason: _editReasonCtrl.text.trim().isEmpty
+              ? 'Edited voucher'
+              : _editReasonCtrl.text.trim(),
         );
+        if (mounted) {
+          Navigator.of(context).pop(true);
+          showSmrtSnack(context, 'Entry updated (new version saved to history).');
+        }
+      } else {
+        final partySummary =
+            _partyId != null ? ctrl.getPartySummary(_partyId!) : null;
+        final isInterstate = partySummary != null &&
+            partySummary.party.stateCode.isNotEmpty &&
+            ctrl.profile.stateCode.isNotEmpty &&
+            partySummary.party.stateCode != ctrl.profile.stateCode;
+
+        await ctrl.addLedgerEntry(
+          voucherType: _voucherType,
+          amount: parsedAmt,
+          entryDate: _entryDate,
+          dueDate: _dueDate,
+          partyId: _needsParty ? _partyId : null,
+          accountId: _paymentMode == PaymentMode.credit ? null : _accountId,
+          toAccountId: _isContra ? _toAccountId : null,
+          gstApplied: ctrl.gstEnabled && _applyQuickGst,
+          gstRate: RateBps(_gstRateBps),
+          isInterstate: isInterstate,
+          isTaxInclusive: _taxInclusive,
+          paymentMode: _paymentMode,
+          referenceNo: _refCtrl.text.trim(),
+          category: _category,
+          narration: _narrationCtrl.text.trim(),
+          idempotencyKey: _idempotencyKey,
+        );
+
+        if (mounted) {
+          Navigator.of(context).pop(true);
+          showSmrtSnack(
+            context,
+            '${_voucherType.label} of ${parsedAmt.format(symbol: ctrl.profile.currencySymbol)} recorded.',
+          );
+        }
+      }
+    } on PeriodLockedException catch (e) {
+      if (mounted) {
+        setState(() => _saving = false);
+        showSmrtSnack(context, e.message, isError: true);
       }
     } catch (e) {
       if (mounted) {
@@ -189,20 +255,24 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
   Widget build(BuildContext context) {
     final ctrl = LedgerScope.of(context);
     final c = context.colors;
-    final accent = _isContra
-        ? c.brand
-        : (_isDebitTone ? c.debit : c.credit);
-    final softBg = _isContra
-        ? c.brandSoft
-        : (_isDebitTone ? c.debitSoft : c.creditSoft);
+    final accent =
+        _isContra ? c.brand : (_isDebitTone ? c.debit : c.credit);
+    final softBg =
+        _isContra ? c.brandSoft : (_isDebitTone ? c.debitSoft : c.creditSoft);
 
-    final parsedAmt = double.tryParse(_amountCtrl.text.trim()) ?? 0;
-    final previewGst = (ctrl.gstEnabled && _applyQuickGst && parsedAmt > 0)
-        ? (_taxInclusive
-            ? parsedAmt - (parsedAmt / (1 + _gstRate / 100))
-            : parsedAmt * (_gstRate / 100))
-        : 0.0;
-    final previewTotal = _taxInclusive ? parsedAmt : parsedAmt + previewGst;
+    final parsedAmt = Money.tryParse(_amountCtrl.text.trim()) ?? Money.zero;
+    Money previewGst = Money.zero;
+    Money previewTotal = parsedAmt;
+    if (ctrl.gstEnabled && _applyQuickGst && parsedAmt.isPositive && _gstRateBps > 0) {
+      if (_taxInclusive) {
+        final taxable = parsedAmt.extractTaxableFromInclusive(_gstRateBps);
+        previewGst = parsedAmt - taxable;
+        previewTotal = parsedAmt;
+      } else {
+        previewGst = parsedAmt.multiplyBps(_gstRateBps);
+        previewTotal = parsedAmt + previewGst;
+      }
+    }
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(22, 16, 22, 24),
@@ -216,7 +286,9 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
               children: [
                 Expanded(
                   child: Text(
-                    'Record ${_voucherType.label}',
+                    _isEdit
+                        ? 'Edit ${widget.existing!.voucherNo}'
+                        : 'Record ${_voucherType.label}',
                     style: Theme.of(context).textTheme.headlineSmall,
                   ),
                 ),
@@ -228,41 +300,42 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
             ),
             const SizedBox(height: 10),
 
-            // Voucher type selector chips
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: _selectableTypes.map((t) {
-                  final selected = t == _voucherType;
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: ChoiceChip(
-                      label: Text(t.label),
-                      selected: selected,
-                      selectedColor: c.brandSoft,
-                      labelStyle: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                        color: selected ? c.brand : c.inkSecondary,
+            if (!_isEdit) ...[
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: _selectableTypes.map((t) {
+                    final selected = t == _voucherType;
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        label: Text(t.label),
+                        selected: selected,
+                        selectedColor: c.brandSoft,
+                        labelStyle: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight:
+                              selected ? FontWeight.w700 : FontWeight.w500,
+                          color: selected ? c.brand : c.inkSecondary,
+                        ),
+                        onSelected: (_) {
+                          setState(() {
+                            _voucherType = t;
+                            if (t == VoucherType.youGave) {
+                              _category = 'Supplier Payment';
+                            } else if (t == VoucherType.youGot) {
+                              _category = 'Customer Settlement';
+                            }
+                          });
+                        },
                       ),
-                      onSelected: (_) {
-                        setState(() {
-                          _voucherType = t;
-                          if (t == VoucherType.youGave) {
-                            _category = 'Supplier Payment';
-                          } else if (t == VoucherType.youGot) {
-                            _category = 'Customer Settlement';
-                          }
-                        });
-                      },
-                    ),
-                  );
-                }).toList(),
+                    );
+                  }).toList(),
+                ),
               ),
-            ),
-            const SizedBox(height: 14),
+              const SizedBox(height: 14),
+            ],
 
-            // Prominent Amount Entry Card
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
               decoration: BoxDecoration(
@@ -289,7 +362,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
                   const SizedBox(height: 4),
                   TextFormField(
                     controller: _amountCtrl,
-                    autofocus: widget.prefillAmount == null,
+                    autofocus: !_isEdit && widget.prefillAmount == null,
                     keyboardType:
                         const TextInputType.numberWithOptions(decimal: true),
                     onChanged: (_) => setState(() {}),
@@ -309,8 +382,8 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
                       ),
                     ),
                     validator: (v) {
-                      final parsed = double.tryParse((v ?? '').trim());
-                      if (parsed == null || parsed <= 0) {
+                      final parsed = Money.tryParse((v ?? '').trim());
+                      if (parsed == null || !parsed.isPositive) {
                         return 'Enter a valid amount > 0';
                       }
                       return null;
@@ -321,7 +394,6 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
             ),
             const SizedBox(height: 14),
 
-            // Party Selector when required
             if (_needsParty) ...[
               DropdownButtonFormField<String>(
                 initialValue: ctrl.parties.any((p) => p.party.id == _partyId)
@@ -343,14 +415,13 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
                       ),
                     )
                     .toList(),
-                onChanged: widget.lockParty
+                onChanged: (widget.lockParty || _isEdit)
                     ? null
                     : (v) => setState(() => _partyId = v),
               ),
               const SizedBox(height: 12),
             ],
 
-            // Contra Accounts OR Payment Mode + Account
             if (_isContra) ...[
               Row(
                 children: [
@@ -358,11 +429,13 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
                     child: DropdownButtonFormField<String>(
                       initialValue: _accountId,
                       isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'From Account'),
+                      decoration:
+                          const InputDecoration(labelText: 'From Account'),
                       items: ctrl.accounts
                           .map((a) => DropdownMenuItem(
                               value: a.id,
-                              child: Text(a.name, overflow: TextOverflow.ellipsis)))
+                              child: Text(a.name,
+                                  overflow: TextOverflow.ellipsis)))
                           .toList(),
                       onChanged: (v) => setState(() => _accountId = v),
                     ),
@@ -379,7 +452,8 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
                       items: ctrl.accounts
                           .map((a) => DropdownMenuItem(
                               value: a.id,
-                              child: Text(a.name, overflow: TextOverflow.ellipsis)))
+                              child: Text(a.name,
+                                  overflow: TextOverflow.ellipsis)))
                           .toList(),
                       onChanged: (v) => setState(() => _toAccountId = v),
                     ),
@@ -394,27 +468,35 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
                     child: DropdownButtonFormField<PaymentMode>(
                       initialValue: _paymentMode,
                       isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'Payment Mode'),
+                      decoration:
+                          const InputDecoration(labelText: 'Payment Mode'),
                       items: PaymentMode.values
                           .map((m) => DropdownMenuItem(
                               value: m,
-                              child: Text(m.label, overflow: TextOverflow.ellipsis)))
+                              child: Text(m.label,
+                                  overflow: TextOverflow.ellipsis)))
                           .toList(),
                       onChanged: (v) =>
                           setState(() => _paymentMode = v ?? PaymentMode.cash),
                     ),
                   ),
-                  if (_paymentMode != PaymentMode.credit && ctrl.accounts.isNotEmpty) ...[
+                  if (_paymentMode != PaymentMode.credit &&
+                      ctrl.accounts.isNotEmpty) ...[
                     const SizedBox(width: 10),
                     Expanded(
                       child: DropdownButtonFormField<String>(
-                        initialValue: _accountId,
+                        initialValue:
+                            ctrl.accounts.any((a) => a.id == _accountId)
+                                ? _accountId
+                                : ctrl.accounts.first.id,
                         isExpanded: true,
-                        decoration: const InputDecoration(labelText: 'Cash / Bank Account'),
+                        decoration: const InputDecoration(
+                            labelText: 'Cash / Bank Account'),
                         items: ctrl.accounts
                             .map((a) => DropdownMenuItem(
                                 value: a.id,
-                                child: Text(a.name, overflow: TextOverflow.ellipsis)))
+                                child: Text(a.name,
+                                    overflow: TextOverflow.ellipsis)))
                             .toList(),
                         onChanged: (v) => setState(() => _accountId = v),
                       ),
@@ -425,7 +507,6 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
               const SizedBox(height: 12),
             ],
 
-            // Date & Due Date
             Row(
               children: [
                 Expanded(
@@ -451,8 +532,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
             ),
             const SizedBox(height: 12),
 
-            // Optional Quick GST toggle if GST mode is ON
-            if (ctrl.gstEnabled && !_isContra) ...[
+            if (ctrl.gstEnabled && !_isContra && !_isEdit) ...[
               SmrtSurface(
                 color: c.surfaceElevated,
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -465,7 +545,8 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
                         const Expanded(
                           child: Text(
                             'Include GST Tax on this entry',
-                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                            style: TextStyle(
+                                fontSize: 13, fontWeight: FontWeight.w600),
                           ),
                         ),
                         Switch.adaptive(
@@ -478,16 +559,17 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
                     if (_applyQuickGst) ...[
                       const SizedBox(height: 8),
                       Row(
-                        children: kStandardGstRates.map((rate) {
-                          final sel = _gstRate == rate;
+                        children: kStandardGstRatesBps.map((bps) {
+                          final sel = _gstRateBps == bps;
                           return Expanded(
                             child: Padding(
                               padding: const EdgeInsets.symmetric(horizontal: 2),
                               child: InkWell(
-                                onTap: () => setState(() => _gstRate = rate),
+                                onTap: () => setState(() => _gstRateBps = bps),
                                 borderRadius: BorderRadius.circular(8),
                                 child: Container(
-                                  padding: const EdgeInsets.symmetric(vertical: 7),
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 7),
                                   alignment: Alignment.center,
                                   decoration: BoxDecoration(
                                     color: sel ? c.brand : c.surface,
@@ -497,7 +579,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
                                     ),
                                   ),
                                   child: Text(
-                                    '${rate.toInt()}%',
+                                    RateBps(bps).format(),
                                     style: TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w700,
@@ -527,7 +609,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
                             ],
                           ),
                           Text(
-                            'GST: ${IndianCurrency.format(previewGst)} · Total: ${IndianCurrency.format(previewTotal)}',
+                            'GST: ${previewGst.format()} · Total: ${previewTotal.format()}',
                             style: SmrtTheme.numeric(size: 12, color: c.brand),
                           ),
                         ],
@@ -577,6 +659,16 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
                 hintText: 'Item details, payment remarks, cheque no...',
               ),
             ),
+            if (_isEdit) ...[
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _editReasonCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Reason for Edit (saved in version history)',
+                  hintText: 'e.g. Corrected bank UTR amount',
+                ),
+              ),
+            ],
             const SizedBox(height: 18),
             SizedBox(
               width: double.infinity,
@@ -586,7 +678,9 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
                 child: Text(
                   _saving
                       ? 'Saving & Encrypting...'
-                      : 'Save ${_voucherType.label}',
+                      : (_isEdit
+                          ? 'Save New Version'
+                          : 'Save ${_voucherType.label}'),
                 ),
               ),
             ),
