@@ -2,10 +2,13 @@ package com.smrtledger.smrt_ledger
 
 import android.app.Activity
 import android.content.Intent
+import android.media.MediaDataSource
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.provider.OpenableColumns
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -20,9 +23,14 @@ import java.util.concurrent.Executors
  */
 class MainActivity : FlutterActivity() {
     private val pickRequestCode = 9412
+    private val contactRequestCode = 9413
     private var channel: MethodChannel? = null
     private var pendingPick: MethodChannel.Result? = null
     private var openedFile: Uri? = null
+
+    private var phoneTools: MethodChannel? = null
+    private var pendingContact: MethodChannel.Result? = null
+    private var player: MediaPlayer? = null
 
     // A cloud provider may have to download the file first, so this may not run on the main thread.
     private val worker = Executors.newSingleThreadExecutor()
@@ -73,6 +81,83 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        val tools = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.smrtledger/phone_tools")
+        phoneTools = tools
+        tools.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "pickContacts" -> pickContact(result)
+                "playAudio" -> play(call.argument<ByteArray>("bytes")!!, result)
+                "stopAudio" -> {
+                    stopAudio()
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    /** The system's contact list. It hands over only the number that is chosen, without a permission. */
+    private fun pickContact(result: MethodChannel.Result) {
+        if (pendingContact != null) {
+            result.error("BUSY", "The contacts are already open.", null)
+            return
+        }
+        pendingContact = result
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(
+                Intent(Intent.ACTION_PICK, Phone.CONTENT_URI),
+                contactRequestCode,
+            )
+        } catch (e: Exception) {
+            pendingContact = null
+            result.error("NO_PICKER", "This device has no contacts app.", null)
+        }
+    }
+
+    private fun readContact(uri: Uri): List<Map<String, Any>> {
+        val columns = arrayOf(Phone.DISPLAY_NAME, Phone.NUMBER)
+        contentResolver.query(uri, columns, null, null, null)?.use {
+            if (it.moveToFirst()) {
+                val number = it.getString(1) ?: ""
+                return listOf(mapOf("name" to (it.getString(0) ?: number), "phones" to listOf(number)))
+            }
+        }
+        return emptyList()
+    }
+
+    /** Plays a voice note from memory, so that no copy is written to the phone. */
+    private fun play(bytes: ByteArray, result: MethodChannel.Result) {
+        stopAudio()
+        try {
+            player = MediaPlayer().apply {
+                setDataSource(object : MediaDataSource() {
+                    override fun getSize() = bytes.size.toLong()
+                    override fun close() {}
+                    override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+                        if (position >= bytes.size) return -1
+                        val count = minOf(size, bytes.size - position.toInt())
+                        System.arraycopy(bytes, position.toInt(), buffer, offset, count)
+                        return count
+                    }
+                })
+                setOnCompletionListener {
+                    stopAudio()
+                    phoneTools?.invokeMethod("audioFinished", null)
+                }
+                prepare()
+                start()
+            }
+            result.success(null)
+        } catch (e: Exception) {
+            stopAudio()
+            result.error("AUDIO", "This voice note could not be played.", null)
+        }
+    }
+
+    private fun stopAudio() {
+        player?.release()
+        player = null
     }
 
     private fun pick(result: MethodChannel.Result) {
@@ -103,6 +188,17 @@ class MainActivity : FlutterActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == contactRequestCode) {
+            val result = pendingContact ?: return
+            pendingContact = null
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) {
+                result.success(null)
+            } else {
+                reply(result) { readContact(uri) }
+            }
+            return
+        }
         if (requestCode != pickRequestCode) return
         val result = pendingPick ?: return
         pendingPick = null
@@ -165,6 +261,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        stopAudio()
         worker.shutdown()
         super.onDestroy()
     }

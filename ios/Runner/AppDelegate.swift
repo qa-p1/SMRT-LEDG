@@ -1,3 +1,5 @@
+import AVFoundation
+import ContactsUI
 import Flutter
 import UIKit
 import UniformTypeIdentifiers
@@ -9,6 +11,113 @@ import UniformTypeIdentifiers
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     files.attach(to: engineBridge.applicationRegistrar.messenger())
+    PhoneTools.shared.attach(to: engineBridge.applicationRegistrar.messenger())
+  }
+}
+
+/// The screen that is in front, so that a picker can be shown above it.
+private func topViewController() -> UIViewController? {
+  let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+  let window = scenes.flatMap { $0.windows }.first { $0.isKeyWindow } ?? scenes.first?.windows.first
+  var top = window?.rootViewController
+  while let next = top?.presentedViewController, !next.isBeingDismissed { top = next }
+  return top
+}
+
+/// The phone's contact picker, and playing voice notes from memory so that no copy is written to
+/// the phone. The picker hands over only the contacts that are chosen and needs no permission.
+final class PhoneTools: NSObject, CNContactPickerDelegate, AVAudioPlayerDelegate {
+  static let shared = PhoneTools()
+
+  private var channel: FlutterMethodChannel?
+  private var pendingContacts: FlutterResult?
+  private var player: AVAudioPlayer?
+
+  func attach(to messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "com.smrtledger/phone_tools", binaryMessenger: messenger)
+    self.channel = channel
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else { return }
+      switch call.method {
+      case "pickContacts":
+        self.pickContacts(result)
+      case "playAudio":
+        guard let bytes = (call.arguments as? [String: Any])?["bytes"] as? FlutterStandardTypedData else {
+          return result(FlutterError(code: "ARG", message: "Missing argument", details: nil))
+        }
+        do {
+          try self.play(bytes.data)
+          result(nil)
+        } catch {
+          result(FlutterError(code: "AUDIO", message: error.localizedDescription, details: nil))
+        }
+      case "stopAudio":
+        self.player?.stop()
+        self.player = nil
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  private func pickContacts(_ result: @escaping FlutterResult) {
+    guard pendingContacts == nil, let presenter = topViewController() else {
+      return result(FlutterError(code: "BUSY", message: "The contacts could not be shown.", details: nil))
+    }
+    pendingContacts = result
+    let picker = CNContactPickerViewController()
+    picker.delegate = self
+    presenter.present(picker, animated: true)
+  }
+
+  func contactPickerDidCancel(_ picker: CNContactPickerViewController) {
+    pendingContacts?(nil)
+    pendingContacts = nil
+  }
+
+  func contactPicker(_ picker: CNContactPickerViewController, didSelect contacts: [CNContact]) {
+    pendingContacts?(contacts.map(Self.describe))
+    pendingContacts = nil
+  }
+
+  private static func describe(_ contact: CNContact) -> [String: Any] {
+    func text(_ key: String, _ value: () -> String) -> String {
+      contact.isKeyAvailable(key) ? value() : ""
+    }
+    let person = [
+      text(CNContactGivenNameKey) { contact.givenName },
+      text(CNContactMiddleNameKey) { contact.middleName },
+      text(CNContactFamilyNameKey) { contact.familyName },
+    ].filter { !$0.isEmpty }.joined(separator: " ")
+    let address = contact.isKeyAvailable(CNContactPostalAddressesKey)
+      ? contact.postalAddresses.first?.value : nil
+    return [
+      "name": person,
+      "organization": text(CNContactOrganizationNameKey) { contact.organizationName },
+      "phones": contact.isKeyAvailable(CNContactPhoneNumbersKey)
+        ? contact.phoneNumbers.map { $0.value.stringValue } : [],
+      "email": contact.isKeyAvailable(CNContactEmailAddressesKey)
+        ? (contact.emailAddresses.first?.value as String?) ?? "" : "",
+      "address": [address?.street, address?.city, address?.state]
+        .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "),
+      "city": address?.city ?? "",
+    ]
+  }
+
+  private func play(_ data: Data) throws {
+    player?.stop()
+    try AVAudioSession.sharedInstance().setCategory(.playback)
+    try AVAudioSession.sharedInstance().setActive(true)
+    let player = try AVAudioPlayer(data: data, fileTypeHint: "public.aac-audio")
+    player.delegate = self
+    self.player = player
+    player.play()
+  }
+
+  func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+    self.player = nil
+    channel?.invokeMethod("audioFinished", arguments: nil)
   }
 }
 
@@ -72,9 +181,7 @@ final class PortableFiles: NSObject, UIDocumentPickerDelegate {
     guard pendingPick == nil else {
       return result(FlutterError(code: "BUSY", message: "The file picker is already open.", details: nil))
     }
-    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-    let window = scenes.flatMap { $0.windows }.first { $0.isKeyWindow } ?? scenes.first?.windows.first
-    guard let presenter = window?.rootViewController else {
+    guard let presenter = topViewController() else {
       return result(FlutterError(code: "NO_WINDOW", message: "The file picker could not be shown.", details: nil))
     }
     pendingPick = result

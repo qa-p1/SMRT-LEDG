@@ -6,10 +6,13 @@ plugins {
 
 android {
     namespace = "com.smrtledger.smrt_ledger"
-    compileSdk = flutter.compileSdkVersion
+    // The notifications plugin needs 37. Go back to flutter.compileSdkVersion once that is 37 or more.
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
+        // Needed by the notifications plugin on older Android versions.
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -42,6 +45,10 @@ kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
+}
+
+dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }
 
 flutter {
