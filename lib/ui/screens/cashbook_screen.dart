@@ -439,10 +439,7 @@ class _CashbookScreenState extends State<CashbookScreen> {
     final color = isContra ? c.brand : (isIn ? c.credit : c.debit);
 
     return ListTile(
-      onTap: () => showSmrtSheet(
-        context: context,
-        builder: (_) => EntryDetailSheet(entry: e),
-      ),
+      onTap: () => openEntry(context, e),
       leading: Container(
         width: 36,
         height: 36,

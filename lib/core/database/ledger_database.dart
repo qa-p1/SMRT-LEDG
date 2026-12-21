@@ -134,9 +134,9 @@ class LedgerDatabase {
       INSERT INTO business_profile (
         id, business_name, owner_name, phone, email, address, city, state_code,
         gstin, pan, udyam_no, upi_id, bank_name, bank_account_no, bank_ifsc,
-        business_type, accounting_mode, gst_enabled, gst_effective_date,
+        business_type, accounting_mode, gst_enabled,
         fy_start_month, financial_year, created_at, updated_at
-      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'simple', ?, ?, ?, ?, ?, ?);
+      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'simple', ?, ?, ?, ?, ?);
       ''',
       [
         businessName.trim(),
@@ -155,7 +155,6 @@ class LedgerDatabase {
         bankIfsc.trim().toUpperCase(),
         businessType.value,
         gstEnabled ? 1 : 0,
-        gstEnabled ? nowIso : null,
         fyStartMonth.clamp(1, 12),
         fy,
         nowIso,

@@ -12,26 +12,18 @@ import '../widgets/common_widgets.dart';
 /// Complete Indian Accounting & GST Reports Suite derived strictly from integer double-entry journal lines:
 /// Daybook · Aging & Outstanding (0–30 / 31–60 / 61–90 / 90+) · Profit & Loss · Trial Balance · Balance Sheet · GST Summary.
 class ReportsScreen extends StatefulWidget {
-  const ReportsScreen({super.key});
+  final VoidCallback onOpenTax;
+  const ReportsScreen({super.key, required this.onOpenTax});
 
   @override
   State<ReportsScreen> createState() => _ReportsScreenState();
 }
 
-class _ReportsScreenState extends State<ReportsScreen>
-    with SingleTickerProviderStateMixin {
-  late final TabController _tabCtrl;
+class _ReportsScreenState extends State<ReportsScreen> {
   final _daybookSearchCtrl = TextEditingController();
 
   @override
-  void initState() {
-    super.initState();
-    _tabCtrl = TabController(length: 6, vsync: this);
-  }
-
-  @override
   void dispose() {
-    _tabCtrl.dispose();
     _daybookSearchCtrl.dispose();
     super.dispose();
   }
@@ -45,7 +37,12 @@ class _ReportsScreenState extends State<ReportsScreen>
     final bal = ctrl.formatBalance;
     final profitReports = ctrl.canViewProfit && ctrl.canViewBusinessTotals;
 
-    return Column(
+    final tabs = ctrl.gstEnabled ? 6 : 5;
+
+    return DefaultTabController(
+      key: ValueKey(tabs),
+      length: tabs,
+      child: Column(
       children: [
         Container(
           color: c.surface,
@@ -61,7 +58,7 @@ class _ReportsScreenState extends State<ReportsScreen>
               Row(
                 children: [
                   Expanded(
-                    child: Text('Financial & GST Reports',
+                    child: Text('Reports',
                         style: Theme.of(context).textTheme.headlineMedium),
                   ),
                   if (ctrl.canExport) PopupMenuButton<String>(
@@ -126,7 +123,6 @@ class _ReportsScreenState extends State<ReportsScreen>
               ),
               const SizedBox(height: 8),
               TabBar(
-                controller: _tabCtrl,
                 isScrollable: true,
                 tabAlignment: TabAlignment.start,
                 labelColor: c.brand,
@@ -139,23 +135,7 @@ class _ReportsScreenState extends State<ReportsScreen>
                   const Tab(text: 'Profit & Loss'),
                   const Tab(text: 'Trial Balance'),
                   const Tab(text: 'Balance Sheet'),
-                  Tab(
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text('GST Summary'),
-                        const SizedBox(width: 5),
-                        Container(
-                          width: 7,
-                          height: 7,
-                          decoration: BoxDecoration(
-                            color: ctrl.gstEnabled ? c.credit : c.inkMuted,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                  if (ctrl.gstEnabled) const Tab(text: 'GST Summary'),
                 ],
               ),
             ],
@@ -163,7 +143,6 @@ class _ReportsScreenState extends State<ReportsScreen>
         ),
         Expanded(
           child: TabBarView(
-            controller: _tabCtrl,
             children: [
               _buildDaybookTab(context, ctrl, fmt),
               if (ctrl.canViewBalances)
@@ -179,14 +158,15 @@ class _ReportsScreenState extends State<ReportsScreen>
                 RestrictedView(what: 'The trial balance is'),
                 RestrictedView(what: 'The balance sheet is'),
               ],
-              if (ctrl.canViewBusinessTotals)
-                _buildGstSummaryTab(context, ctrl, bal)
-              else
-                const RestrictedView(what: 'The GST summary is'),
+              if (ctrl.gstEnabled)
+                ctrl.canViewBusinessTotals
+                    ? _buildGstSummaryTab(context, ctrl, bal)
+                    : const RestrictedView(what: 'The GST summary is'),
             ],
           ),
         ),
       ],
+      ),
     );
   }
 
@@ -285,10 +265,7 @@ class _ReportsScreenState extends State<ReportsScreen>
                       final e = entries[idx];
                       final isDr = e.isDebit;
                       return ListTile(
-                        onTap: () => showSmrtSheet(
-                          context: context,
-                          builder: (_) => EntryDetailSheet(entry: e),
-                        ),
+                        onTap: () => openEntry(context, e),
                         title: Text(
                           '${e.voucherNo} · ${e.partyName ?? e.category}',
                           style: const TextStyle(
@@ -915,34 +892,15 @@ class _ReportsScreenState extends State<ReportsScreen>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (!ctrl.gstEnabled)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 16),
-                  child: SmrtSurface(
-                    color: c.warningSoft,
-                    padding: const EdgeInsets.all(14),
-                    child: Row(
-                      children: [
-                        Icon(LucideIcons.info, size: 18, color: c.warning),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            'GST Mode is currently OFF for new bills. Historical GST records remain preserved below.',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: c.warning,
-                            ),
-                          ),
-                        ),
-                        if (ctrl.canManageSettings) FilledButton(
-                          onPressed: () => runWithFeedback(context, () => ctrl.toggleGstMode(true)),
-                          child: const Text('Turn GST ON'),
-                        ),
-                      ],
-                    ),
-                  ),
+              Align(
+                alignment: Alignment.centerRight,
+                child: OutlinedButton.icon(
+                  onPressed: widget.onOpenTax,
+                  icon: const Icon(LucideIcons.landmark, size: 15),
+                  label: const Text('GST returns'),
                 ),
+              ),
+              const SizedBox(height: 12),
 
               // Top GST Liability KPI Row
               Row(

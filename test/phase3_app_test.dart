@@ -146,6 +146,16 @@ void main() {
     expect(ctrl.itemsUsedBefore(forSale: false).single.rate, rs(70));
   });
 
+  test('a new file with GST has it on bills of any date; switched on later, from the chosen day', () async {
+    final day = DateTime(DateTime.now().year - 1, 5);
+    expect(ctrl.gstAppliesTo(VoucherType.saleInvoice, day), isFalse);
+    await ctrl.toggleGstMode(true, effectiveDate: DateTime(day.year, 6));
+    expect(ctrl.gstAppliesTo(VoucherType.saleInvoice, day), isFalse);
+    expect(ctrl.gstAppliesTo(VoucherType.saleInvoice, DateTime(day.year, 6)), isTrue);
+    final other = await openTestApp(gstEnabled: true);
+    expect(other.gstAppliesTo(VoucherType.saleInvoice, day), isTrue);
+  });
+
   test('a cancelled bill can leave its payment as an advance', () async {
     final id = await ctrl.saveBill(draft(asha), paidNow: rs(40));
     await ctrl.cancelInvoice(id, reason: 'x', keepPayments: true);

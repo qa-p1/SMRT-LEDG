@@ -546,10 +546,6 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
       VoucherType.cashIn,
       VoucherType.cashOut,
       VoucherType.contra,
-      if (ctrl.accountingMode == AccountingMode.accountant) ...[
-        VoucherType.debitNote,
-        VoucherType.creditNote,
-      ],
     ];
     return [
       SingleChildScrollView(
@@ -885,7 +881,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
                 spacing: 6,
                 runSpacing: 6,
                 children: [
-                  for (final bps in kStandardGstRatesBps)
+                  for (final bps in LedgerScope.of(context).gstRatesFor(_date).map((r) => r.bps))
                     ChoiceChip(
                       label: Text(RateBps(bps).format()),
                       selected: _gstRateBps == bps,

@@ -1,0 +1,77 @@
+import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../core/state/ledger_controller.dart';
+import '../app_section.dart';
+import '../sheets/recurring_bill_sheet.dart';
+import '../sheets/recurring_sheets.dart';
+import '../theme/app_theme.dart';
+import '../widgets/common_widgets.dart';
+import '../widgets/page_frame.dart';
+import 'bill_settings_screen.dart';
+import 'cheques_screen.dart';
+import 'collect_today_screen.dart';
+
+/// What does not fit in the bar at the bottom of a phone.
+class MoreScreen extends StatelessWidget {
+  final ValueChanged<AppSection> onOpen;
+  const MoreScreen({super.key, required this.onOpen});
+
+  @override
+  Widget build(BuildContext context) {
+    final ctrl = LedgerScope.of(context);
+    final c = context.colors;
+    Widget row(IconData icon, String title, String about, VoidCallback onTap) => ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+          leading: Icon(icon, size: 20, color: c.brand),
+          title: Text(title),
+          subtitle: Text(about),
+          trailing: const Icon(LucideIcons.chevronRight, size: 16),
+          onTap: onTap,
+        );
+    void sheet(Widget s) => showSmrtSheet<void>(context: context, builder: (_) => s);
+    Widget group(List<Widget> rows) => Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: SmrtSurface(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Column(children: rows),
+          ),
+        );
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 40),
+      children: [
+        group([
+          row(LucideIcons.chartColumn, 'Reports', 'Daybook, who owes what, profit, balance sheet',
+              () => onOpen(AppSection.reports)),
+          if (showsTax(ctrl))
+            row(LucideIcons.landmark, ctrl.gstEnabled ? 'GST returns' : 'TDS and TCS',
+                ctrl.gstEnabled ? 'GSTR-1, GSTR-3B, GSTR-2B, TDS and TCS' : 'Tax kept back or collected',
+                () => onOpen(AppSection.tax)),
+        ]),
+        group([
+          if (ctrl.canViewBalances)
+            row(LucideIcons.handCoins, 'Collect today', 'Who to call or visit',
+                () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const CollectTodayScreen()))),
+          row(LucideIcons.banknote, 'Cheques', 'To deposit, at the bank, returned',
+              () => openPage<void>(context, const ChequesScreen())),
+          row(LucideIcons.repeat, 'Recurring bills', 'Rent, subscriptions, contracts',
+              () => sheet(const RecurringBillsSheet())),
+          row(LucideIcons.calendarSync, 'Recurring entries and templates', 'Daily milk, monthly expenses',
+              () => sheet(const RecurringAndTemplatesSheet())),
+        ]),
+        group([
+          if (ctrl.canManageSettings)
+            row(LucideIcons.printer, 'Bills and GST', 'Paper, numbers, rates, extra fields',
+                () => openPage<void>(context, const BillSettingsScreen())),
+          row(LucideIcons.settings, 'Settings', 'Your file, backup, people, security',
+              () => onOpen(AppSection.settings)),
+        ]),
+      ],
+    );
+  }
+}
+
+/// TDS and TCS also exist without GST, but only an accountant looks for them there.
+bool showsTax(LedgerController ctrl) =>
+    ctrl.canViewBusinessTotals && (ctrl.gstEnabled || ctrl.accountingMode.name == 'accountant');

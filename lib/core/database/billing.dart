@@ -958,6 +958,11 @@ extension Billing on LedgerDatabase {
   /// payments by cheque get their place in the cheque list. A cheque is good for three months, so older
   /// ones count as cleared.
   void finishUpgradeToV4() => _runInTransaction(() {
+        // Older versions wrote down the day the file was made as the start of GST, but did not use it.
+        db.execute(
+          'UPDATE business_profile SET gst_effective_date = NULL '
+          'WHERE substr(gst_effective_date, 1, 10) <= substr(created_at, 1, 10);',
+        );
         for (final r in db.select('SELECT DISTINCT party_id FROM invoices;')) {
           _touchedParties.add(r['party_id'] as String);
         }

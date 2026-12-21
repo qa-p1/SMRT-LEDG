@@ -9,22 +9,24 @@ import '../../core/models/report_models.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
 import '../sheets/entry_detail_sheet.dart';
-import '../sheets/invoice_builder_sheet.dart';
 import '../sheets/party_form_sheet.dart';
 import '../sheets/quick_entry_sheet.dart';
 import '../sheets/recurring_sheets.dart';
 import '../sheets/vault_security_sheets.dart';
+import '../app_section.dart';
+import '../sheets/recurring_bill_sheet.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
+import 'bill_editor_screen.dart';
 import 'collect_today_screen.dart';
 
 class OverviewScreen extends StatelessWidget {
-  final void Function(int tabIndex) onSwitchTab;
+  final ValueChanged<AppSection> onOpen;
   final void Function(String partyId) onOpenParty;
 
   const OverviewScreen({
     super.key,
-    required this.onSwitchTab,
+    required this.onOpen,
     required this.onOpenParty,
   });
 
@@ -75,7 +77,7 @@ class OverviewScreen extends StatelessWidget {
                           icon: LucideIcons.arrowDownLeft,
                           accentColor: c.credit,
                           accentSoft: c.creditSoft,
-                          onTap: () => onSwitchTab(1),
+                          onTap: () => onOpen(AppSection.parties),
                         ),
                       ),
                       SizedBox(
@@ -88,7 +90,7 @@ class OverviewScreen extends StatelessWidget {
                           icon: LucideIcons.arrowUpRight,
                           accentColor: c.debit,
                           accentSoft: c.debitSoft,
-                          onTap: () => onSwitchTab(1),
+                          onTap: () => onOpen(AppSection.parties),
                         ),
                       ),
                       SizedBox(
@@ -100,7 +102,7 @@ class OverviewScreen extends StatelessWidget {
                           icon: LucideIcons.landmark,
                           accentColor: c.brand,
                           accentSoft: c.brandSoft,
-                          onTap: () => onSwitchTab(2),
+                          onTap: () => onOpen(AppSection.cashbook),
                         ),
                       ),
                       SizedBox(
@@ -117,7 +119,7 @@ class OverviewScreen extends StatelessWidget {
                           accentSoft: !stats.netPosition.isNegative
                               ? c.creditSoft
                               : c.debitSoft,
-                          onTap: () => onSwitchTab(3),
+                          onTap: () => onOpen(AppSection.reports),
                         ),
                       ),
                     ],
@@ -129,6 +131,18 @@ class OverviewScreen extends StatelessWidget {
               ],
               if (ctrl.canCreate && dueRecurringRules(ctrl).isNotEmpty) ...[
                 _buildRecurringDue(context, ctrl),
+                const SizedBox(height: 14),
+              ],
+              if (ctrl.canCreate && dueRecurringBills(ctrl).isNotEmpty) ...[
+                _dueBanner(
+                  context,
+                  dueRecurringBills(ctrl).length == 1
+                      ? '"${dueRecurringBills(ctrl).single.title}" is due to be billed'
+                      : '${dueRecurringBills(ctrl).length} recurring bills are due',
+                  review: const RecurringBillsSheet(),
+                  action: 'Make',
+                  onAction: () => makeDueBills(context),
+                ),
                 const SizedBox(height: 14),
               ],
               if (ctrl.canCreate) ...[
@@ -284,13 +298,9 @@ class OverviewScreen extends StatelessWidget {
                 const SizedBox(width: 8),
               ],
               if (ctrl.canCreate) FilledButton.icon(
-                onPressed: () => showSmrtSheet(
-                  context: context,
-                  maxDialogWidth: 680,
-                  builder: (_) => const InvoiceBuilderSheet(),
-                ),
+                onPressed: () => openBillEditor(context),
                 icon: const Icon(LucideIcons.receiptText, size: 16),
-                label: Text(ctrl.gstEnabled ? 'New GST Bill' : 'New Bill'),
+                label: const Text('New bill'),
               ),
             ],
           ),
@@ -299,8 +309,24 @@ class OverviewScreen extends StatelessWidget {
   }
 
   Widget _buildRecurringDue(BuildContext context, LedgerController ctrl) {
-    final c = context.colors;
     final due = dueRecurringRules(ctrl);
+    return _dueBanner(
+      context,
+      due.length == 1 ? '"${due.single.title}" is due' : '${due.length} recurring entries are due',
+      review: const RecurringAndTemplatesSheet(),
+      action: 'Add',
+      onAction: () => postDueRecurring(context),
+    );
+  }
+
+  Widget _dueBanner(
+    BuildContext context,
+    String text, {
+    required Widget review,
+    required String action,
+    required VoidCallback onAction,
+  }) {
+    final c = context.colors;
     return SmrtSurface(
       color: c.brassSoft,
       padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
@@ -310,23 +336,17 @@ class OverviewScreen extends StatelessWidget {
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              due.length == 1 ? '"${due.single.title}" is due' : '${due.length} recurring entries are due',
+              text,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
             ),
           ),
           TextButton(
-            onPressed: () => showSmrtSheet<void>(
-              context: context,
-              builder: (_) => const RecurringAndTemplatesSheet(),
-            ),
+            onPressed: () => showSmrtSheet<void>(context: context, builder: (_) => review),
             child: const Text('Review'),
           ),
-          FilledButton(
-            onPressed: () => postDueRecurring(context),
-            child: const Text('Add'),
-          ),
+          FilledButton(onPressed: onAction, child: Text(action)),
         ],
       ),
     );
@@ -368,32 +388,20 @@ class OverviewScreen extends StatelessWidget {
           const SizedBox(width: 8),
           _quickBtn(
             context,
-            label: ctrl.gstEnabled ? 'GST Invoice' : 'Sale Bill',
+            label: 'Sale bill',
             icon: LucideIcons.filePlus,
             fg: c.brand,
             bg: c.brandSoft,
-            onTap: () => showSmrtSheet(
-              context: context,
-              maxDialogWidth: 680,
-              builder: (_) => const InvoiceBuilderSheet(
-                initialType: VoucherType.saleInvoice,
-              ),
-            ),
+            onTap: () => openBillEditor(context),
           ),
           const SizedBox(width: 8),
           _quickBtn(
             context,
-            label: 'Purchase Bill',
+            label: 'Purchase bill',
             icon: LucideIcons.shoppingBag,
             fg: c.brass,
             bg: c.brassSoft,
-            onTap: () => showSmrtSheet(
-              context: context,
-              maxDialogWidth: 680,
-              builder: (_) => const InvoiceBuilderSheet(
-                initialType: VoucherType.purchaseBill,
-              ),
-            ),
+            onTap: () => openBillEditor(context, type: VoucherType.purchaseBill),
           ),
           const SizedBox(width: 8),
           _quickBtn(
@@ -490,7 +498,7 @@ class OverviewScreen extends StatelessWidget {
             subtitle:
                 'This month: In ${fmt(stats.monthInflow)} · Out ${fmt(stats.monthOutflow)}',
             trailing: TextButton(
-              onPressed: () => onSwitchTab(3),
+              onPressed: () => onOpen(AppSection.reports),
               child: const Text('Full Reports'),
             ),
           ),
@@ -570,7 +578,7 @@ class OverviewScreen extends StatelessWidget {
           SectionHeader(
             title: 'Monthly GST Summary',
             trailing: TextButton(
-              onPressed: () => onSwitchTab(3),
+              onPressed: () => onOpen(AppSection.reports),
               child: const Text('GSTR View'),
             ),
           ),
@@ -755,7 +763,7 @@ class OverviewScreen extends StatelessWidget {
           SectionHeader(
             title: 'Cash & Bank Accounts',
             trailing: TextButton(
-              onPressed: () => onSwitchTab(2),
+              onPressed: () => onOpen(AppSection.cashbook),
               child: const Text('Cashbook'),
             ),
           ),
@@ -827,7 +835,7 @@ class OverviewScreen extends StatelessWidget {
             title: 'Recent Ledger Activity',
             subtitle: 'Latest double-entry vouchers across all parties & accounts',
             trailing: TextButton(
-              onPressed: () => onSwitchTab(3),
+              onPressed: () => onOpen(AppSection.reports),
               child: const Text('View Daybook'),
             ),
           ),
@@ -866,10 +874,7 @@ class OverviewScreen extends StatelessWidget {
         : (isDr ? c.debitSoft : c.creditSoft);
 
     return InkWell(
-      onTap: () => showSmrtSheet(
-        context: context,
-        builder: (_) => EntryDetailSheet(entry: e),
-      ),
+      onTap: () => openEntry(context, e),
       borderRadius: BorderRadius.circular(10),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),

@@ -4,32 +4,24 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/constants/accounting_constants.dart';
 import '../../core/state/ledger_controller.dart';
-import '../sheets/invoice_builder_sheet.dart';
 import '../sheets/profiles_and_branches_sheets.dart';
 import '../sheets/quick_entry_sheet.dart';
+import '../app_section.dart';
 import '../theme/app_theme.dart';
+import '../widgets/bill_widgets.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/save_status_banner.dart';
+import 'bill_editor_screen.dart';
+import 'bill_settings_screen.dart';
+import 'bills_screen.dart';
 import 'cashbook_screen.dart';
+import 'gst_screen.dart';
+import 'more_screen.dart';
 import 'overview_screen.dart';
 import 'parties_screen.dart';
 import 'party_detail_screen.dart';
 import 'reports_screen.dart';
 import 'vault_settings_screen.dart';
-
-class _NavItem {
-  final String label;
-  final IconData icon;
-  const _NavItem(this.label, this.icon);
-}
-
-const _kNavItems = [
-  _NavItem('Overview', LucideIcons.layoutDashboard),
-  _NavItem('Parties', LucideIcons.users),
-  _NavItem('Cashbook', LucideIcons.wallet),
-  _NavItem('Reports', LucideIcons.chartColumn),
-  _NavItem('Settings', LucideIcons.settings),
-];
 
 /// Adaptive Cross-Platform Shell with live Save Status chip, Unsaved-to-Original banner,
 /// v1→v2 Upgrade prompt, Conflict Resolution dialog, and Privacy Mode toggle (§3.3, §3.4).
@@ -41,18 +33,25 @@ class AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<AppShell> {
-  int _tabIndex = 0;
+  AppSection _section = AppSection.overview;
   String? _jumpPartyId;
 
-  void _switchTab(int index) {
-    setState(() => _tabIndex = index);
-  }
+  void _open(AppSection section) => setState(() => _section = section);
+
+  /// On a wide screen everything is in the list at the side, so there is no "More".
+  List<AppSection> _sectionsAtTheSide(LedgerController ctrl) => [
+        for (final s in AppSection.values)
+          if (s != AppSection.more && (s != AppSection.tax || showsTax(ctrl))) s,
+      ];
+
+  String _titleOf(AppSection s, LedgerController ctrl) =>
+      s == AppSection.tax && !ctrl.gstEnabled ? 'TDS and TCS' : s.label;
 
   void _openPartyFromOverview(String partyId) {
     if (MediaQuery.sizeOf(context).width >= 860) {
       setState(() {
         _jumpPartyId = partyId;
-        _tabIndex = 1;
+        _section = AppSection.parties;
       });
     } else {
       Navigator.of(context).push(
@@ -61,28 +60,16 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
-  Widget _buildActiveScreen() {
-    switch (_tabIndex) {
-      case 0:
-        return OverviewScreen(
-          onSwitchTab: _switchTab,
-          onOpenParty: _openPartyFromOverview,
-        );
-      case 1:
-        return PartiesScreen(initialSelectedPartyId: _jumpPartyId);
-      case 2:
-        return const CashbookScreen();
-      case 3:
-        return const ReportsScreen();
-      case 4:
-        return const VaultSettingsScreen();
-      default:
-        return OverviewScreen(
-          onSwitchTab: _switchTab,
-          onOpenParty: _openPartyFromOverview,
-        );
-    }
-  }
+  Widget _buildActiveScreen() => switch (_section) {
+        AppSection.overview => OverviewScreen(onOpen: _open, onOpenParty: _openPartyFromOverview),
+        AppSection.parties => PartiesScreen(initialSelectedPartyId: _jumpPartyId),
+        AppSection.bills => const BillsScreen(),
+        AppSection.cashbook => const CashbookScreen(),
+        AppSection.reports => ReportsScreen(onOpenTax: () => _open(AppSection.tax)),
+        AppSection.tax => const GstScreen(),
+        AppSection.settings => const VaultSettingsScreen(),
+        AppSection.more => MoreScreen(onOpen: _open),
+      };
 
   Widget _buildSaveStatusChip(BuildContext context, LedgerController ctrl) {
     final c = context.colors;
@@ -140,6 +127,9 @@ class _AppShellState extends State<AppShell> {
     final width = MediaQuery.sizeOf(context).width;
     final isDesktop = width >= 1080;
     final isTablet = width >= 720 && width < 1080;
+    if (_section == AppSection.tax && !showsTax(ctrl)) _section = AppSection.overview;
+    if (width >= 720 && _section == AppSection.more) _section = AppSection.overview;
+    final atTheSide = _sectionsAtTheSide(ctrl);
 
     if (isDesktop) {
       return Scaffold(
@@ -172,21 +162,17 @@ class _AppShellState extends State<AppShell> {
               backgroundColor: c.surface,
               indicatorColor: c.brandSoft,
               selectedIconTheme: IconThemeData(color: c.brand),
-              selectedIndex: _tabIndex,
-              onDestinationSelected: _switchTab,
+              selectedIndex: atTheSide.indexOf(_section),
+              onDestinationSelected: (i) => _open(atTheSide[i]),
               labelType: NavigationRailLabelType.all,
               leading: const Padding(
                 padding: EdgeInsets.symmetric(vertical: 12),
                 child: SmrtBrandMark(size: 38, borderRadius: 10),
               ),
-              destinations: _kNavItems
-                  .map(
-                    (n) => NavigationRailDestination(
-                      icon: Icon(n.icon, size: 20),
-                      label: Text(n.label),
-                    ),
-                  )
-                  .toList(),
+              destinations: [
+                for (final n in atTheSide)
+                  NavigationRailDestination(icon: Icon(n.icon, size: 20), label: Text(_titleOf(n, ctrl))),
+              ],
             ),
             VerticalDivider(width: 1, color: c.border),
             Expanded(
@@ -204,7 +190,23 @@ class _AppShellState extends State<AppShell> {
       );
     }
 
-    // Mobile Shell (iOS / Android)
+    // The back button of an Android phone goes up one step before it leaves the app.
+    return PopScope(
+      canPop: _section == AppSection.overview,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _open(_bottomIndex == 4 && _section != AppSection.more ? AppSection.more : AppSection.overview);
+      },
+      child: _buildPhone(context, ctrl),
+    );
+  }
+
+  int get _bottomIndex {
+    final i = AppSection.onPhone.indexOf(_section);
+    return i < 0 ? AppSection.onPhone.length - 1 : i;
+  }
+
+  Widget _buildPhone(BuildContext context, LedgerController ctrl) {
+    final c = context.colors;
     return Scaffold(
       backgroundColor: c.canvas,
       appBar: AppBar(
@@ -240,7 +242,7 @@ class _AppShellState extends State<AppShell> {
                       VaultSaveStatus.failed || VaultSaveStatus.conflict => 'Not saved',
                       VaultSaveStatus.unsavedToOriginal => 'Export needed',
                       VaultSaveStatus.readOnly => 'Read only',
-                      VaultSaveStatus.saved => _kNavItems[_tabIndex].label,
+                      VaultSaveStatus.saved => _titleOf(_section, ctrl),
                     },
                     style: TextStyle(
                       fontSize: 11,
@@ -289,7 +291,16 @@ class _AppShellState extends State<AppShell> {
           Expanded(child: _buildActiveScreen()),
         ],
       ),
-      floatingActionButton: ctrl.canCreate && _tabIndex <= 2
+      floatingActionButton: ctrl.canCreate && _section == AppSection.bills
+          ? FloatingActionButton.extended(
+              backgroundColor: c.brand,
+              foregroundColor: c.brandOn,
+              elevation: 2,
+              onPressed: () => chooseAndMakeDocument(context),
+              icon: const Icon(LucideIcons.plus, size: 18),
+              label: const Text('Bill'),
+            )
+          : ctrl.canCreate && AppSection.onPhone.take(4).contains(_section)
           ? FloatingActionButton.extended(
               backgroundColor: c.brand,
               foregroundColor: c.brandOn,
@@ -297,7 +308,7 @@ class _AppShellState extends State<AppShell> {
               onPressed: () => showSmrtSheet(
                 context: context,
                 builder: (_) => QuickEntrySheet(
-                  initialType: _tabIndex == 2
+                  initialType: _section == AppSection.cashbook
                       ? VoucherType.cashOut
                       : VoucherType.youGave,
                 ),
@@ -315,18 +326,17 @@ class _AppShellState extends State<AppShell> {
           height: 64,
           backgroundColor: c.surface,
           indicatorColor: c.brandSoft,
-          selectedIndex: _tabIndex,
-          onDestinationSelected: _switchTab,
+          selectedIndex: _bottomIndex,
+          onDestinationSelected: (i) => _open(AppSection.onPhone[i]),
           labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-          destinations: _kNavItems
-              .map(
-                (n) => NavigationDestination(
-                  icon: Icon(n.icon, size: 20, color: c.inkSecondary),
-                  selectedIcon: Icon(n.icon, size: 20, color: c.brand),
-                  label: n.label,
-                ),
-              )
-              .toList(),
+          destinations: [
+            for (final n in AppSection.onPhone)
+              NavigationDestination(
+                icon: Icon(n.icon, size: 20, color: c.inkSecondary),
+                selectedIcon: Icon(n.icon, size: 20, color: c.brand),
+                label: n.label,
+              ),
+          ],
         ),
       ),
     );
@@ -381,9 +391,8 @@ class _AppShellState extends State<AppShell> {
           ),
           const SizedBox(height: 18),
 
-          ...List.generate(_kNavItems.length, (idx) {
-            final item = _kNavItems[idx];
-            final active = _tabIndex == idx;
+          ..._sectionsAtTheSide(ctrl).map((item) {
+            final active = _section == item;
             return Padding(
               padding: const EdgeInsets.only(bottom: 4),
               child: Material(
@@ -391,7 +400,7 @@ class _AppShellState extends State<AppShell> {
                 borderRadius: BorderRadius.circular(10),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(10),
-                  onTap: () => _switchTab(idx),
+                  onTap: () => _open(item),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,
@@ -406,7 +415,7 @@ class _AppShellState extends State<AppShell> {
                         ),
                         const SizedBox(width: 11),
                         Text(
-                          item.label,
+                          _titleOf(item, ctrl),
                           style: TextStyle(
                             fontSize: 14,
                             fontWeight:
@@ -519,8 +528,8 @@ class _AppShellState extends State<AppShell> {
                 Flexible(
                   child: Text(
                     showTitle
-                        ? '${ctrl.profile.businessName} · ${_kNavItems[_tabIndex].label}'
-                        : _kNavItems[_tabIndex].label,
+                        ? '${ctrl.profile.businessName} · ${_titleOf(_section, ctrl)}'
+                        : _titleOf(_section, ctrl),
                     style: Theme.of(context).textTheme.titleMedium,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -541,7 +550,7 @@ class _AppShellState extends State<AppShell> {
           GstModePill(
             enabled: ctrl.gstEnabled,
             onTap: ctrl.canManageSettings
-                ? () => _toggleGstWithFeedback(context, ctrl)
+                ? () => switchGst(context, ctrl, on: !ctrl.gstEnabled)
                 : null,
           ),
           const SizedBox(width: 8),
@@ -549,13 +558,9 @@ class _AppShellState extends State<AppShell> {
             style: OutlinedButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             ),
-            onPressed: () => showSmrtSheet(
-              context: context,
-              maxDialogWidth: 680,
-              builder: (_) => const InvoiceBuilderSheet(),
-            ),
+            onPressed: () => openBillEditor(context),
             icon: const Icon(LucideIcons.filePlus, size: 15),
-            label: Text(ctrl.gstEnabled ? 'GST Bill' : 'New Bill'),
+            label: const Text('New bill'),
           ),
           const SizedBox(width: 6),
           IconButton(
@@ -584,20 +589,6 @@ class _AppShellState extends State<AppShell> {
           ),
         ],
       ),
-    );
-  }
-
-  Future<void> _toggleGstWithFeedback(
-    BuildContext context,
-    LedgerController ctrl,
-  ) async {
-    final next = !ctrl.gstEnabled;
-    await runWithFeedback(
-      context,
-      () => ctrl.toggleGstMode(next),
-      success: next
-          ? 'GST Mode ON — GSTIN, HSN & CGST/SGST/UTGST/IGST enabled.'
-          : 'GST Mode OFF — Switched to simple Non-GST Khata mode.',
     );
   }
 }

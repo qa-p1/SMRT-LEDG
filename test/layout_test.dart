@@ -8,25 +8,36 @@ import 'package:image/image.dart' as img;
 import 'package:smrt_ledger/core/constants/accounting_constants.dart';
 import 'package:smrt_ledger/core/crypto/recovery_key.dart';
 import 'package:smrt_ledger/core/crypto/smrt_vault_codec.dart';
+import 'package:smrt_ledger/core/device/printer.dart';
+import 'package:smrt_ledger/core/models/bill_draft.dart';
 import 'package:smrt_ledger/core/models/money.dart';
 import 'package:smrt_ledger/core/models/vault_entities.dart';
 import 'package:smrt_ledger/core/services/vcf_contact_parser.dart';
 import 'package:smrt_ledger/core/state/ledger_controller.dart';
 import 'package:smrt_ledger/main.dart';
 import 'package:smrt_ledger/ui/screens/app_shell.dart';
+import 'package:smrt_ledger/ui/screens/bill_detail_screen.dart';
+import 'package:smrt_ledger/ui/screens/bill_editor_screen.dart';
+import 'package:smrt_ledger/ui/screens/bill_settings_screen.dart';
+import 'package:smrt_ledger/ui/screens/cheques_screen.dart';
 import 'package:smrt_ledger/ui/screens/collect_today_screen.dart';
 import 'package:smrt_ledger/ui/screens/party_detail_screen.dart';
 import 'package:smrt_ledger/ui/sheets/contact_import_sheet.dart';
 import 'package:smrt_ledger/ui/sheets/entry_detail_sheet.dart';
-import 'package:smrt_ledger/ui/sheets/invoice_builder_sheet.dart';
+import 'package:smrt_ledger/ui/sheets/bill_line_sheet.dart';
 import 'package:smrt_ledger/ui/sheets/khata_tools_sheets.dart';
+import 'package:smrt_ledger/ui/sheets/payment_sheet.dart';
+import 'package:smrt_ledger/ui/sheets/recurring_bill_sheet.dart';
 import 'package:smrt_ledger/ui/sheets/party_form_sheet.dart';
 import 'package:smrt_ledger/ui/sheets/profiles_and_branches_sheets.dart';
 import 'package:smrt_ledger/ui/sheets/quick_entry_sheet.dart';
 import 'package:smrt_ledger/ui/sheets/recurring_sheets.dart';
 import 'package:smrt_ledger/ui/sheets/vault_security_sheets.dart';
 import 'package:smrt_ledger/ui/widgets/common_widgets.dart';
+import 'package:smrt_ledger/ui/widgets/page_frame.dart';
 import 'package:smrt_ledger/ui/widgets/party_picker.dart';
+
+import 'package:smrt_ledger/core/utils/date_helpers.dart';
 
 import 'support/app_harness.dart';
 
@@ -64,6 +75,10 @@ void main() {
       addTearDown(() => FlutterError.onError = before);
       final ctrl = LedgerController();
       addTearDown(() => ctrl.lockVault(silent: true));
+      late String shop, bill;
+      final pictures = Printer.pictures;
+      addTearDown(() => Printer.pictures = pictures);
+      Printer.pictures = (_) async => [img.encodePng(img.Image(width: 60, height: 85))];
 
       await tester.pumpWidget(SmrtLedgerApp(controller: ctrl));
       await tester.pumpAndSettle();
@@ -121,24 +136,89 @@ void main() {
           amount: const Money.rupees(90),
           nextRunDate: DateTime.now(),
         );
+        shop = await ctrl.saveParty(
+          name: 'Patil Provision Stores and General Merchants', gstin: '27ADFPS9912M1Z3', stateCode: '27', //
+        );
+        bill = await ctrl.saveBill(BillDraft(
+          type: VoucherType.saleInvoice,
+          partyId: shop,
+          date: DateTime.now(),
+          dueDate: DateTime.now().add(const Duration(days: 15)),
+          lines: [
+            const BillLine(
+              name: 'Basmati rice, extra long grain, 25 kg bag', hsn: '1006', unit: 'BAG',
+              quantity: QtyMilli(125500), rate: Money.rupees(2350), gstRate: RateBps(500), //
+            ),
+            const BillLine(name: 'Steel container', rate: Money.rupees(640), gstRate: RateBps(1800)),
+            const BillLine.charge('Delivery', Money.rupees(1500), gstRate: RateBps(1800)),
+          ],
+          discountRate: const RateBps(250),
+          vehicleNo: 'MH12AB1234',
+          notes: 'Deliver before noon at the back gate',
+        ));
+        await ctrl.recordPayment(
+          partyId: shop, received: true, amount: const Money.rupees(100000), bills: {bill: const Money.rupees(100000)}, //
+        );
+        await ctrl.recordPayment(
+          partyId: shop, received: true, amount: const Money.rupees(85000), mode: PaymentMode.cheque,
+          referenceNo: '004512', chequeBank: 'Bank of Maharashtra',
+          chequeDate: DateTime.now().add(const Duration(days: 20)), //
+        );
+        await ctrl.saveBill(BillDraft(
+          type: VoucherType.creditNote, partyId: shop, date: DateTime.now(), sourceId: bill,
+          lines: const [BillLine(name: 'Steel container', rate: Money.rupees(64), gstRate: RateBps(1800))], //
+        ));
         await ctrl.saveBranch(name: 'Main shop', isDefault: true);
         await ctrl.changeOwnPin(newPin: '4321');
         await ctrl.saveLocalProfile(name: 'Ravi', role: ProfileRole.staff, pin: '1111');
       });
       await tester.pumpAndSettle();
       await shot(tester, '$name-Overview');
-      for (final tab in ['Parties', 'Cashbook', 'Reports', 'Settings']) {
+      Future<void> open(String tab) async {
         screen = tab;
+        await tester.ensureVisible(find.text(tab).last);
+        await tester.pumpAndSettle();
         await tester.tap(find.text(tab).last);
         await tester.pumpAndSettle();
         await shot(tester, '$name-$tab');
+      }
+
+      for (final tab in ['Parties', 'Bills', 'Cashbook']) {
+        await open(tab);
+      }
+      for (final tab in ['Reports', 'GST returns', 'Settings']) {
+        if (size.width < 720) await open('More');
+        await open(tab);
+      }
+      screen = 'GST returns';
+      if (size.width < 720) await open('More');
+      await tester.tap(find.text('GST returns').last);
+      await tester.pumpAndSettle();
+      // The returns are for last month; the bills above are from this one.
+      await tester.tap(find.byType(DropdownButtonFormField<int>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(DateHelpers.monthYear.format(DateTime.now())).last);
+      await tester.pumpAndSettle();
+      for (final form in ['GSTR-1', 'GSTR-3B', 'GSTR-2B', 'TDS and TCS']) {
+        await tester.ensureVisible(find.widgetWithText(ChoiceChip, form));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(ChoiceChip, form));
+        await tester.pumpAndSettle();
+        await shot(tester, '$name-$form');
       }
 
       final party = ctrl.parties.firstWhere((p) => p.isReceivable && p.hasOverdue);
       final withPhoto = ctrl.recentEntries.firstWhere((e) => e.attachmentCount > 0);
       final sheets = <String, Widget>{
         'Quick entry': const QuickEntrySheet(),
-        'Sale bill': const InvoiceBuilderSheet(),
+        'Item': BillLineSheet(
+          forSale: true, withGst: true, day: DateTime.now(), suggestedRate: const RateBps(1800), onSave: (_) {}, //
+        ),
+        'Bill payment': PaymentSheet(bill: ctrl.getInvoiceById(bill)),
+        'Payment': PaymentSheet(partyId: shop),
+        'Repeat bill': RecurringBillSheet(from: BillDraft.of(ctrl.getInvoiceById(bill)!)),
+        'Recurring bills': const RecurringBillsSheet(),
+        'Cheque': ChequeSheet(cheque: ctrl.getCheques().first),
         'New party': const PartyFormSheet(),
         'Party': PartyDetailScreen(partyId: party.party.id),
         'Entry': EntryDetailSheet(entry: withPhoto),
@@ -184,6 +264,35 @@ void main() {
         unawaited(showSmrtSheet<void>(context: context, builder: (_) => sheet));
         await tester.pumpAndSettle();
         await shot(tester, '$name-$label');
+        Navigator.of(context).pop();
+        await tester.pumpAndSettle();
+      }
+      for (final MapEntry(key: label, value: page) in <String, Widget>{
+        'New bill': BillEditorScreen(partyId: shop),
+        'Change bill': BillEditorScreen(existing: ctrl.getInvoiceById(bill)),
+        'Bill': BillDetailScreen(billId: bill),
+        'Cheques': const ChequesScreen(),
+        'Bill settings': const BillSettingsScreen(),
+      }.entries) {
+        screen = label;
+        final context = tester.element(find.byType(AppShell));
+        unawaited(openPage<void>(context, page));
+        await tester.pumpAndSettle();
+        await shot(tester, '$name-$label');
+        // Everything that is folded away must fit too.
+        final list = find.descendant(of: find.byType(PageFrame), matching: find.byType(Scrollable)).first;
+        await tester.drag(list, const Offset(0, -6000));
+        await tester.pumpAndSettle();
+        for (var i = 0; i < find.byType(ExpansionTile).evaluate().length; i++) {
+          final head = find.descendant(of: find.byType(ExpansionTile).at(i), matching: find.byType(ListTile)).first;
+          await tester.ensureVisible(head);
+          await tester.pumpAndSettle();
+          await tester.tap(head);
+          await tester.pumpAndSettle();
+        }
+        await tester.drag(list, const Offset(0, -6000));
+        await tester.pumpAndSettle();
+        await shot(tester, '$name-$label-end');
         Navigator.of(context).pop();
         await tester.pumpAndSettle();
       }

@@ -53,10 +53,7 @@ class KhataView extends StatelessWidget {
     );
   }
 
-  static void _open(BuildContext context, LedgerEntry e) => showSmrtSheet<void>(
-        context: context,
-        builder: (_) => EntryDetailSheet(entry: e),
-      );
+  static void _open(BuildContext context, LedgerEntry e) => openEntry(context, e);
 
   static String _what(LedgerEntry e) {
     if (e.narration.isNotEmpty) return e.narration;

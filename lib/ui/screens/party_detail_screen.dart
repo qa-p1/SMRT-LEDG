@@ -6,13 +6,15 @@ import '../../core/models/money.dart';
 import '../../core/models/party.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
-import '../sheets/invoice_builder_sheet.dart';
 import '../sheets/khata_tools_sheets.dart';
 import '../sheets/party_form_sheet.dart';
 import '../sheets/quick_entry_sheet.dart';
 import '../sheets/recurring_sheets.dart';
 import '../sheets/vault_security_sheets.dart';
 import '../theme/app_theme.dart';
+import '../sheets/payment_sheet.dart';
+import '../widgets/bill_widgets.dart';
+import 'bill_editor_screen.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/khata_views.dart';
 import '../widgets/sheet_parts.dart';
@@ -135,15 +137,12 @@ class PartyDetailScreen extends StatelessWidget {
                     vertical: 13,
                   ),
                 ),
-                onPressed: () => showSmrtSheet(
-                  context: context,
-                  maxDialogWidth: 680,
-                  builder: (_) => InvoiceBuilderSheet(
-                    initialType: party.partyType == PartyType.supplier
-                        ? VoucherType.purchaseBill
-                        : VoucherType.saleInvoice,
-                    preselectedPartyId: partyId,
-                  ),
+                onPressed: () => openBillEditor(
+                  context,
+                  type: party.partyType == PartyType.supplier
+                      ? VoucherType.purchaseBill
+                      : VoucherType.saleInvoice,
+                  partyId: partyId,
                 ),
                 icon: const Icon(LucideIcons.filePlus, size: 16),
                 label: const Text('Bill'),
@@ -201,6 +200,13 @@ class PartyDetailScreen extends StatelessWidget {
               showSmrtSheet<void>(context: context, builder: (_) => child);
           if (action == 'edit') {
             await sheet(PartyFormSheet(existing: summary.party));
+          } else if (action == 'payment') {
+            await sheet(PaymentSheet(
+              partyId: partyId,
+              received: summary.party.partyType != PartyType.supplier,
+            ));
+          } else if (action == 'document') {
+            await chooseAndMakeDocument(context, partyId: partyId);
           } else if (action == 'followup') {
             await sheet(PartyFollowupSheet(summary: summary));
           } else if (action == 'interest') {
@@ -277,6 +283,10 @@ class PartyDetailScreen extends StatelessWidget {
           if (ctrl.canEdit) const PopupMenuItem(value: 'edit', child: Text('Edit details')),
           if (canSettle)
             const PopupMenuItem(value: 'settle', child: Text('Settle the full balance')),
+          if (ctrl.canCreate && !summary.party.isArchived) ...[
+            const PopupMenuItem(value: 'payment', child: Text('Payment for certain bills')),
+            const PopupMenuItem(value: 'document', child: Text('Quotation, order or note')),
+          ],
           if (ctrl.canCreate)
             const PopupMenuItem(value: 'followup', child: Text('Follow-ups and promises')),
           if (ctrl.canCreate)

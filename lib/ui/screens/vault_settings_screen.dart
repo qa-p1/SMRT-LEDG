@@ -13,6 +13,8 @@ import '../sheets/profiles_and_branches_sheets.dart';
 import '../sheets/recurring_sheets.dart';
 import '../sheets/vault_security_sheets.dart';
 import '../theme/app_theme.dart';
+import '../widgets/page_frame.dart';
+import 'bill_settings_screen.dart';
 import '../widgets/attachments.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/save_status_banner.dart';
@@ -137,6 +139,13 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
               'Branches',
               branches == 0 ? 'Not used' : '$branches in this file',
               () => open(const BranchesManagerSheet()),
+            ),
+          if (ctrl.canManageSettings)
+            row(
+              LucideIcons.printer,
+              'Bills and GST',
+              'Paper, numbers, GST rates, extra fields',
+              () => unawaited(openPage<void>(context, const BillSettingsScreen())),
             ),
           row(
             LucideIcons.repeat,
@@ -510,6 +519,7 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
     final counts = ctrl.vaultCounts;
     final auditLogs = ctrl.getAuditLogs();
     final recycleBin = ctrl.recycleBin;
+    final quotes = ctrl.deletedQuotes;
     final coa = ctrl.chartOfAccounts;
 
     final fmt = ctrl.formatMoney;
@@ -753,13 +763,7 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                           activeTrackColor: c.credit,
                           onChanged: !ctrl.canManageSettings
                               ? null
-                              : (v) => runWithFeedback(
-                                    context,
-                                    () => ctrl.toggleGstMode(v),
-                                    success: v
-                                        ? 'GST Mode enabled across billing & reports.'
-                                        : 'GST Mode turned OFF (Simple Khata mode).',
-                                  ),
+                              : (v) => switchGst(context, ctrl, on: v),
                         ),
                       ],
                     ),
@@ -943,17 +947,39 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     SectionHeader(
-                      title: 'Recycle Bin (${recycleBin.length})',
+                      title: 'Recycle Bin (${recycleBin.length + quotes.length})',
                       subtitle:
                           'Soft-deleted vouchers are excluded from balances and can be restored anytime',
                     ),
                     const SizedBox(height: 10),
-                    if (recycleBin.isEmpty)
+                    if (recycleBin.isEmpty && quotes.isEmpty)
                       Text(
                         'Recycle Bin is empty. No deleted entries.',
                         style: Theme.of(context).textTheme.bodySmall,
                       )
-                    else
+                    else ...[
+                      for (final q in quotes)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            '${q.isDraft ? 'Draft' : q.invoiceNo} · ${q.partyName} · ${fmt(q.grandTotal)}',
+                            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+                          ),
+                          subtitle: Text(
+                            '${q.invoiceType.label} · deleted ${DateHelpers.shortDate.format(q.deletedAt!)}',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                          trailing: !ctrl.canDelete
+                              ? null
+                              : OutlinedButton(
+                                  onPressed: () => runWithFeedback(
+                                    context,
+                                    () => ctrl.restoreBill(q.id),
+                                    success: 'Brought back.',
+                                  ),
+                                  child: const Text('Restore'),
+                                ),
+                        ),
                       ...recycleBin.map(
                         (e) => ListTile(
                           contentPadding: EdgeInsets.zero,
@@ -988,6 +1014,7 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                           ),
                         ),
                       ),
+                    ],
                   ],
                 ),
               ),

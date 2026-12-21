@@ -2050,7 +2050,11 @@ class LedgerController extends ChangeNotifier {
       _readerFor(voucherId)?.getJournalLinesForVoucher(voucherId) ?? const [];
 
   List<EntityVersion> getEntityVersions(String entityType, String entityId) =>
-      (entityType == 'voucher' ? _readerFor(entityId) : _reader(const Access(balances: true)))
+      switch (entityType) {
+        'voucher' => _readerFor(entityId),
+        'invoice' => getInvoiceById(entityId) == null ? null : _ledgerDb,
+        _ => _reader(const Access(balances: true)),
+      }
           ?.getEntityVersions(entityType, entityId) ??
       const [];
 

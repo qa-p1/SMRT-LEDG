@@ -304,6 +304,18 @@ void main() {
       });
     });
 
+    test('a bill reported late is found in an earlier month, and old ones are not called missing', () {
+      bill(supplier, [line(100, 1800)], type: VoucherType.purchaseBill, number: 'OLD', day: 1);
+      bill(supplier, [line(100, 1800)], type: VoucherType.purchaseBill, number: 'FORGOTTEN', day: 2);
+      final reported = Gstr2bLine(
+        supplierGstin: kGujarat, supplierName: 'S', docNo: 'OLD', docDate: from, //
+        total: rs(118), taxable: rs(100), igst: rs(18),
+      );
+      final booked = db.getGstData(from, to).live.where((d) => !d.isSale).toList();
+      expect(match2b([reported], booked, missingFrom: DateTime(2026, 12)).single.kind, MatchKind.matched);
+      expect(match2b([reported], booked, missingFrom: from), hasLength(2));
+    });
+
     test('the Excel file of the portal is read, with its two-row heading', () {
       final x = Xlsx.write({
         'Read me': [['Form GSTR-2B']],

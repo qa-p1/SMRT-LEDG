@@ -167,7 +167,7 @@ enum VoucherType {
 enum InvoiceStatus {
   draft('draft', 'Draft'),
   sent('sent', 'Unpaid'),
-  partlyPaid('partly_paid', 'Partly Paid'),
+  partlyPaid('partly_paid', 'Partly paid'),
   paid('paid', 'Paid'),
   overdue('overdue', 'Overdue'),
   cancelled('cancelled', 'Cancelled');

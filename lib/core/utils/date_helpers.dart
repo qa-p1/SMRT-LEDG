@@ -103,8 +103,9 @@ class DateHelpers {
       case 'weekly':
         return DateTime(date.year, date.month, date.day + 7);
       default:
-        final lastDay = DateTime(date.year, date.month + 2, 0).day;
-        return DateTime(date.year, date.month + 1, anchorDay < lastDay ? anchorDay : lastDay);
+        final months = switch (frequency) { 'quarterly' => 3, 'yearly' => 12, _ => 1 };
+        final lastDay = DateTime(date.year, date.month + months + 1, 0).day;
+        return DateTime(date.year, date.month + months, anchorDay < lastDay ? anchorDay : lastDay);
     }
   }
 

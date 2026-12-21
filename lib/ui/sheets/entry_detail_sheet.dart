@@ -1,13 +1,25 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../core/constants/accounting_constants.dart';
 import '../../core/models/ledger_entry.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
+import '../screens/bill_detail_screen.dart';
 import '../theme/app_theme.dart';
 import '../widgets/attachments.dart';
 import '../widgets/common_widgets.dart';
 import 'quick_entry_sheet.dart';
+
+/// Opens what an entry stands for: the bill itself, or the details of the entry.
+Future<void> openEntry(BuildContext context, LedgerEntry e) {
+  final bill = e.voucherType.isInvoice && e.invoiceId != null
+      ? LedgerScope.of(context).getInvoiceById(e.invoiceId!)
+      : null;
+  return bill != null
+      ? openBill(context, bill.id)
+      : showSmrtSheet<void>(context: context, builder: (_) => EntryDetailSheet(entry: e));
+}
 
 /// Displays voucher details, version edit history ("Edited Nx · view history"),
 /// double-entry journal lines, invoice breakdown, PDF export, edit, cancel, and soft-delete to Recycle Bin.
@@ -37,6 +49,9 @@ class _EntryDetailSheetState extends State<EntryDetailSheet> {
     final fmt = ctrl.formatMoney;
 
     final accent = entry.isDebit ? c.debit : c.credit;
+    final isPayment = entry.partyId != null &&
+        entry.paymentMode != PaymentMode.credit &&
+        (entry.voucherType == VoucherType.youGot || entry.voucherType == VoucherType.youGave);
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(22, 18, 22, 24),
@@ -304,14 +319,33 @@ class _EntryDetailSheetState extends State<EntryDetailSheet> {
             spacing: 8,
             runSpacing: 8,
             children: [
-              if (invoice != null && ctrl.canExport)
+              if (invoice != null)
                 FilledButton.icon(
-                  onPressed: () =>
-                      runWithFeedback(context, () => ctrl.exportInvoicePdf(invoice.id)),
-                  icon: const Icon(LucideIcons.fileText, size: 16),
-                  label: const Text('Invoice PDF'),
+                  onPressed: () {
+                    final navigator = Navigator.of(context);
+                    navigator.pop();
+                    openBill(navigator.context, invoice.id);
+                  },
+                  icon: const Icon(LucideIcons.receiptText, size: 16),
+                  label: Text('Open ${invoice.invoiceNo}'),
                 ),
-              if (invoice == null && !entry.isCancelled && ctrl.canEdit)
+              if (isPayment && ctrl.canExport) ...[
+                OutlinedButton.icon(
+                  onPressed: () => runWithFeedback(context, () => ctrl.exportReceiptPdf(entry.id)),
+                  icon: const Icon(LucideIcons.share2, size: 15),
+                  label: const Text('Send receipt'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => runWithFeedback(context, () => ctrl.printReceipt(entry.id)),
+                  icon: const Icon(LucideIcons.printer, size: 15),
+                  label: const Text('Print'),
+                ),
+              ],
+              if (!entry.voucherType.isInvoice &&
+                  !const {VoucherType.discount, VoucherType.tds, VoucherType.chequeReturn, VoucherType.opening}
+                      .contains(entry.voucherType) &&
+                  !entry.isCancelled &&
+                  ctrl.canEdit)
                 OutlinedButton.icon(
                   onPressed: () async {
                     Navigator.of(context).pop();
@@ -322,67 +356,6 @@ class _EntryDetailSheetState extends State<EntryDetailSheet> {
                   },
                   icon: const Icon(LucideIcons.pencil, size: 15),
                   label: const Text('Edit'),
-                ),
-              if (invoice != null && !invoice.isCancelled && ctrl.canDelete)
-                OutlinedButton.icon(
-                  onPressed: () async {
-                    final reasonCtrl = TextEditingController();
-                    final ok = await showDialog<bool>(
-                      context: context,
-                      builder: (dCtx) => AlertDialog(
-                        title: Text('Cancel ${invoice.invoiceNo}?'),
-                        content: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Text(
-                              'The invoice number is retained permanently as CANCELLED (never reused) and excluded from balances & GST.',
-                            ),
-                            const SizedBox(height: 12),
-                            TextField(
-                              controller: reasonCtrl,
-                              decoration: const InputDecoration(
-                                labelText: 'Cancellation Reason',
-                              ),
-                            ),
-                          ],
-                        ),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(dCtx, false),
-                            child: const Text('Keep Active'),
-                          ),
-                          FilledButton(
-                            style: FilledButton.styleFrom(backgroundColor: c.warning),
-                            onPressed: () => Navigator.pop(dCtx, true),
-                            child: const Text('Mark Cancelled'),
-                          ),
-                        ],
-                      ),
-                    );
-                    if (ok == true && context.mounted) {
-                      try {
-                        await ctrl.cancelInvoice(
-                          invoice.id,
-                          reason: reasonCtrl.text.trim().isEmpty
-                              ? 'Cancelled by operator'
-                              : reasonCtrl.text.trim(),
-                        );
-                        if (context.mounted) {
-                          Navigator.of(context).pop(true);
-                          showSmrtSnack(
-                            context,
-                            '${invoice.invoiceNo} marked CANCELLED.',
-                          );
-                        }
-                      } catch (e) {
-                        if (context.mounted) {
-                          showSmrtSnack(context, '$e', isError: true);
-                        }
-                      }
-                    }
-                  },
-                  icon: const Icon(LucideIcons.ban, size: 15),
-                  label: const Text('Cancel Bill'),
                 ),
               if (ctrl.canDelete) OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(

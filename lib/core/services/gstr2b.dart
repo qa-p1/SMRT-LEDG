@@ -195,7 +195,10 @@ class Gstr2bMatch {
 
 /// Compares what suppliers reported with the purchase bills in the books. Numbers match however they
 /// are written ("INV-007" and "inv/7"), and amounts match within ₹1 of tax and value.
-List<Gstr2bMatch> match2b(List<Gstr2bLine> reported, List<Invoice> booked) {
+///
+/// Suppliers often report a bill months late, so [booked] should reach back. Bills from before
+/// [missingFrom] are only used to find a match; they are not listed as missing.
+List<Gstr2bMatch> match2b(List<Gstr2bLine> reported, List<Invoice> booked, {DateTime? missingFrom}) {
   String key(String gstin, String no, bool credit) {
     final parts = RegExp(r'[A-Z]+|\d+').allMatches(no.toUpperCase()).map((m) {
       final n = m[0]!.replaceFirst(RegExp(r'^0+(?=\d)'), '');
@@ -230,6 +233,9 @@ List<Gstr2bMatch> match2b(List<Gstr2bLine> reported, List<Invoice> booked) {
   }
   for (final rest in open.values) {
     for (final b in rest) {
+      if (missingFrom != null && b.invoiceDate.isBefore(missingFrom)) continue;
+      // Nobody reports a purchase without GST, or one from a supplier who is not registered.
+      if (b.partyGstin.isEmpty || b.totalTax.isZero) continue;
       out.add(Gstr2bMatch(MatchKind.onlyInBooks, null, b));
     }
   }
