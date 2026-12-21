@@ -349,6 +349,87 @@ class LedgerSchema {
       );
     ''');
 
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS branches (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        code TEXT NOT NULL DEFAULT '',
+        address TEXT NOT NULL DEFAULT '',
+        state_code TEXT NOT NULL DEFAULT '',
+        is_default INTEGER NOT NULL DEFAULT 0,
+        is_archived INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+    ''');
+
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS entry_attachments (
+        id TEXT PRIMARY KEY,
+        voucher_id TEXT NOT NULL REFERENCES vouchers(id) ON DELETE RESTRICT,
+        file_name TEXT NOT NULL,
+        mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+        attachment_type TEXT NOT NULL DEFAULT 'photo',
+        data_base64 TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+    ''');
+
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS entry_templates (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        voucher_type TEXT NOT NULL,
+        amount_paise INTEGER NOT NULL DEFAULT 0,
+        payment_mode TEXT NOT NULL DEFAULT 'cash',
+        category TEXT NOT NULL DEFAULT 'General',
+        narration TEXT NOT NULL DEFAULT '',
+        qty_milli INTEGER,
+        rate_paise INTEGER,
+        unit TEXT NOT NULL DEFAULT 'PCS',
+        created_at TEXT NOT NULL
+      );
+    ''');
+
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS recurring_khata (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        party_id TEXT REFERENCES parties(id) ON DELETE RESTRICT,
+        voucher_type TEXT NOT NULL DEFAULT 'you_gave',
+        amount_paise INTEGER NOT NULL DEFAULT 0,
+        qty_milli INTEGER,
+        rate_paise INTEGER,
+        unit TEXT NOT NULL DEFAULT 'PCS',
+        frequency TEXT NOT NULL DEFAULT 'daily',
+        next_run_date TEXT NOT NULL,
+        narration TEXT NOT NULL DEFAULT '',
+        is_active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL
+      );
+    ''');
+
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS party_followups (
+        id TEXT PRIMARY KEY,
+        party_id TEXT NOT NULL REFERENCES parties(id) ON DELETE RESTRICT,
+        log_type TEXT NOT NULL DEFAULT 'call',
+        note TEXT NOT NULL DEFAULT '',
+        promise_amount_paise INTEGER NOT NULL DEFAULT 0,
+        follow_up_date TEXT,
+        created_by_profile TEXT NOT NULL DEFAULT 'Owner',
+        created_at TEXT NOT NULL
+      );
+    ''');
+
+    // Safe additive column upgrades for existing v2 vaults
+    ensureColumn(db, 'parties', 'photo_base64', "TEXT NOT NULL DEFAULT ''");
+    ensureColumn(db, 'vouchers', 'branch_id', 'TEXT');
+    ensureColumn(db, 'vouchers', 'qty_milli', 'INTEGER');
+    ensureColumn(db, 'vouchers', 'unit', "TEXT NOT NULL DEFAULT ''");
+    ensureColumn(db, 'vouchers', 'rate_paise', 'INTEGER');
+    ensureColumn(db, 'invoices', 'branch_id', 'TEXT');
+
     // Performance indexes (tuned for 100k+ vouchers & 5k+ parties §5 #15)
     db.execute(
       'CREATE INDEX IF NOT EXISTS idx_vouchers_party_date ON vouchers(party_id, entry_date, entry_seq);',
@@ -386,11 +467,33 @@ class LedgerSchema {
     db.execute(
       'CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);',
     );
+    db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_attachments_voucher ON entry_attachments(voucher_id);',
+    );
+    db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_followups_party ON party_followups(party_id, created_at DESC);',
+    );
 
     db.execute(
       "INSERT OR REPLACE INTO vault_meta(key, value) VALUES ('schema_version', ?), ('app_version', '0.2.0');",
       ['$kLedgerSchemaVersion'],
     );
+  }
+
+  /// Idempotently adds a column to an existing table if not already present.
+  static void ensureColumn(
+    CommonDatabase db,
+    String table,
+    String column,
+    String definition,
+  ) {
+    final cols = db
+        .select('PRAGMA table_info($table);')
+        .map((r) => r['name'] as String)
+        .toSet();
+    if (!cols.contains(column)) {
+      db.execute('ALTER TABLE $table ADD COLUMN $column $definition;');
+    }
   }
 
   /// Seeds the default editable Indian Chart of Accounts (§3.7).

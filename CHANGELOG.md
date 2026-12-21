@@ -18,5 +18,12 @@ All notable changes to **SMRT Ledger** are documented in this file.
 - **Native `:memory:` SQLite Engine:** Switched native platforms to C `:memory:` with synchronous RAM VFS backup/restore for zero disk writes and zero GC finalizer crashes.
 - **6-Platform CI (§3.8) & Foundation Tests (§3.9):** Expanded `.github/workflows/release.yml` to build iOS unsigned `.ipa`, Android `.apk` + `.aab`, macOS `.zip`, Windows `.zip`, Linux `.tar.gz`, and Web `.zip` gated by `flutter analyze` + `flutter test` (16/16 passing including 1,000-voucher randomized property test).
 
+### Phase 2 — Core Khata, Parties & Collections (WIP — Backend, Schema & Services Ready)
+- Extended Schema v2 with `branches`, `entry_attachments`, `entry_templates`, `recurring_khata`, and `party_followups` tables plus idempotent column upgrades (`parties.photo_base64`, `vouchers.branch_id/qty_milli/unit/rate_paise`, `invoices.branch_id`).
+- Added modular database extension `lib/core/database/phase2_khata_ops.dart` implementing shared-device profile permission enforcement, branches, encrypted attachments, templates, recurring khata posting, split-payment balanced multi-leg vouchers, simple/compound overdue interest calculation & explicit posting, bad-debt write-off, party follow-ups & Collect Today route queue, payment behaviour scoring, and vCard contact import.
+- Enhanced `mergeParties` to preserve distinct phone numbers and transfer follow-ups & recurring rules; enforced configurable party credit-limit blocking in `addLedgerEntry`.
+- Added offline vCard parser (`vcf_contact_parser.dart`), WhatsApp/SMS/Email URI intent builders & Hindi/English/Hinglish due-date reminders (`reminder_service.dart`), offline vector UPI QR widget (`upi_qr_widget.dart`), and `LedgerController` wiring.
+- Added `docs/HANDOFF.md` for continuation (Phase 2 UI sheets + Phase 2 tests, followed by Phases 3–7).
+
 ## [0.1.0] - 2026-12-21
 - Initial cross-platform Flutter release with encrypted `.smrtledg` v1 container (PBKDF2-HMAC-SHA256 + AES-256-GCM + GZip + in-memory SQLite 3 VFS), Party Khata, Cashbook, GST ON/OFF billing, PDF/CSV exports, and responsive mobile/tablet/desktop UI.

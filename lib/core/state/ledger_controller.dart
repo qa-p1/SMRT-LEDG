@@ -8,6 +8,7 @@ import '../constants/accounting_constants.dart';
 import '../crypto/recovery_key.dart';
 import '../crypto/smrt_vault_codec.dart';
 import '../database/ledger_database.dart';
+import '../database/phase2_khata_ops.dart';
 import '../database/sample_vault_seeder.dart';
 import '../database/schema.dart';
 import '../models/account.dart';
@@ -21,6 +22,7 @@ import '../models/report_models.dart';
 import '../models/vault_entities.dart';
 import '../services/csv_export_service.dart';
 import '../services/pdf_export_service.dart';
+import '../services/vcf_contact_parser.dart';
 import '../storage/sqlite_engine.dart';
 import '../storage/vault_file_store.dart';
 import '../utils/date_helpers.dart';
@@ -39,7 +41,7 @@ enum VaultSaveStatus {
 /// Reactive application controller owning:
 /// - v2 Argon2id + DEK-wrapped `.smrtledg` vault lifecycle (with v1→v2 verified upgrade)
 /// - Real carry-one-file write-back, conflict detection, and `.smrtlock` lock markers
-/// - Double-entry integer-paise accounting state, profiles, Recycle Bin, period locks & reports
+/// - Double-entry integer-paise accounting state, profiles, branches, templates, recurring khata, collections & reports
 class LedgerController extends ChangeNotifier {
   ThemeMode _themeMode = ThemeMode.light;
   int _autoLockMinutes = 15;
@@ -71,8 +73,13 @@ class LedgerController extends ChangeNotifier {
   BusinessProfile? _profile;
   List<VaultProfile> _profiles = [];
   VaultProfile? _activeProfile;
+  List<BranchRecord> _branches = [];
+  String? _activeBranchId;
+  List<EntryTemplate> _entryTemplates = [];
+  List<RecurringKhataRule> _recurringRules = [];
   List<LedgerAccount> _chartOfAccounts = [];
   List<PartySummary> _parties = [];
+  List<PartySummary> _archivedParties = [];
   List<PaymentAccount> _accounts = [];
   List<LedgerEntry> _recentEntries = [];
   List<LedgerEntry> _recycleBin = [];
@@ -112,14 +119,27 @@ class LedgerController extends ChangeNotifier {
   AccountingMode get accountingMode => profile.accountingMode;
   List<VaultProfile> get profiles => _profiles;
   VaultProfile? get activeProfile => _activeProfile;
+  ProfilePermissions get activePermissions =>
+      _activeProfile?.permissions ??
+      ProfilePermissions.defaultsForRole(ProfileRole.owner);
+  List<BranchRecord> get branches => _branches;
+  String? get activeBranchId => _activeBranchId;
+  List<EntryTemplate> get entryTemplates => _entryTemplates;
+  List<RecurringKhataRule> get recurringRules => _recurringRules;
   List<LedgerAccount> get chartOfAccounts => _chartOfAccounts;
   List<PartySummary> get parties => _parties;
+  List<PartySummary> get archivedParties => _archivedParties;
   List<PaymentAccount> get accounts => _accounts;
   List<LedgerEntry> get recentEntries => _recentEntries;
   List<LedgerEntry> get recycleBin => _recycleBin;
   List<FinancialYearRecord> get financialYears => _financialYears;
   DashboardStats? get dashboardStats => _dashboardStats;
   Map<String, int> get vaultCounts => _vaultCounts;
+
+  void setActiveBranch(String? branchId) {
+    _activeBranchId = branchId;
+    _reloadSnapshots();
+  }
 
   Future<void> initialize() async {
     final prefs = await SharedPreferences.getInstance();
@@ -737,8 +757,13 @@ class LedgerController extends ChangeNotifier {
     _profile = null;
     _profiles = [];
     _activeProfile = null;
+    _branches = [];
+    _activeBranchId = null;
+    _entryTemplates = [];
+    _recurringRules = [];
     _chartOfAccounts = [];
     _parties = [];
+    _archivedParties = [];
     _accounts = [];
     _recentEntries = [];
     _recycleBin = [];
@@ -818,10 +843,22 @@ class LedgerController extends ChangeNotifier {
     _profiles = db.getProfiles();
     _activeProfile = _profiles.where((p) => p.id == db.activeProfileId).firstOrNull ??
         _profiles.firstOrNull;
+    _branches = db.getBranches();
+    _entryTemplates = db.getEntryTemplates();
+    _recurringRules = db.getRecurringKhataRules();
     _chartOfAccounts = db.getChartOfAccounts();
-    _parties = db.getPartySummaries();
+    final allParties = db.getPartySummaries(includeArchived: true);
+    final restrictedPartyIds = activePermissions.restrictedPartyIds;
+    bool allowedParty(PartySummary s) =>
+        restrictedPartyIds.isEmpty || restrictedPartyIds.contains(s.party.id);
+    _parties = allParties
+        .where((s) => !s.party.isArchived && allowedParty(s))
+        .toList();
+    _archivedParties = allParties
+        .where((s) => s.party.isArchived && allowedParty(s))
+        .toList();
     _accounts = db.getPaymentAccounts();
-    _recentEntries = db.getEntries(limit: 40);
+    _recentEntries = db.getEntries(branchId: _activeBranchId, limit: 40);
     _recycleBin = db.getRecycleBinEntries();
     _financialYears = db.getFinancialYears();
     _dashboardStats = db.getDashboardStats();
@@ -998,10 +1035,16 @@ class LedgerController extends ChangeNotifier {
     String areaRoute = '',
     String category = 'General',
     String notes = '',
+    String photoBase64 = '',
     bool doNotRemind = false,
   }) async {
     late String savedId;
     await _commitMutation((db) {
+      db.assertPermission(
+        requireCreate: id == null,
+        requireEdit: id != null,
+        partyId: id,
+      );
       savedId = db.saveParty(
         id: id,
         name: name,
@@ -1028,6 +1071,7 @@ class LedgerController extends ChangeNotifier {
         areaRoute: areaRoute,
         category: category,
         notes: notes,
+        photoBase64: photoBase64,
         doNotRemind: doNotRemind,
       );
     });
@@ -1035,22 +1079,338 @@ class LedgerController extends ChangeNotifier {
   }
 
   Future<void> archiveParty(String partyId, {bool archived = true}) async {
-    await _commitMutation((db) => db.archiveParty(partyId, archived: archived));
+    await _commitMutation((db) {
+      db.assertPermission(requireEdit: true, partyId: partyId);
+      db.archiveParty(partyId, archived: archived);
+    });
   }
 
   Future<void> deleteParty(String partyId) async {
-    await _commitMutation((db) => db.deleteParty(partyId));
+    await _commitMutation((db) {
+      db.assertPermission(requireDelete: true, partyId: partyId);
+      db.deleteParty(partyId);
+    });
   }
 
   Future<void> mergeParties({
     required String sourcePartyId,
     required String targetPartyId,
   }) async {
-    await _commitMutation(
-      (db) => db.mergeParties(
+    await _commitMutation((db) {
+      db.assertPermission(requireEdit: true, partyId: targetPartyId);
+      db.mergeParties(
         sourcePartyId: sourcePartyId,
         targetPartyId: targetPartyId,
-      ),
+      );
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Phase 2: Branches, Attachments, Templates, Recurring, Follow-ups & Khata Tools
+  // ---------------------------------------------------------------------------
+
+  Future<String> saveBranch({
+    String? id,
+    required String name,
+    String code = '',
+    String address = '',
+    String stateCode = '',
+    bool isDefault = false,
+  }) async {
+    late String branchId;
+    await _commitMutation((db) {
+      branchId = db.saveBranch(
+        id: id,
+        name: name,
+        code: code,
+        address: address,
+        stateCode: stateCode,
+        isDefault: isDefault,
+      );
+    });
+    return branchId;
+  }
+
+  Future<void> archiveBranch(String branchId, {bool archived = true}) async {
+    await _commitMutation((db) => db.archiveBranch(branchId, archived: archived));
+  }
+
+  Future<String> addEntryAttachment({
+    required String voucherId,
+    required String fileName,
+    required String mimeType,
+    required String attachmentType,
+    required String dataBase64,
+    required int sizeBytes,
+  }) async {
+    late String attId;
+    await _commitMutation((db) {
+      db.assertPermission(requireCreate: true);
+      attId = db.addEntryAttachment(
+        voucherId: voucherId,
+        fileName: fileName,
+        mimeType: mimeType,
+        attachmentType: attachmentType,
+        dataBase64: dataBase64,
+        sizeBytes: sizeBytes,
+      );
+    });
+    return attId;
+  }
+
+  List<EntryAttachment> getAttachmentsForVoucher(String voucherId) =>
+      _ledgerDb?.getAttachmentsForVoucher(voucherId) ?? const [];
+
+  Future<void> deleteEntryAttachment(String attachmentId) async {
+    await _commitMutation((db) {
+      db.assertPermission(requireDelete: true);
+      db.deleteEntryAttachment(attachmentId);
+    });
+  }
+
+  Future<String> saveEntryTemplate({
+    String? id,
+    required String name,
+    required VoucherType voucherType,
+    required Money amount,
+    PaymentMode paymentMode = PaymentMode.cash,
+    String category = 'General',
+    String narration = '',
+    QtyMilli? quantity,
+    Money? unitRate,
+    String unit = 'PCS',
+  }) async {
+    late String tid;
+    await _commitMutation((db) {
+      tid = db.saveEntryTemplate(
+        id: id,
+        name: name,
+        voucherType: voucherType,
+        amount: amount,
+        paymentMode: paymentMode,
+        category: category,
+        narration: narration,
+        quantity: quantity,
+        unitRate: unitRate,
+        unit: unit,
+      );
+    });
+    return tid;
+  }
+
+  Future<void> deleteEntryTemplate(String id) async {
+    await _commitMutation((db) => db.deleteEntryTemplate(id));
+  }
+
+  Future<String> saveRecurringKhataRule({
+    String? id,
+    required String title,
+    String? partyId,
+    required VoucherType voucherType,
+    required Money amount,
+    QtyMilli? quantity,
+    Money? unitRate,
+    String unit = 'PCS',
+    String frequency = 'daily',
+    required DateTime nextRunDate,
+    String narration = '',
+    bool isActive = true,
+  }) async {
+    late String rid;
+    await _commitMutation((db) {
+      db.assertPermission(requireCreate: true, partyId: partyId);
+      rid = db.saveRecurringKhataRule(
+        id: id,
+        title: title,
+        partyId: partyId,
+        voucherType: voucherType,
+        amount: amount,
+        quantity: quantity,
+        unitRate: unitRate,
+        unit: unit,
+        frequency: frequency,
+        nextRunDate: nextRunDate,
+        narration: narration,
+        isActive: isActive,
+      );
+    });
+    return rid;
+  }
+
+  Future<void> toggleRecurringKhataRule(String id, bool isActive) async {
+    await _commitMutation((db) => db.toggleRecurringKhataRule(id, isActive));
+  }
+
+  Future<void> deleteRecurringKhataRule(String id) async {
+    await _commitMutation((db) => db.deleteRecurringKhataRule(id));
+  }
+
+  Future<int> postDueRecurringKhataRules() async {
+    var count = 0;
+    await _commitMutation((db) {
+      db.assertPermission(requireCreate: true);
+      count = db.postDueRecurringKhataRules().length;
+    });
+    return count;
+  }
+
+  Future<String> addSplitPaymentEntry({
+    required VoucherType voucherType,
+    required String partyId,
+    required List<SplitPaymentPart> parts,
+    DateTime? entryDate,
+    DateTime? dueDate,
+    String? branchId,
+    String category = 'Split Settlement',
+    String narration = '',
+    String? idempotencyKey,
+  }) async {
+    late String vid;
+    await _commitMutation((db) {
+      vid = db.addSplitPaymentEntry(
+        voucherType: voucherType,
+        partyId: partyId,
+        parts: parts,
+        entryDate: entryDate,
+        dueDate: dueDate,
+        branchId: branchId ?? _activeBranchId,
+        category: category,
+        narration: narration,
+        idempotencyKey: idempotencyKey,
+      );
+    });
+    return vid;
+  }
+
+  InterestCalculationResult calculateOverdueInterest({
+    required Money principal,
+    required int overdueDays,
+    required RateBps annualRateBps,
+    int graceDays = 0,
+    bool isCompoundMonthly = false,
+  }) {
+    final db = _ledgerDb;
+    if (db == null) {
+      return InterestCalculationResult(
+        principal: principal,
+        overdueDays: overdueDays,
+        chargeableDays: 0,
+        annualRateBps: annualRateBps,
+        isCompoundMonthly: isCompoundMonthly,
+        interestAmount: Money.zero,
+      );
+    }
+    return db.calculateOverdueInterest(
+      principal: principal,
+      overdueDays: overdueDays,
+      annualRateBps: annualRateBps,
+      graceDays: graceDays,
+      isCompoundMonthly: isCompoundMonthly,
+    );
+  }
+
+  Future<String> postOverdueInterestEntry({
+    required String partyId,
+    required InterestCalculationResult calculation,
+    DateTime? entryDate,
+    String narration = '',
+  }) async {
+    late String vid;
+    await _commitMutation((db) {
+      db.assertPermission(
+        requireCreate: true,
+        partyId: partyId,
+        voucherType: VoucherType.interest,
+      );
+      vid = db.postOverdueInterestEntry(
+        partyId: partyId,
+        calculation: calculation,
+        entryDate: entryDate,
+        narration: narration,
+      );
+    });
+    return vid;
+  }
+
+  Future<String> postBadDebtWriteOff({
+    required String partyId,
+    required Money amount,
+    DateTime? entryDate,
+    String reason = 'Bad debt written off',
+  }) async {
+    late String vid;
+    await _commitMutation((db) {
+      db.assertPermission(
+        requireCreate: true,
+        partyId: partyId,
+        voucherType: VoucherType.badDebt,
+      );
+      vid = db.postBadDebtWriteOff(
+        partyId: partyId,
+        amount: amount,
+        entryDate: entryDate,
+        reason: reason,
+      );
+    });
+    return vid;
+  }
+
+  Future<String> addPartyFollowup({
+    required String partyId,
+    required String logType,
+    required String note,
+    Money promiseAmount = Money.zero,
+    DateTime? followUpDate,
+  }) async {
+    late String fid;
+    await _commitMutation((db) {
+      db.assertPermission(requireCreate: true, partyId: partyId);
+      fid = db.addPartyFollowup(
+        partyId: partyId,
+        logType: logType,
+        note: note,
+        promiseAmount: promiseAmount,
+        followUpDate: followUpDate,
+      );
+    });
+    return fid;
+  }
+
+  List<PartyFollowup> getPartyFollowups(String partyId) =>
+      _ledgerDb?.getPartyFollowups(partyId) ?? const [];
+
+  List<CollectTodayItem> getCollectTodayList({String? routeFilter}) =>
+      _ledgerDb?.getCollectTodayList(routeFilter: routeFilter) ?? const [];
+
+  PartyPaymentScore getPartyPaymentScore(String partyId) =>
+      _ledgerDb?.getPartyPaymentScore(partyId) ??
+      const PartyPaymentScore(
+        onTimePercent: 100,
+        avgDelayDays: 0,
+        evaluatedBills: 0,
+      );
+
+  Future<int> importPartiesFromVcfString(
+    String vcfContent, {
+    PartyType defaultType = PartyType.customer,
+  }) async {
+    final parsed = VcfContactParser.parse(vcfContent);
+    if (parsed.isEmpty) return 0;
+    var count = 0;
+    await _commitMutation((db) {
+      count = db.importPartiesFromContacts(parsed, defaultType: defaultType);
+    });
+    return count;
+  }
+
+  Future<Uint8List> buildPartyStatementPdfBytes(String partyId) async {
+    final summary = getPartySummary(partyId);
+    if (summary == null) throw StateError('Party not found');
+    final rows = getPartyLedgerRows(partyId);
+    return PdfExportService.generatePartyStatementPdf(
+      business: profile,
+      partySummary: summary,
+      rows: rows,
     );
   }
 
@@ -1066,6 +1426,10 @@ class LedgerController extends ChangeNotifier {
     String? partyId,
     String? accountId,
     String? toAccountId,
+    String? branchId,
+    QtyMilli? quantity,
+    String unit = '',
+    Money? unitRate,
     bool? isDebitOverride,
     RateBps gstRate = RateBps.zero,
     bool gstApplied = false,
@@ -1076,10 +1440,17 @@ class LedgerController extends ChangeNotifier {
     String category = 'General',
     String narration = '',
     String? idempotencyKey,
+    bool bypassCreditLimitBlock = false,
     List<({String accountId, String? partyId, Money debit, Money credit, String narration})>? customJournalLines,
   }) async {
     late String entryId;
     await _commitMutation((db) {
+      db.assertPermission(
+        requireCreate: true,
+        partyId: partyId,
+        branchId: branchId ?? _activeBranchId,
+        voucherType: voucherType,
+      );
       entryId = db.addLedgerEntry(
         voucherType: voucherType,
         amount: amount,
@@ -1088,6 +1459,10 @@ class LedgerController extends ChangeNotifier {
         partyId: partyId,
         accountId: accountId,
         toAccountId: toAccountId,
+        branchId: branchId ?? _activeBranchId,
+        quantity: quantity,
+        unit: unit,
+        unitRate: unitRate,
         isDebitOverride: isDebitOverride,
         gstRate: gstRate,
         gstApplied: gstApplied,
@@ -1098,6 +1473,7 @@ class LedgerController extends ChangeNotifier {
         category: category,
         narration: narration,
         idempotencyKey: idempotencyKey,
+        bypassCreditLimitBlock: bypassCreditLimitBlock,
         customJournalLines: customJournalLines,
       );
     });
@@ -1117,6 +1493,7 @@ class LedgerController extends ChangeNotifier {
     String reason = 'Edited entry',
   }) async {
     await _commitMutation((db) {
+      db.assertPermission(requireEdit: true);
       db.updateLedgerEntry(
         id: id,
         amount: amount,
@@ -1133,7 +1510,10 @@ class LedgerController extends ChangeNotifier {
   }
 
   Future<void> deleteLedgerEntry(String id, {String reason = 'Moved to Recycle Bin'}) async {
-    await _commitMutation((db) => db.deleteLedgerEntry(id, reason: reason));
+    await _commitMutation((db) {
+      db.assertPermission(requireDelete: true);
+      db.deleteLedgerEntry(id, reason: reason);
+    });
   }
 
   Future<void> restoreLedgerEntry(String id) async {

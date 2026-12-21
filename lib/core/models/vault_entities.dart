@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import '../constants/accounting_constants.dart';
+import 'money.dart';
+import 'party.dart';
 
 /// Granular permissions for local shared-device PIN profiles (§3.2 & §4 Phase 2).
 class ProfilePermissions {
@@ -14,6 +16,7 @@ class ProfilePermissions {
   final bool canManageSettings;
   final bool canApproveExpenses;
   final bool canUnlockPeriods;
+  final List<String> restrictedPartyIds;
   final List<String> restrictedBranchIds;
   final List<String> restrictedVoucherTypes;
 
@@ -28,6 +31,7 @@ class ProfilePermissions {
     this.canManageSettings = false,
     this.canApproveExpenses = false,
     this.canUnlockPeriods = false,
+    this.restrictedPartyIds = const [],
     this.restrictedBranchIds = const [],
     this.restrictedVoucherTypes = const [],
   });
@@ -115,6 +119,7 @@ class ProfilePermissions {
         'canManageSettings': canManageSettings,
         'canApproveExpenses': canApproveExpenses,
         'canUnlockPeriods': canUnlockPeriods,
+        'restrictedPartyIds': restrictedPartyIds,
         'restrictedBranchIds': restrictedBranchIds,
         'restrictedVoucherTypes': restrictedVoucherTypes,
       };
@@ -131,6 +136,8 @@ class ProfilePermissions {
       canManageSettings: (m['canManageSettings'] as bool?) ?? false,
       canApproveExpenses: (m['canApproveExpenses'] as bool?) ?? false,
       canUnlockPeriods: (m['canUnlockPeriods'] as bool?) ?? false,
+      restrictedPartyIds:
+          (m['restrictedPartyIds'] as List?)?.cast<String>() ?? const [],
       restrictedBranchIds:
           (m['restrictedBranchIds'] as List?)?.cast<String>() ?? const [],
       restrictedVoucherTypes:
@@ -168,7 +175,7 @@ class VaultProfile {
     if (permRaw != null && permRaw.isNotEmpty) {
       try {
         final map = jsonDecode(permRaw);
-        if (map is Map<String, dynamic>) {
+        if (map is Map<String, dynamic> && map.isNotEmpty) {
           perms = ProfilePermissions.fromJson(map);
         }
       } catch (_) {}
@@ -255,10 +262,309 @@ class FinancialYearRecord {
       endDate: DateTime.tryParse((row['end_date'] as String?) ?? '') ??
           DateTime.now(),
       isClosed: ((row['is_closed'] as num?)?.toInt() ?? 0) == 1,
-      closedAt: row['closed_at'] != null && (row['closed_at'] as String).isNotEmpty
-          ? DateTime.tryParse(row['closed_at'] as String)
-          : null,
+      closedAt:
+          row['closed_at'] != null && (row['closed_at'] as String).isNotEmpty
+              ? DateTime.tryParse(row['closed_at'] as String)
+              : null,
       closedByProfileId: row['closed_by_profile_id'] as String?,
     );
   }
+}
+
+/// Optional business branch / location inside a single `.smrtledg` vault (§4 Phase 2).
+class BranchRecord {
+  final String id;
+  final String name;
+  final String code;
+  final String address;
+  final String stateCode;
+  final bool isDefault;
+  final bool isArchived;
+  final DateTime createdAt;
+
+  const BranchRecord({
+    required this.id,
+    required this.name,
+    this.code = '',
+    this.address = '',
+    this.stateCode = '',
+    this.isDefault = false,
+    this.isArchived = false,
+    required this.createdAt,
+  });
+
+  factory BranchRecord.fromRow(Map<String, Object?> row) {
+    return BranchRecord(
+      id: row['id'] as String,
+      name: row['name'] as String,
+      code: (row['code'] as String?) ?? '',
+      address: (row['address'] as String?) ?? '',
+      stateCode: (row['state_code'] as String?) ?? '',
+      isDefault: ((row['is_default'] as num?)?.toInt() ?? 0) == 1,
+      isArchived: ((row['is_archived'] as num?)?.toInt() ?? 0) == 1,
+      createdAt: DateTime.tryParse((row['created_at'] as String?) ?? '') ??
+          DateTime.now(),
+    );
+  }
+}
+
+/// Encrypted-at-rest attachment (bill photo, voice note, receipt PDF) stored inside SQLite.
+class EntryAttachment {
+  final String id;
+  final String voucherId;
+  final String fileName;
+  final String mimeType;
+  final String attachmentType; // 'photo', 'voice', 'document'
+  final String dataBase64;
+  final int sizeBytes;
+  final DateTime createdAt;
+
+  const EntryAttachment({
+    required this.id,
+    required this.voucherId,
+    required this.fileName,
+    required this.mimeType,
+    required this.attachmentType,
+    required this.dataBase64,
+    required this.sizeBytes,
+    required this.createdAt,
+  });
+
+  factory EntryAttachment.fromRow(Map<String, Object?> row) {
+    return EntryAttachment(
+      id: row['id'] as String,
+      voucherId: row['voucher_id'] as String,
+      fileName: (row['file_name'] as String?) ?? 'attachment',
+      mimeType: (row['mime_type'] as String?) ?? 'application/octet-stream',
+      attachmentType: (row['attachment_type'] as String?) ?? 'photo',
+      dataBase64: (row['data_base64'] as String?) ?? '',
+      sizeBytes: ((row['size_bytes'] as num?) ?? 0).toInt(),
+      createdAt: DateTime.tryParse((row['created_at'] as String?) ?? '') ??
+          DateTime.now(),
+    );
+  }
+}
+
+/// Reusable Khata entry template for frequent amounts/items (§4 Phase 2).
+class EntryTemplate {
+  final String id;
+  final String name;
+  final VoucherType voucherType;
+  final Money amount;
+  final PaymentMode paymentMode;
+  final String category;
+  final String narration;
+  final QtyMilli? quantity;
+  final Money? unitRate;
+  final String unit;
+  final DateTime createdAt;
+
+  const EntryTemplate({
+    required this.id,
+    required this.name,
+    required this.voucherType,
+    required this.amount,
+    this.paymentMode = PaymentMode.cash,
+    this.category = 'General',
+    this.narration = '',
+    this.quantity,
+    this.unitRate,
+    this.unit = 'PCS',
+    required this.createdAt,
+  });
+
+  factory EntryTemplate.fromRow(Map<String, Object?> row) {
+    final qty = (row['qty_milli'] as num?)?.toInt();
+    final rate = (row['rate_paise'] as num?)?.toInt();
+    return EntryTemplate(
+      id: row['id'] as String,
+      name: row['name'] as String,
+      voucherType: VoucherType.fromValue(row['voucher_type'] as String?),
+      amount: Money.paise(((row['amount_paise'] as num?) ?? 0).toInt()),
+      paymentMode: PaymentMode.fromValue(row['payment_mode'] as String?),
+      category: (row['category'] as String?) ?? 'General',
+      narration: (row['narration'] as String?) ?? '',
+      quantity: qty != null && qty > 0 ? QtyMilli(qty) : null,
+      unitRate: rate != null && rate > 0 ? Money.paise(rate) : null,
+      unit: (row['unit'] as String?) ?? 'PCS',
+      createdAt: DateTime.tryParse((row['created_at'] as String?) ?? '') ??
+          DateTime.now(),
+    );
+  }
+}
+
+/// Recurring Khata schedule (e.g. daily milk supply, monthly maintenance) (§4 Phase 2).
+class RecurringKhataRule {
+  final String id;
+  final String title;
+  final String? partyId;
+  final String? partyName;
+  final VoucherType voucherType;
+  final Money amount;
+  final QtyMilli? quantity;
+  final Money? unitRate;
+  final String unit;
+  final String frequency; // 'daily', 'weekly', 'monthly'
+  final DateTime nextRunDate;
+  final String narration;
+  final bool isActive;
+  final DateTime createdAt;
+
+  const RecurringKhataRule({
+    required this.id,
+    required this.title,
+    this.partyId,
+    this.partyName,
+    required this.voucherType,
+    required this.amount,
+    this.quantity,
+    this.unitRate,
+    this.unit = 'PCS',
+    required this.frequency,
+    required this.nextRunDate,
+    this.narration = '',
+    this.isActive = true,
+    required this.createdAt,
+  });
+
+  bool get isDueNow {
+    final now = DateTime.now();
+    final todayEnd = DateTime(now.year, now.month, now.day, 23, 59, 59);
+    return isActive && !nextRunDate.isAfter(todayEnd);
+  }
+
+  factory RecurringKhataRule.fromRow(Map<String, Object?> row) {
+    final qty = (row['qty_milli'] as num?)?.toInt();
+    final rate = (row['rate_paise'] as num?)?.toInt();
+    return RecurringKhataRule(
+      id: row['id'] as String,
+      title: row['title'] as String,
+      partyId: row['party_id'] as String?,
+      partyName: row['party_name'] as String?,
+      voucherType: VoucherType.fromValue(row['voucher_type'] as String?),
+      amount: Money.paise(((row['amount_paise'] as num?) ?? 0).toInt()),
+      quantity: qty != null && qty > 0 ? QtyMilli(qty) : null,
+      unitRate: rate != null && rate > 0 ? Money.paise(rate) : null,
+      unit: (row['unit'] as String?) ?? 'PCS',
+      frequency: (row['frequency'] as String?) ?? 'monthly',
+      nextRunDate: DateTime.tryParse((row['next_run_date'] as String?) ?? '') ??
+          DateTime.now(),
+      narration: (row['narration'] as String?) ?? '',
+      isActive: ((row['is_active'] as num?)?.toInt() ?? 1) == 1,
+      createdAt: DateTime.tryParse((row['created_at'] as String?) ?? '') ??
+          DateTime.now(),
+    );
+  }
+}
+
+/// Collection call/visit log & Promise-to-Pay record for a party (§4 Phase 2).
+class PartyFollowup {
+  final String id;
+  final String partyId;
+  final String logType; // 'call', 'visit', 'whatsapp', 'promise'
+  final String note;
+  final Money promiseAmount;
+  final DateTime? followUpDate;
+  final String createdByProfile;
+  final DateTime createdAt;
+
+  const PartyFollowup({
+    required this.id,
+    required this.partyId,
+    required this.logType,
+    required this.note,
+    this.promiseAmount = Money.zero,
+    this.followUpDate,
+    this.createdByProfile = 'Owner',
+    required this.createdAt,
+  });
+
+  factory PartyFollowup.fromRow(Map<String, Object?> row) {
+    return PartyFollowup(
+      id: row['id'] as String,
+      partyId: row['party_id'] as String,
+      logType: (row['log_type'] as String?) ?? 'call',
+      note: (row['note'] as String?) ?? '',
+      promiseAmount:
+          Money.paise(((row['promise_amount_paise'] as num?) ?? 0).toInt()),
+      followUpDate: row['follow_up_date'] != null &&
+              (row['follow_up_date'] as String).isNotEmpty
+          ? DateTime.tryParse(row['follow_up_date'] as String)
+          : null,
+      createdByProfile: (row['created_by_profile'] as String?) ?? 'Owner',
+      createdAt: DateTime.tryParse((row['created_at'] as String?) ?? '') ??
+          DateTime.now(),
+    );
+  }
+}
+
+/// Derived payment reliability score for a party (§4 Phase 2).
+class PartyPaymentScore {
+  final int onTimePercent; // 0..100
+  final int avgDelayDays; // >= 0
+  final int evaluatedBills;
+
+  const PartyPaymentScore({
+    required this.onTimePercent,
+    required this.avgDelayDays,
+    required this.evaluatedBills,
+  });
+
+  String get ratingLabel {
+    if (evaluatedBills == 0) return 'New Party';
+    if (onTimePercent >= 85 && avgDelayDays <= 3) return 'Excellent';
+    if (onTimePercent >= 65 && avgDelayDays <= 10) return 'Good';
+    if (onTimePercent >= 40) return 'Moderate';
+    return 'Slow Payer';
+  }
+}
+
+/// Row in the offline "Collect Today" route-grouped collections list (§4 Phase 2).
+class CollectTodayItem {
+  final PartySummary summary;
+  final int overdueDays;
+  final PartyFollowup? latestFollowup;
+
+  const CollectTodayItem({
+    required this.summary,
+    required this.overdueDays,
+    this.latestFollowup,
+  });
+
+  String get routeGroup =>
+      summary.party.areaRoute.trim().isEmpty ? 'General Route' : summary.party.areaRoute.trim();
+}
+
+/// One payment leg in a split payment voucher (e.g. ₹400 Cash + ₹600 UPI).
+class SplitPaymentPart {
+  final PaymentMode mode;
+  final String accountId;
+  final Money amount;
+  final String referenceNo;
+
+  const SplitPaymentPart({
+    required this.mode,
+    required this.accountId,
+    required this.amount,
+    this.referenceNo = '',
+  });
+}
+
+/// Output of explicit overdue interest calculation (simple or compound) in integer paise.
+class InterestCalculationResult {
+  final Money principal;
+  final int overdueDays;
+  final int chargeableDays;
+  final RateBps annualRateBps;
+  final bool isCompoundMonthly;
+  final Money interestAmount;
+
+  const InterestCalculationResult({
+    required this.principal,
+    required this.overdueDays,
+    required this.chargeableDays,
+    required this.annualRateBps,
+    required this.isCompoundMonthly,
+    required this.interestAmount,
+  });
 }

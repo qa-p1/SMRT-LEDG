@@ -29,6 +29,7 @@ class Party {
   final String areaRoute;
   final String category;
   final String notes;
+  final String photoBase64;
   final bool doNotRemind;
   final bool isArchived;
   final DateTime createdAt;
@@ -60,6 +61,7 @@ class Party {
     this.areaRoute = '',
     this.category = 'General',
     this.notes = '',
+    this.photoBase64 = '',
     this.doNotRemind = false,
     this.isArchived = false,
     required this.createdAt,
@@ -114,6 +116,7 @@ class Party {
       areaRoute: (row['area_route'] as String?) ?? '',
       category: (row['category'] as String?) ?? 'General',
       notes: (row['notes'] as String?) ?? '',
+      photoBase64: (row['photo_base64'] as String?) ?? '',
       doNotRemind: ((row['do_not_remind'] as num?)?.toInt() ?? 0) == 1,
       isArchived: ((row['is_archived'] as num?)?.toInt() ?? 0) == 1,
       createdAt: DateTime.tryParse((row['created_at'] as String?) ?? '') ??

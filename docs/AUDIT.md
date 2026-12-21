@@ -1,24 +1,24 @@
 # SMRT Ledger — Codebase Audit (Build Spec v0.2 Progress)
 
-**Audit Updated:** 2026-12-21 (After Phase 1 — Foundations)  
+**Audit Updated:** 2026-12-21 (Phase 1 Done + Phase 2 Backend/Controller WIP Committed — see `docs/HANDOFF.md`)  
 **Baseline Commit:** `f04de5b` (`v0.1.0+1`)  
-**Legend:** `DONE` = fully meets Build Spec v0.2 | `PARTIAL` = exists but incomplete vs v0.2 | `MISSING` = not yet implemented | `DEFERRED` = intentionally deferred with reason
+**Legend:** `DONE` = fully meets Build Spec v0.2 | `PARTIAL` = backend/partial UI implemented | `MISSING` = not yet implemented | `DEFERRED` = intentionally deferred with reason
 
 ---
 
-## Summary Counts (Post-Phase 1)
+## Summary Counts (Post-Phase 1 + Phase 2 Backend WIP)
 
 | Section | Total Items | DONE | PARTIAL | MISSING |
 | --- | ---: | ---: | ---: | ---: |
 | **§3 Phase 1 — Foundations** | 9 | 9 | 0 | 0 |
-| **§4 Phase 2 — Core Khata, Parties, Collections** | 37 | 7 | 13 | 17 |
+| **§4 Phase 2 — Core Khata, Parties, Collections** | 37 | 8 | 27 | 2 |
 | **§4 Phase 3 — Billing, Payments & GST** | 25 | 4 | 9 | 12 |
 | **§4 Phase 4 — Items & Inventory + POS** | 15 | 0 | 0 | 15 |
 | **§4 Phase 5 — Accounting, Banking, Expenses, Reports** | 25 | 2 | 10 | 13 |
 | **§4 Phase 6 — Data Safety, Import/Export, Security** | 10 | 4 | 2 | 4 |
 | **§4 Phase 7 — Platform Polish, UX, Localization** | 12 | 1 | 4 | 7 |
-| **§5 Edge-Case Test Matrix** | 16 | 7 | 1 | 8 |
-| **TOTAL** | **149** | **34** | **39** | **76** |
+| **§5 Edge-Case Test Matrix** | 16 | 7 | 2 | 7 |
+| **TOTAL** | **149** | **35** | **54** | **60** |
 
 ---
 
@@ -43,59 +43,59 @@
 ### Onboarding / Vault
 | Spec Item | Status | File(s) |
 | --- | --- | --- |
-| New Vault wizard (business, owner, phone, address, state, GSTIN→state/PAN, PAN, Udyam, logo, signature, UPI, bank details, FY start, GST on/off, business type) | `PARTIAL` | `lib/ui/sheets/vault_security_sheets.dart` |
-| Open vault, device-local recent files, forget-from-recents, reveal file location | `PARTIAL` | `lib/ui/screens/vault_gate_screen.dart`, `lib/core/storage/vault_file_store*.dart` |
+| New Vault wizard (business, owner, phone, address, state, GSTIN→state/PAN, PAN, Udyam, logo, signature, UPI, bank details, FY start, GST on/off, business type) | `PARTIAL` | `lib/ui/sheets/vault_security_sheets.dart` (missing logo/signature picker UI) |
+| Open vault, device-local recent files, forget-from-recents, reveal file location | `DONE` | `lib/ui/screens/vault_gate_screen.dart`, `lib/core/storage/vault_file_store*.dart` |
 | Sample/demo vault clearly labelled and deletable | `DONE` | `lib/core/database/sample_vault_seeder.dart`, `lib/ui/screens/vault_gate_screen.dart` |
-| Import parties from phone contacts (mobile) | `MISSING` | — |
-| One file = one business, quick switcher across recent files | `PARTIAL` | `lib/ui/screens/vault_gate_screen.dart`, `lib/ui/screens/vault_settings_screen.dart` |
-| Optional branches/locations inside a file | `MISSING` | — |
+| Import parties from phone contacts (mobile / universal `.vcf`) | `PARTIAL` | `lib/core/services/vcf_contact_parser.dart`, `lib/core/database/phase2_khata_ops.dart` (backend done; needs UI trigger) |
+| One file = one business, quick switcher across recent files | `PARTIAL` | `lib/ui/screens/vault_gate_screen.dart` (needs in-app quick switcher sheet) |
+| Optional branches/locations inside a file | `PARTIAL` | `lib/core/database/schema.dart`, `phase2_khata_ops.dart`, `ledger_controller.dart` (backend done; needs UI sheet) |
 
 ### Profiles & Permissions (PIN)
 | Spec Item | Status | File(s) |
 | --- | --- | --- |
-| Owner profile created with file + staff profiles with PIN | `MISSING` | — |
-| Roles: Owner, Partner, Accountant, Staff, Read-only, Custom | `MISSING` | — |
-| Granular permissions (view/create/edit/delete, balances, profit, export, settings, party/branch/voucher scope) | `MISSING` | — |
-| Every action stamped with active profile in audit log | `MISSING` | — |
-| Explicit UI notice: profiles govern shared-device workflow, file password still grants access | `MISSING` | — |
+| Owner profile created with file + staff profiles with PIN | `PARTIAL` | `lib/core/database/ledger_database.dart` (backend done; needs Manager UI) |
+| Roles: Owner, Partner, Accountant, Staff, Read-only, Custom | `PARTIAL` | `lib/core/constants/accounting_constants.dart`, `lib/core/models/vault_entities.dart` (backend done; needs UI) |
+| Granular permissions (view/create/edit/delete, balances, profit, export, settings, party/branch/voucher scope) | `PARTIAL` | `lib/core/database/phase2_khata_ops.dart`, `ledger_controller.dart` (enforcement wired; needs UI) |
+| Every action stamped with active profile in audit log | `DONE` | `lib/core/database/ledger_database.dart`, `lib/ui/screens/vault_settings_screen.dart` |
+| Explicit UI notice: profiles govern shared-device workflow, file password still grants access | `MISSING` | To be added in `ProfilesManagerSheet` |
 
 ### Parties
 | Spec Item | Status | File(s) |
 | --- | --- | --- |
 | Customer / Supplier / Both (netting between both sides) | `DONE` | `lib/core/models/party.dart`, `lib/core/database/ledger_database.dart` |
-| Name, multiple phones, email, billing + shipping address, GSTIN, PAN, photo, notes | `PARTIAL` | `lib/core/models/party.dart`, `lib/ui/sheets/party_form_sheet.dart` (single phone, single address, no photo) |
-| Groups, tags, area/route, category | `PARTIAL` | `lib/core/models/party.dart` (`category` only) |
-| Opening balance (receivable/payable) with as-of date | `PARTIAL` | `lib/core/models/party.dart` (no as-of date) |
-| Credit limit (warn or block, configurable) & default payment terms | `PARTIAL` | `lib/core/models/party.dart` (warn only, no configurable block) |
-| Party-level discount / price list | `MISSING` | — |
-| Merge duplicate parties (moves all history, audit-logged) | `MISSING` | — |
-| Archive (never hard delete when history exists) | `MISSING` | `lib/core/database/ledger_database.dart` (currently hard-deletes) |
-| Payment behaviour score (on-time %, average delay) | `MISSING` | — |
+| Name, multiple phones, email, billing + shipping address, GSTIN, PAN, photo, notes | `PARTIAL` | `lib/core/models/party.dart`, `ledger_database.dart` (schema/model done; expose secondary phones/shipping/photo in `PartyFormSheet`) |
+| Groups, tags, area/route, category | `PARTIAL` | `lib/core/models/party.dart`, `lib/ui/sheets/party_form_sheet.dart` (expose `partyGroup`) |
+| Opening balance (receivable/payable) with as-of date | `PARTIAL` | `lib/core/models/party.dart`, `ledger_database.dart` (expose as-of date picker in `PartyFormSheet`) |
+| Credit limit (warn or block, configurable) & default payment terms | `PARTIAL` | `lib/core/database/ledger_database.dart` (enforced in DB; expose warn/block toggle in `PartyFormSheet`) |
+| Party-level discount / price list | `PARTIAL` | `lib/core/models/party.dart` (`discountRate` persisted; expose in `PartyFormSheet`) |
+| Merge duplicate parties (moves all history, audit-logged) | `PARTIAL` | `lib/core/database/ledger_database.dart` (`mergeParties` complete; needs UI sheet & §5 #6 test) |
+| Archive (never hard delete when history exists) | `DONE` | `lib/core/database/ledger_database.dart`, `lib/ui/screens/party_detail_screen.dart` |
+| Payment behaviour score (on-time %, average delay) | `PARTIAL` | `lib/core/database/phase2_khata_ops.dart`, `ledger_controller.dart` (backend done; needs badge on `PartyDetailScreen`) |
 
 ### Khata Ledger
 | Spec Item | Status | File(s) |
 | --- | --- | --- |
-| One-tap You Gave / You Got with amount, date, note, bill photo, voice note | `PARTIAL` | `lib/ui/screens/party_detail_screen.dart`, `lib/ui/sheets/quick_entry_sheet.dart` (no photo/voice attachment) |
-| Chat-style timeline view AND table view with running balance | `PARTIAL` | `lib/ui/screens/party_detail_screen.dart` (card list only) |
-| Back-dated entries (blocked inside locked periods) | `PARTIAL` | `lib/ui/sheets/quick_entry_sheet.dart` (no locked-period block yet) |
-| Due date per entry | `PARTIAL` | `lib/ui/sheets/quick_entry_sheet.dart` (exists; needs reminder integration) |
-| Split payment modes (part cash, part UPI) | `MISSING` | — |
-| Interest on overdue balances (simple/compound, rate, grace days, explicit posted entry) | `MISSING` | — |
-| Bad-debt write-off, settle/close account | `PARTIAL` | `lib/ui/screens/party_detail_screen.dart` (settle exists; no bad-debt write-off) |
-| Recurring khata & quantity-based khata (litres/kg × rate) | `MISSING` | — |
-| Entry templates for frequent amounts | `MISSING` | — |
-| Edit history and recycle bin visible from entry | `MISSING` | — |
+| One-tap You Gave / You Got with amount, date, note, bill photo, voice note | `PARTIAL` | `entry_attachments` table & ops done (`phase2_khata_ops.dart`); wire file/photo/voice picker in `QuickEntrySheet` & preview in `EntryDetailSheet` |
+| Chat-style timeline view AND table view with running balance | `PARTIAL` | `lib/ui/screens/party_detail_screen.dart` (card timeline done; add chat bubble & running table toggle) |
+| Back-dated entries (blocked inside locked periods) | `DONE` | `lib/core/database/ledger_database.dart`, `lib/ui/sheets/quick_entry_sheet.dart` |
+| Due date per entry | `DONE` | `lib/ui/sheets/quick_entry_sheet.dart`, `lib/core/database/ledger_database.dart` |
+| Split payment modes (part cash, part UPI) | `PARTIAL` | `phase2_khata_ops.dart` (`addSplitPaymentEntry` done; wire UI in `QuickEntrySheet`) |
+| Interest on overdue balances (simple/compound, rate, grace days, explicit posted entry) | `PARTIAL` | `phase2_khata_ops.dart` (`calculateOverdueInterest` + `postOverdueInterestEntry` done; needs UI sheet) |
+| Bad-debt write-off, settle/close account | `PARTIAL` | `phase2_khata_ops.dart` (`postBadDebtWriteOff` done; add action on `PartyDetailScreen`) |
+| Recurring khata & quantity-based khata (litres/kg × rate) | `PARTIAL` | `schema.dart`, `phase2_khata_ops.dart`, `ledger_controller.dart` (backend done; needs UI) |
+| Entry templates for frequent amounts | `PARTIAL` | `schema.dart`, `phase2_khata_ops.dart`, `ledger_controller.dart` (backend done; needs UI chips) |
+| Edit history and recycle bin visible from entry | `DONE` | `lib/ui/sheets/entry_detail_sheet.dart`, `lib/ui/screens/vault_settings_screen.dart` |
 
 ### Reminders & Collections (Offline)
 | Spec Item | Status | File(s) |
 | --- | --- | --- |
-| Reminder via WhatsApp / SMS / email share intents (`wa.me`, `sms:`, `mailto:`) | `PARTIAL` | `lib/ui/sheets/vault_security_sheets.dart` (system share & copy only) |
-| Templates in English, Hindi, Hinglish with placeholders (name, balance, due date, UPI link) | `PARTIAL` | `lib/core/services/reminder_service.dart` (English & Hinglish; missing Hindi & UPI deep link) |
-| Attach party statement as PDF/image | `MISSING` | — |
-| UPI deep link + QR in every reminder (`upi://pay?...`) | `MISSING` | — |
-| Local notifications on due dates | `MISSING` | — |
-| "Collect today" list sorted by amount/overdue + area/route grouping | `MISSING` | — |
-| Promise-to-pay with follow-up date, call/visit log per party, "do not remind" flag | `MISSING` | — |
+| Reminder via WhatsApp / SMS / email share intents (`wa.me`, `sms:`, `mailto:`) | `PARTIAL` | `lib/core/services/reminder_service.dart` + `url_launcher` added; wire intent buttons in `PaymentReminderSheet` |
+| Templates in English, Hindi, Hinglish with placeholders (name, balance, due date, UPI link) | `DONE` | `lib/core/services/reminder_service.dart` |
+| Attach party statement as PDF/image | `PARTIAL` | `ledger_controller.dart` (`buildPartyStatementPdfBytes` done; wire in `PaymentReminderSheet`) |
+| UPI deep link + QR in every reminder (`upi://pay?...`) | `PARTIAL` | `lib/ui/widgets/upi_qr_widget.dart` + `reminder_service.dart` done; render inside `PaymentReminderSheet` |
+| Local notifications on due dates | `MISSING` | Needs due-today local alert banner (or OS local notification plugin) |
+| "Collect today" list sorted by amount/overdue + area/route grouping | `PARTIAL` | `phase2_khata_ops.dart` (`getCollectTodayList` done; needs UI sheet) |
+| Promise-to-pay with follow-up date, call/visit log per party, "do not remind" flag | `PARTIAL` | `party_followups` table & ops done (`phase2_khata_ops.dart`); needs UI sheet |
 
 ---
 

@@ -24,7 +24,9 @@ dependencies:
   uuid: ^4.7.0
   intl: ^0.20.3
   lucide_icons_flutter: ^4.0.5
+  qr: ^3.0.2
   typed_data: ^1.4.0
+  url_launcher: ^6.3.3
 
 dev_dependencies:
   flutter_test:

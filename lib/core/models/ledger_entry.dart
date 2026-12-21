@@ -36,6 +36,11 @@ class LedgerEntry {
   final String category;
   final String narration;
   final String? invoiceId;
+  final String? branchId;
+  final QtyMilli? quantity;
+  final String unit;
+  final Money? unitRate;
+  final int attachmentCount;
   final String status; // 'active' or 'cancelled'
   final int version;
   final String? createdByProfileId;
@@ -75,6 +80,11 @@ class LedgerEntry {
     this.category = 'General',
     this.narration = '',
     this.invoiceId,
+    this.branchId,
+    this.quantity,
+    this.unit = '',
+    this.unitRate,
+    this.attachmentCount = 0,
     this.status = 'active',
     this.version = 1,
     this.createdByProfileId,
@@ -91,11 +101,14 @@ class LedgerEntry {
   bool get isDeleted => deletedAt != null;
   bool get isCancelled => status == 'cancelled';
   bool get hasEditHistory => version > 1;
+  bool get hasQuantityDetails => quantity != null && quantity!.milli > 0 && unitRate != null;
 
   factory LedgerEntry.fromRow(Map<String, Object?> row) {
     final amt = Money.paise(((row['amount_paise'] as num?) ?? 0).toInt());
     final dr = Money.paise(((row['debit_paise'] as num?) ?? 0).toInt());
     final cr = Money.paise(((row['credit_paise'] as num?) ?? 0).toInt());
+    final q = (row['qty_milli'] as num?)?.toInt();
+    final r = (row['rate_paise'] as num?)?.toInt();
     return LedgerEntry(
       id: row['id'] as String,
       entrySeq: ((row['entry_seq'] as num?) ?? 0).toInt(),
@@ -129,6 +142,11 @@ class LedgerEntry {
       category: (row['category'] as String?) ?? 'General',
       narration: (row['narration'] as String?) ?? '',
       invoiceId: row['invoice_id'] as String?,
+      branchId: row['branch_id'] as String?,
+      quantity: q != null && q > 0 ? QtyMilli(q) : null,
+      unit: (row['unit'] as String?) ?? '',
+      unitRate: r != null && r > 0 ? Money.paise(r) : null,
+      attachmentCount: ((row['attachment_count'] as num?) ?? 0).toInt(),
       status: (row['status'] as String?) ?? 'active',
       version: ((row['version'] as num?) ?? 1).toInt(),
       createdByProfileId: row['created_by_profile_id'] as String?,

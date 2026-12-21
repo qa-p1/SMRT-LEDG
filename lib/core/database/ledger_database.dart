@@ -212,6 +212,22 @@ class LedgerDatabase {
     }
   }
 
+  /// Public wrappers enabling modular Phase 2–7 database extension files to share
+  /// the exact same atomic transactions, period locks, voucher sequences & balanced posting.
+  T runInTransaction<T>(T Function() action) => _runInTransaction(action);
+  String newUuid() => _uuid.v4();
+  int nextEntrySeq() => _nextEntrySeq();
+  String systemAccountId(String code) => _systemAccountId(code);
+  String nextVoucherNumber(VoucherType type, DateTime date) =>
+      _nextVoucherNumber(type, date);
+  void assertDateNotLocked(DateTime date) => _assertDateNotLocked(date);
+  String partyControlAccountId(String partyId) => _partyControlAccountId(partyId);
+  void postBalancedJournalLines(
+    String voucherId,
+    List<({String accountId, String? partyId, int debitPaise, int creditPaise, String narration})> lines,
+  ) =>
+      _postBalancedJournalLines(voucherId, lines);
+
   int _nextEntrySeq() {
     final rows = db.select("SELECT value FROM vault_meta WHERE key = 'next_entry_seq';");
     final current = rows.isNotEmpty
@@ -959,6 +975,7 @@ class LedgerDatabase {
     String areaRoute = '',
     String category = 'General',
     String notes = '',
+    String photoBase64 = '',
     bool doNotRemind = false,
   }) {
     final now = DateTime.now().toIso8601String();
@@ -976,9 +993,9 @@ class LedgerDatabase {
             billing_address, shipping_address, city, state_code, gstin, pan,
             udyam_no, is_msme, opening_balance_paise, opening_balance_date,
             credit_limit_paise, credit_limit_action, credit_days, discount_bps,
-            party_group, tags, area_route, category, notes, do_not_remind,
-            is_archived, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?);
+            party_group, tags, area_route, category, notes, photo_base64,
+            do_not_remind, is_archived, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?);
           ''',
           [
             newId,
@@ -1006,6 +1023,7 @@ class LedgerDatabase {
             areaRoute.trim(),
             category.trim().isEmpty ? 'General' : category.trim(),
             notes.trim(),
+            photoBase64,
             doNotRemind ? 1 : 0,
             now,
             now,
@@ -1036,7 +1054,7 @@ class LedgerDatabase {
             opening_balance_paise = ?, opening_balance_date = ?,
             credit_limit_paise = ?, credit_limit_action = ?, credit_days = ?,
             discount_bps = ?, party_group = ?, tags = ?, area_route = ?,
-            category = ?, notes = ?, do_not_remind = ?, updated_at = ?
+            category = ?, notes = ?, photo_base64 = ?, do_not_remind = ?, updated_at = ?
           WHERE id = ?;
           ''',
           [
@@ -1064,6 +1082,7 @@ class LedgerDatabase {
             areaRoute.trim(),
             category.trim().isEmpty ? 'General' : category.trim(),
             notes.trim(),
+            photoBase64,
             doNotRemind ? 1 : 0,
             now,
             id,
@@ -1183,6 +1202,8 @@ class LedgerDatabase {
         );
       }
 
+      db.execute('DELETE FROM party_followups WHERE party_id = ?;', [partyId]);
+      db.execute('DELETE FROM recurring_khata WHERE party_id = ?;', [partyId]);
       db.execute('DELETE FROM parties WHERE id = ?;', [partyId]);
       recordAuditEvent(
         eventType: 'PARTY_DELETED',
@@ -1193,7 +1214,8 @@ class LedgerDatabase {
     });
   }
 
-  /// Merges [sourcePartyId] into [targetPartyId], moving all vouchers, invoices, and journal lines (§4 Phase 2).
+  /// Merges [sourcePartyId] into [targetPartyId], moving all vouchers, invoices, journal lines,
+  /// follow-ups, recurring rules, and preserving distinct phone numbers (§4 Phase 2 & §5 #6).
   void mergeParties({
     required String sourcePartyId,
     required String targetPartyId,
@@ -1202,17 +1224,49 @@ class LedgerDatabase {
       throw ArgumentError('Cannot merge a party with itself.');
     }
     _runInTransaction(() {
-      final src = db.select('SELECT name FROM parties WHERE id = ?;', [sourcePartyId]);
-      final tgt = db.select('SELECT name FROM parties WHERE id = ?;', [targetPartyId]);
+      final src = db.select(
+        'SELECT name, phone, secondary_phones FROM parties WHERE id = ?;',
+        [sourcePartyId],
+      );
+      final tgt = db.select(
+        'SELECT name, phone, secondary_phones FROM parties WHERE id = ?;',
+        [targetPartyId],
+      );
       if (src.isEmpty || tgt.isEmpty) {
         throw ArgumentError('Both source and target parties must exist.');
       }
       final srcName = src.first['name'] as String;
       final tgtName = tgt.first['name'] as String;
 
+      final srcPhone = ((src.first['phone'] as String?) ?? '').trim();
+      final tgtPhone = ((tgt.first['phone'] as String?) ?? '').trim();
+      final mergedSecondaries = <String>{
+        ...((tgt.first['secondary_phones'] as String?) ?? '')
+            .split(',')
+            .map((s) => s.trim())
+            .where((s) => s.isNotEmpty),
+        ...((src.first['secondary_phones'] as String?) ?? '')
+            .split(',')
+            .map((s) => s.trim())
+            .where((s) => s.isNotEmpty),
+      };
+      if (srcPhone.isNotEmpty && srcPhone != tgtPhone) {
+        mergedSecondaries.add(srcPhone);
+      }
+      db.execute(
+        'UPDATE parties SET secondary_phones = ?, updated_at = ? WHERE id = ?;',
+        [
+          mergedSecondaries.join(', '),
+          DateTime.now().toIso8601String(),
+          targetPartyId,
+        ],
+      );
+
       db.execute('UPDATE vouchers SET party_id = ? WHERE party_id = ?;', [targetPartyId, sourcePartyId]);
       db.execute('UPDATE invoices SET party_id = ? WHERE party_id = ?;', [targetPartyId, sourcePartyId]);
       db.execute('UPDATE journal_lines SET party_id = ? WHERE party_id = ?;', [targetPartyId, sourcePartyId]);
+      db.execute('UPDATE party_followups SET party_id = ? WHERE party_id = ?;', [targetPartyId, sourcePartyId]);
+      db.execute('UPDATE recurring_khata SET party_id = ? WHERE party_id = ?;', [targetPartyId, sourcePartyId]);
       db.execute('UPDATE parties SET is_archived = 1, updated_at = ? WHERE id = ?;', [
         DateTime.now().toIso8601String(),
         sourcePartyId,
@@ -1238,6 +1292,10 @@ class LedgerDatabase {
     String? partyId,
     String? accountId,
     String? toAccountId,
+    String? branchId,
+    QtyMilli? quantity,
+    String unit = '',
+    Money? unitRate,
     bool? isDebitOverride,
     RateBps gstRate = RateBps.zero,
     bool gstApplied = false,
@@ -1250,6 +1308,7 @@ class LedgerDatabase {
     String? customVoucherNo,
     String? invoiceId,
     String? idempotencyKey,
+    bool bypassCreditLimitBlock = false,
     List<({String accountId, String? partyId, Money debit, Money credit, String narration})>? customJournalLines,
   }) {
     final cleanAmt = amount.abs();
@@ -1271,6 +1330,28 @@ class LedgerDatabase {
     final effectiveDate = entryDate ?? DateTime.now();
     _assertDateNotLocked(effectiveDate);
 
+    final isDebit = isDebitOverride ?? voucherType.defaultIsDebitOnParty;
+
+    // Enforce configurable Party Credit Limit block (§4 Phase 2)
+    if (!bypassCreditLimitBlock &&
+        partyId != null &&
+        partyId.isNotEmpty &&
+        isDebit &&
+        (voucherType == VoucherType.youGave ||
+            voucherType == VoucherType.saleInvoice)) {
+      final pSum = getPartySummary(partyId);
+      if (pSum != null &&
+          pSum.party.creditLimit.isPositive &&
+          pSum.party.creditLimitAction == 'block') {
+        final projected = pSum.netBalance + cleanAmt;
+        if (projected > pSum.party.creditLimit) {
+          throw FinancialIntegrityException(
+            'Credit limit exceeded for "${pSum.party.name}" (projected ${projected.format()} > limit ${pSum.party.creditLimit.format()}).',
+          );
+        }
+      }
+    }
+
     return _runInTransaction(() {
       final profile = getBusinessProfile();
       final now = DateTime.now();
@@ -1286,8 +1367,6 @@ class LedgerDatabase {
           (customVoucherNo != null && customVoucherNo.trim().isNotEmpty)
               ? customVoucherNo.trim()
               : _nextVoucherNumber(voucherType, effectiveDate);
-
-      final isDebit = isDebitOverride ?? voucherType.defaultIsDebitOnParty;
 
       Money taxable = cleanAmt;
       Money cgst = Money.zero;
@@ -1349,17 +1428,19 @@ class LedgerDatabase {
         '''
         INSERT INTO vouchers (
           id, entry_seq, idempotency_key, voucher_no, voucher_type, fy_label,
-          entry_date, due_date, party_id, account_id, to_account_id,
+          entry_date, due_date, party_id, account_id, to_account_id, branch_id,
+          qty_milli, unit, rate_paise,
           debit_paise, credit_paise, amount_paise,
           taxable_paise, cgst_paise, sgst_paise, igst_paise, cess_paise,
           gst_rate_bps, is_interstate, gst_applied,
           payment_mode, reference_no, category, narration, invoice_id,
           status, version, created_by_profile_id, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 1, ?, ?, ?);
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 1, ?, ?, ?);
         ''',
         [
           id, seq, idempotencyKey, voucherNo, voucherType.value, fy,
-          dateIso, dueDate?.toIso8601String(), partyId, resolvedAccountId, toAccountId,
+          dateIso, dueDate?.toIso8601String(), partyId, resolvedAccountId, toAccountId, branchId,
+          quantity?.milli, unit.trim(), unitRate?.paise,
           finalDr, finalCr, gross.paise,
           taxable.paise, cgst.paise, sgst.paise, igst.paise,
           gstApplied ? gstRate.bps : 0, isInterstate ? 1 : 0, gstApplied ? 1 : 0,
@@ -1846,7 +1927,8 @@ class LedgerDatabase {
         a.name AS account_name,
         ta.name AS to_account_name,
         COALESCE(jl.party_dr, 0) AS party_dr,
-        COALESCE(jl.party_cr, 0) AS party_cr
+        COALESCE(jl.party_cr, 0) AS party_cr,
+        (SELECT COUNT(*) FROM entry_attachments ea WHERE ea.voucher_id = v.id) AS attachment_count
       FROM vouchers v
       LEFT JOIN parties p ON p.id = v.party_id
       LEFT JOIN accounts a ON a.id = v.account_id
@@ -1887,6 +1969,7 @@ class LedgerDatabase {
     VoucherType? voucherType,
     String? accountId,
     String? partyId,
+    String? branchId,
     String? searchQuery,
     bool includeDeleted = false,
     bool includeCancelled = false,
@@ -1920,6 +2003,10 @@ class LedgerDatabase {
       clauses.add('v.party_id = ?');
       args.add(partyId);
     }
+    if (branchId != null && branchId.isNotEmpty) {
+      clauses.add('v.branch_id = ?');
+      args.add(branchId);
+    }
     if (searchQuery != null && searchQuery.trim().isNotEmpty) {
       final raw = searchQuery.trim();
       final q = '%${raw.toLowerCase()}%';
@@ -1946,7 +2033,8 @@ class LedgerDatabase {
         v.*,
         p.name AS party_name,
         a.name AS account_name,
-        ta.name AS to_account_name
+        ta.name AS to_account_name,
+        (SELECT COUNT(*) FROM entry_attachments ea WHERE ea.voucher_id = v.id) AS attachment_count
       FROM vouchers v
       LEFT JOIN parties p ON p.id = v.party_id
       LEFT JOIN accounts a ON a.id = v.account_id
