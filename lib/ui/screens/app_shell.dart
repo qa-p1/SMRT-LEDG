@@ -28,7 +28,7 @@ const _kNavItems = [
   _NavItem('Parties', LucideIcons.users),
   _NavItem('Cashbook', LucideIcons.wallet),
   _NavItem('Reports', LucideIcons.chartColumn),
-  _NavItem('Vault', LucideIcons.shieldCheck),
+  _NavItem('Settings', LucideIcons.settings),
 ];
 
 /// Adaptive Cross-Platform Shell with live Save Status chip, Unsaved-to-Original banner,
@@ -170,6 +170,8 @@ class _AppShellState extends State<AppShell> {
           children: [
             NavigationRail(
               backgroundColor: c.surface,
+              indicatorColor: c.brandSoft,
+              selectedIconTheme: IconThemeData(color: c.brand),
               selectedIndex: _tabIndex,
               onDestinationSelected: _switchTab,
               labelType: NavigationRailLabelType.all,
@@ -271,7 +273,7 @@ class _AppShellState extends State<AppShell> {
               icon: Icon(LucideIcons.users, size: 18, color: c.inkSecondary),
             ),
           IconButton(
-            tooltip: 'Lock Vault',
+            tooltip: 'Lock',
             onPressed: () => lockWithCare(context),
             icon: Icon(LucideIcons.lock, size: 18, color: c.inkSecondary),
           ),
@@ -356,7 +358,7 @@ class _AppShellState extends State<AppShell> {
                       ),
                     ),
                     Text(
-                      'Argon2id SQLite v0.2.0',
+                      'Private and offline',
                       style: SmrtTheme.mono(size: 10, color: c.inkMuted),
                     ),
                   ],
@@ -473,7 +475,7 @@ class _AppShellState extends State<AppShell> {
                     ),
                     onPressed: () => lockWithCare(context),
                     icon: const Icon(LucideIcons.lock, size: 14),
-                    label: const Text('Lock Vault'),
+                    label: const Text('Lock'),
                   ),
                 ),
                 const SizedBox(height: 6),

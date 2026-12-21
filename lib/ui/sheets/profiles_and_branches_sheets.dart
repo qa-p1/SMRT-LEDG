@@ -303,7 +303,7 @@ class _ProfileFormSheetState extends State<ProfileFormSheet> {
                 inputFormatters: _pinFormat,
                 decoration: InputDecoration(
                   labelText: _old == null ? 'PIN' : 'New PIN',
-                  helperText: _old?.hasPin ?? false ? 'Empty keeps the old one' : '4 to 8 digits',
+                  helperText: _old?.hasPin ?? false ? 'Leave empty to keep it' : '4 to 8 digits',
                 ),
               ),
             ),

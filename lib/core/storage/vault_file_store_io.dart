@@ -130,7 +130,7 @@ Future<List<VaultFileRef>> listLocalVaults() async {
           locationHint: Platform.isIOS
               ? 'On My iPhone · SMRT Ledger'
               : Platform.isAndroid
-                  ? 'App Vaults · Local'
+                  ? 'On this device'
                   : entity.parent.path,
           sizeBytes: stat.size,
           lastModified: stat.modified,
@@ -179,7 +179,7 @@ Future<VaultFileRef> createVaultFile({
     locationHint: Platform.isIOS
         ? 'On My iPhone · SMRT Ledger'
         : Platform.isAndroid
-            ? 'App Vaults · Local'
+            ? 'On this device'
             : dir.path,
     sizeBytes: stat.size,
     lastModified: stat.modified,
@@ -548,7 +548,7 @@ Future<PickedVaultFile?> pickExternalVaultFile() async {
   }
 
   final picked = await FilePicker.pickFile(
-    dialogTitle: 'Open SMRT Ledger Vault (.$kVaultFileExtension)',
+    dialogTitle: 'Open a SMRT Ledger file (.$kVaultFileExtension)',
     type: FileType.any,
   );
   if (picked == null) return null;

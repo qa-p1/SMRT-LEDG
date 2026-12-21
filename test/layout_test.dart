@@ -127,7 +127,7 @@ void main() {
       });
       await tester.pumpAndSettle();
       await shot(tester, '$name-Overview');
-      for (final tab in ['Parties', 'Cashbook', 'Reports', 'Vault']) {
+      for (final tab in ['Parties', 'Cashbook', 'Reports', 'Settings']) {
         screen = tab;
         await tester.tap(find.text(tab).last);
         await tester.pumpAndSettle();

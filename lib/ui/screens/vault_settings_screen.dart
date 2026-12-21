@@ -1235,7 +1235,7 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const SectionHeader(
-                      title: 'Encrypted Vault Audit Trail',
+                      title: 'History of changes',
                       subtitle:
                           'Every create, edit, soft-delete, restore, period lock & key event stamped with active profile',
                     ),

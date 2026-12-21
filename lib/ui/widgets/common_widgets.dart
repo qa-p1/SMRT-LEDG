@@ -452,7 +452,7 @@ class RestrictedView extends StatelessWidget {
         icon: LucideIcons.lockKeyhole,
         title: '$what hidden',
         description:
-            'This profile does not have permission to see this. An owner can change that under Vault → Profiles.',
+            'This profile does not have permission to see this. An owner can change that under Settings → People.',
       );
 }
 

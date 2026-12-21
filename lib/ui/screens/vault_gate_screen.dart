@@ -50,7 +50,7 @@ class _VaultGateScreenState extends State<VaultGateScreen> {
       if (mounted) {
         showSmrtSnack(
           context,
-          'Sample Demo Vault created (Argon2id v2, password: demo1234).',
+          'Sample business created. Its password is demo1234.',
         );
       }
     } catch (e) {
@@ -67,10 +67,10 @@ class _VaultGateScreenState extends State<VaultGateScreen> {
       builder: (dCtx) => AlertDialog(
         title: Text(ref.isExternalOriginal
             ? 'Forget from Recents?'
-            : 'Delete Local Vault File?'),
+            : 'Delete this file?'),
         content: Text(
           ref.isExternalOriginal
-              ? 'Remove "${ref.fileName}" from your recent vaults list? The original file on disk will NOT be deleted.'
+              ? 'Remove "${ref.fileName}" from this list? The file itself stays where it is.'
               : 'Permanently delete "${ref.fileName}" from this device? Make sure you have exported a backup if you still need it.',
         ),
         actions: [
@@ -209,7 +209,7 @@ class _VaultGateScreenState extends State<VaultGateScreen> {
                     ),
                   ),
                   Text(
-                    'v0.2.0 · PORTABLE ENCRYPTED ACCOUNTING',
+                    'PRIVATE BUSINESS ACCOUNTS',
                     style: SmrtTheme.mono(size: 10.5, color: brass),
                   ),
                 ],
@@ -229,7 +229,7 @@ class _VaultGateScreenState extends State<VaultGateScreen> {
           ),
           const SizedBox(height: 18),
           const Text(
-            'No accounts, no cloud sign-in, no plaintext database on disk. Carry a single Argon2id + AES-256-GCM locked .smrtledg SQLite file with exact integer-paise double-entry accounting and Indian GST ON/OFF support.',
+            'Khata, bills, GST and accounts in a single file locked with your password. No sign-in and no server: the file is yours to keep and carry.',
             style: TextStyle(
               fontSize: 15,
               height: 1.55,
@@ -239,24 +239,24 @@ class _VaultGateScreenState extends State<VaultGateScreen> {
           const SizedBox(height: 32),
           _heroFeature(
             LucideIcons.shieldCheck,
-            'Format v2 · Argon2id + 256-bit DEK Key Wrapping',
-            'Zero metadata leaked in file headers. Includes printable 24-word Recovery Key.',
+            'Locked with your password',
+            'Not even your business name can be read from outside. A 24-word recovery key to print is included.',
           ),
           const SizedBox(height: 16),
           _heroFeature(
             LucideIcons.folderSync,
-            'True Carry-One-File Across Every OS',
-            'Edits in-place with atomic saves, external conflict detection & .smrtlock protection.',
+            'One file for every device',
+            'Changes are saved in the file you opened. If another device changed it too, you are asked which to keep.',
           ),
           const SizedBox(height: 16),
           _heroFeature(
             LucideIcons.scale,
-            'Double-Entry Integer Paise · Immutable Audit Trail',
-            'Balanced journal lines, edit version history, Recycle Bin, period locks & Indian GST.',
+            'Exact to the paisa, with a full history',
+            'Every change is recorded, and deleted entries can be brought back.',
           ),
           const Spacer(),
           Text(
-            'NO ACCOUNTS · OFFLINE-FIRST · ZERO-KNOWLEDGE SQLITE VAULT',
+            'NO SIGN-IN · WORKS OFFLINE',
             style: SmrtTheme.mono(
               size: 10.5,
               color: heroMuted.withValues(alpha: 0.7),
@@ -322,7 +322,7 @@ class _VaultGateScreenState extends State<VaultGateScreen> {
               Text('SMRT Ledger',
                   style: Theme.of(context).textTheme.headlineMedium),
               Text(
-                'Encrypted .$kVaultFileExtension v2 · No Accounts',
+                'Private and offline. No sign-in.',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
@@ -358,7 +358,7 @@ class _VaultGateScreenState extends State<VaultGateScreen> {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text(
-              'Open or Create Vault',
+              'Open or start a business',
               style: Theme.of(context).textTheme.headlineMedium,
             ),
             if (MediaQuery.sizeOf(context).width >= 940)
@@ -381,7 +381,7 @@ class _VaultGateScreenState extends State<VaultGateScreen> {
         ),
         const SizedBox(height: 6),
         Text(
-          'Your accounting database lives in a single password-encrypted .$kVaultFileExtension file. No cloud account needed.',
+          'Each business is one .$kVaultFileExtension file, locked with your password.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
         const SizedBox(height: 20),
@@ -392,7 +392,7 @@ class _VaultGateScreenState extends State<VaultGateScreen> {
               child: FilledButton.icon(
                 onPressed: _openCreateVault,
                 icon: const Icon(LucideIcons.plus, size: 17),
-                label: const Text('New Vault'),
+                label: const Text('New business'),
               ),
             ),
             const SizedBox(width: 10),
@@ -428,7 +428,7 @@ class _VaultGateScreenState extends State<VaultGateScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Try Sample Indian Business Vault',
+                      'Try a sample business',
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     Text(
@@ -445,9 +445,9 @@ class _VaultGateScreenState extends State<VaultGateScreen> {
         const SizedBox(height: 24),
 
         SectionHeader(
-          title: 'Recent Vaults on This Device (${vaults.length})',
+          title: 'Recent files (${vaults.length})',
           subtitle: vaults.isEmpty
-              ? 'Create your first vault or open a carried .smrtledg file'
+              ? 'Start a business or open a .smrtledg file'
               : 'Names stored locally on this device only — never in v2 file headers',
         ),
         const SizedBox(height: 10),
@@ -461,7 +461,7 @@ class _VaultGateScreenState extends State<VaultGateScreen> {
                 Icon(LucideIcons.lockKeyhole, size: 28, color: c.inkMuted),
                 const SizedBox(height: 10),
                 Text(
-                  'No local .smrtledg vaults yet',
+                  'No files yet',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 const SizedBox(height: 4),
@@ -546,7 +546,7 @@ class _VaultGateScreenState extends State<VaultGateScreen> {
                     IconButton(
                       tooltip: v.isExternalOriginal
                           ? 'Forget from recents'
-                          : 'Delete local vault',
+                          : 'Delete this file',
                       onPressed: () => _confirmDeleteVault(v),
                       icon: Icon(
                         v.isExternalOriginal
@@ -600,11 +600,11 @@ Future<bool?> _checkSingleWriterLock(BuildContext context, VaultFileRef ref) asy
     context: context,
     builder: (dCtx) => AlertDialog(
       title: Text(marker.isStale
-          ? 'Stale Lock Detected (>12h)'
-          : 'Vault Open on Another Device'),
+          ? 'Left open on another device'
+          : 'Open on another device'),
       content: Text(
-        'This file has an active lock marker from "${marker.deviceName}" since ${DateHelpers.dateTime.format(marker.openedAt.toLocal())}.\n\n'
-        '${marker.isStale ? "This lock is over 12 hours old and can be cleared safely." : "Opening read-write on two devices simultaneously may cause sync conflicts."}',
+        'This file is open on "${marker.deviceName}" since ${DateHelpers.dateTime.format(marker.openedAt.toLocal())}.\n\n'
+        '${marker.isStale ? "That was over 12 hours ago, so it was probably not closed properly." : "If you change it on both, you will have to choose which version to keep."}',
       ),
       actions: [
         TextButton(
@@ -613,11 +613,11 @@ Future<bool?> _checkSingleWriterLock(BuildContext context, VaultFileRef ref) asy
         ),
         OutlinedButton(
           onPressed: () => Navigator.pop(dCtx, true),
-          child: const Text('Open Read-Only'),
+          child: const Text('Only look'),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(dCtx, false),
-          child: Text(marker.isStale ? 'Clear Stale Lock' : 'Take Over'),
+          child: Text(marker.isStale ? 'Open anyway' : 'Open anyway'),
         ),
       ],
     ),

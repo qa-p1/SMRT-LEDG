@@ -183,14 +183,14 @@ class VaultSessionKey {
 
   SecretKey get dekSecretKey {
     if (_wiped) {
-      throw const VaultCryptoException('Vault session has been locked.');
+      throw const VaultCryptoException('File session has been locked.');
     }
     return SecretKeyData(_dekBytes);
   }
 
   Uint8List extractRawDekCopy() {
     if (_wiped) {
-      throw const VaultCryptoException('Vault session has been locked.');
+      throw const VaultCryptoException('File session has been locked.');
     }
     return Uint8List.fromList(_dekBytes);
   }
@@ -332,14 +332,14 @@ class SmrtVaultCodec {
   static VaultHeaderInfo inspectHeader(Uint8List fileBytes) {
     if (fileBytes.length < 16) {
       throw const VaultCryptoException(
-        'This file is truncated or too small to be a SMRT Ledger vault.',
+        'This file is truncated or too small to be a SMRT Ledger file.',
         isTruncated: true,
         isInvalidFormat: true,
       );
     }
     if (!isSmrtVaultBytes(fileBytes)) {
       throw const VaultCryptoException(
-        'This file is not a valid SMRT Ledger (.smrtledg) vault.',
+        'This file is not a valid SMRT Ledger (.smrtledg) file.',
         isInvalidFormat: true,
       );
     }
@@ -349,7 +349,7 @@ class SmrtVaultCodec {
 
     if (version > currentFormatVersion) {
       throw VaultCryptoException(
-        'This vault uses format v$version, which requires a newer version of SMRT Ledger. Please update the app.',
+        'This file uses format v$version, which requires a newer version of SMRT Ledger. Please update the app.',
         isNewerVersion: true,
         isInvalidFormat: true,
       );
@@ -363,7 +363,7 @@ class SmrtVaultCodec {
     }
 
     throw VaultCryptoException(
-      'Unsupported vault format version ($version).',
+      'Unsupported file format version ($version).',
       isInvalidFormat: true,
     );
   }
@@ -371,7 +371,7 @@ class SmrtVaultCodec {
   static VaultHeaderInfo _inspectV1Header(Uint8List fileBytes) {
     if (fileBytes.length < _v1FixedHeaderLen + _macLen) {
       throw const VaultCryptoException(
-        'Legacy v1 vault file is truncated or incomplete.',
+        'Legacy v1 file is truncated or incomplete.',
         isTruncated: true,
         isInvalidFormat: true,
       );
@@ -390,7 +390,7 @@ class SmrtVaultCodec {
     final headerEnd = _v1FixedHeaderLen + metaLen;
     if (metaLen > 16384 || fileBytes.length < headerEnd + _macLen + 1) {
       throw const VaultCryptoException(
-        'Legacy v1 vault file is truncated or corrupted.',
+        'Legacy v1 file is truncated or corrupted.',
         isTruncated: true,
         isInvalidFormat: true,
       );
@@ -406,7 +406,7 @@ class SmrtVaultCodec {
         }
       } catch (_) {
         throw const VaultCryptoException(
-          'Legacy vault header metadata is corrupted.',
+          'Legacy file header metadata is corrupted.',
           isInvalidFormat: true,
         );
       }
@@ -423,7 +423,7 @@ class SmrtVaultCodec {
   static VaultHeaderInfo _inspectV2Header(Uint8List fileBytes) {
     if (fileBytes.length < _v2FixedHeaderLen + VaultKeySlot.byteLength + _macLen) {
       throw const VaultCryptoException(
-        'Vault file is truncated or incomplete.',
+        'File is truncated or incomplete.',
         isTruncated: true,
         isInvalidFormat: true,
       );
@@ -444,14 +444,14 @@ class SmrtVaultCodec {
     final slotCount = bd.getUint8(48);
     if (slotCount < 1 || slotCount > 4) {
       throw const VaultCryptoException(
-        'Vault key slot table is invalid.',
+        'File key slot table is invalid.',
         isInvalidFormat: true,
       );
     }
     final payloadOffset = _v2FixedHeaderLen + slotCount * VaultKeySlot.byteLength;
     if (fileBytes.length < payloadOffset + _macLen + 1) {
       throw const VaultCryptoException(
-        'Vault file payload is truncated or incomplete.',
+        'File payload is truncated or incomplete.',
         isTruncated: true,
         isInvalidFormat: true,
       );
@@ -576,7 +576,7 @@ class SmrtVaultCodec {
   }) async {
     if (password.isEmpty) {
       throw const VaultCryptoException(
-        'Vault password cannot be empty.',
+        'Password cannot be empty.',
         isWrongPassword: true,
       );
     }
@@ -688,7 +688,7 @@ class SmrtVaultCodec {
     final headerInfo = inspectHeader(existingV2Bytes);
     if (headerInfo.formatVersion != 2) {
       throw const VaultCryptoException(
-        'Key re-wrapping requires a v2 vault file.',
+        'Key re-wrapping requires a v2 file.',
         isInvalidFormat: true,
       );
     }
@@ -800,7 +800,7 @@ class SmrtVaultCodec {
   }) async {
     if (secret.trim().isEmpty) {
       throw const VaultCryptoException(
-        'Please enter your vault password or recovery key.',
+        'Please enter your password or recovery key.',
         isWrongPassword: true,
       );
     }
@@ -842,7 +842,7 @@ class SmrtVaultCodec {
 
     if (unwrappedDek == null) {
       throw const VaultCryptoException(
-        'Incorrect vault password or recovery key.',
+        'Wrong password or recovery key.',
         isWrongPassword: true,
       );
     }
@@ -920,7 +920,7 @@ class SmrtVaultCodec {
           envelope[3] != _envelopeMagic[3]) {
         sessionKey.wipe();
         throw const VaultCryptoException(
-          'Vault inner payload envelope is corrupted.',
+          'File inner payload envelope is corrupted.',
           isInvalidFormat: true,
         );
       }
@@ -929,7 +929,7 @@ class SmrtVaultCodec {
       if (envelope.length < 8 + metaLen) {
         sessionKey.wipe();
         throw const VaultCryptoException(
-          'Vault encrypted metadata is truncated.',
+          'File encrypted metadata is truncated.',
           isTruncated: true,
           isInvalidFormat: true,
         );
@@ -952,14 +952,14 @@ class SmrtVaultCodec {
     } on SecretBoxAuthenticationError {
       sessionKey.wipe();
       throw const VaultCryptoException(
-        'Vault file integrity check failed (file may be corrupted or tampered with).',
+        'File integrity check failed (file may be corrupted or tampered with).',
         isInvalidFormat: true,
       );
     } catch (e) {
       if (e is VaultCryptoException) rethrow;
       sessionKey.wipe();
       throw VaultCryptoException(
-        'Failed to unlock vault: $e',
+        'Failed to open the file: $e',
         isInvalidFormat: true,
       );
     }
@@ -1029,13 +1029,13 @@ class SmrtVaultCodec {
     } on SecretBoxAuthenticationError {
       sessionKey.wipe();
       throw const VaultCryptoException(
-        'Incorrect vault password or file has been tampered with.',
+        'Wrong password or file has been tampered with.',
         isWrongPassword: true,
       );
     } catch (e) {
       if (e is VaultCryptoException) rethrow;
       sessionKey.wipe();
-      throw VaultCryptoException('Failed to unlock v1 vault: $e');
+      throw VaultCryptoException('Failed to open the file: $e');
     }
   }
 

@@ -249,6 +249,20 @@ void main() {
       expect(l.getInvoiceById(inv)!.paidAmount, Money.zero);
     });
 
+    test('two deletions at the same moment stay two deletions', () async {
+      final l = await openLedger();
+      final p = l.saveParty(name: 'P');
+      sampleBill(l, p, paid: const Money.rupees(400));
+      final pay = l.getEntries(voucherType: VoucherType.youGot).single;
+      final bill = l.getEntries(voucherType: VoucherType.saleInvoice).single;
+      final frozen = DateTime.now();
+      l.clock = () => frozen;
+      l.deleteLedgerEntry(pay.id);
+      l.deleteLedgerEntry(bill.id);
+      l.restoreLedgerEntry(bill.id);
+      expect(l.getEntries().map((e) => e.id), [bill.id]);
+    });
+
     test('the lock cannot be moved back, only lifted by the owner with a reason', () async {
       final l = await openLedger();
       l.lockPeriodUntil(DateTime(2026, 6, 30));
@@ -645,7 +659,7 @@ void main() {
 
       Future<Set<String>> visit() async {
         final seen = <String>{};
-        for (final tab in ['Overview', 'Parties', 'Cashbook', 'Reports', 'Vault']) {
+        for (final tab in ['Overview', 'Parties', 'Cashbook', 'Reports', 'Settings']) {
           await tester.tap(find.text(tab).first);
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 400));

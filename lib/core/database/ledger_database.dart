@@ -53,6 +53,9 @@ class LedgerDatabase {
   String? _activeProfileId;
   String _activeProfileName = 'Owner';
 
+  /// What time it is. Tests replace it; some computers' clocks move only every few milliseconds.
+  DateTime Function() clock = DateTime.now;
+
   LedgerDatabase(this.db) {
     _hydrateDefaultProfile();
   }
@@ -111,7 +114,7 @@ class LedgerDatabase {
     String? ownerPin,
   }) {
     LedgerSchema.createLatest(db);
-    final now = DateTime.now();
+    final now = clock();
     final nowIso = now.toIso8601String();
     final fy = DateHelpers.currentFinancialYear(now: now, startMonth: fyStartMonth);
 
@@ -435,7 +438,7 @@ class LedgerDatabase {
   BusinessProfile getBusinessProfile() {
     final rows = db.select('SELECT * FROM business_profile WHERE id = 1;');
     if (rows.isEmpty) {
-      final now = DateTime.now();
+      final now = clock();
       return BusinessProfile(
         businessName: 'SMRT Ledger',
         stateCode: '',
@@ -449,7 +452,7 @@ class LedgerDatabase {
 
   void updateBusinessProfile(BusinessProfile profile) {
     final old = getBusinessProfile();
-    final now = DateTime.now().toIso8601String();
+    final now = clock().toIso8601String();
     // Guard: warn/block changing FY start month if entries already exist
     if (old.fyStartMonth != profile.fyStartMonth) {
       final count = ((db.select(
@@ -528,9 +531,9 @@ class LedgerDatabase {
 
   void setGstEnabled(bool enabled, {DateTime? effectiveDate}) {
     final old = getBusinessProfile();
-    final now = DateTime.now().toIso8601String();
+    final now = clock().toIso8601String();
     final effDate = enabled
-        ? (effectiveDate ?? old.gstEffectiveDate ?? DateTime.now()).toIso8601String()
+        ? (effectiveDate ?? old.gstEffectiveDate ?? clock()).toIso8601String()
         : old.gstEffectiveDate?.toIso8601String();
     db.execute(
       'UPDATE business_profile SET gst_enabled = ?, gst_effective_date = ?, updated_at = ? WHERE id = 1;',
@@ -545,7 +548,7 @@ class LedgerDatabase {
   }
 
   void setAccountingMode(AccountingMode mode) {
-    final now = DateTime.now().toIso8601String();
+    final now = clock().toIso8601String();
     db.execute(
       'UPDATE business_profile SET accounting_mode = ?, updated_at = ? WHERE id = 1;',
       [mode.value, now],
@@ -568,7 +571,7 @@ class LedgerDatabase {
     }
     db.execute(
       'UPDATE business_profile SET period_locked_until = ?, updated_at = ? WHERE id = 1;',
-      [day.toIso8601String(), DateTime.now().toIso8601String()],
+      [day.toIso8601String(), clock().toIso8601String()],
     );
     recordAuditEvent(
       eventType: 'PERIOD_LOCKED',
@@ -588,7 +591,7 @@ class LedgerDatabase {
       throw ArgumentError('A reason is required to unlock a locked period.');
     }
     final old = getBusinessProfile().periodLockedUntil?.toIso8601String();
-    final now = DateTime.now().toIso8601String();
+    final now = clock().toIso8601String();
     db.execute(
       'UPDATE business_profile SET period_locked_until = NULL, updated_at = ? WHERE id = 1;',
       [now],
@@ -614,7 +617,7 @@ class LedgerDatabase {
     _runInTransaction(() {
       final profile = getBusinessProfile();
       final bounds = DateHelpers.financialYearBounds(fyLabel, startMonth: profile.fyStartMonth);
-      final nowIso = DateTime.now().toIso8601String();
+      final nowIso = clock().toIso8601String();
       _ensureFinancialYearExists(fyLabel, profile.fyStartMonth);
       db.execute(
         '''
@@ -719,7 +722,7 @@ class LedgerDatabase {
           INSERT INTO profiles (id, name, role, permissions_json, is_active, created_at)
           VALUES (?, ?, ?, '{}', 1, ?);
           ''',
-          [savedId, cleanName, role.value, DateTime.now().toIso8601String()],
+          [savedId, cleanName, role.value, clock().toIso8601String()],
         );
       } else {
         savedId = id;
@@ -886,7 +889,7 @@ class LedgerDatabase {
     DateTime? openingBalanceDate,
     bool? isDefault,
   }) {
-    final now = DateTime.now().toIso8601String();
+    final now = clock().toIso8601String();
     final opening = openingBalance ?? Money.zero;
     final resolvedSubGroup =
         (subGroup ?? '').trim().isEmpty ? group.label : subGroup!.trim();
@@ -1077,9 +1080,9 @@ class LedgerDatabase {
       return;
     }
 
-    final asOf = newDate ?? (existing.isNotEmpty ? existing.first.entryDate : DateTime.now());
+    final asOf = newDate ?? (existing.isNotEmpty ? existing.first.entryDate : clock());
     _assertDateNotLocked(asOf);
-    final nowIso = DateTime.now().toIso8601String();
+    final nowIso = clock().toIso8601String();
     final fy = DateHelpers.financialYearForDate(
       asOf,
       startMonth: getBusinessProfile().fyStartMonth,
@@ -1146,7 +1149,7 @@ class LedgerDatabase {
     _ensureBaselineVoucherVersion(v);
     db.execute(
       "UPDATE vouchers SET status = 'cancelled', version = ?, updated_at = ? WHERE id = ?;",
-      [v.version + 1, DateTime.now().toIso8601String(), v.id],
+      [v.version + 1, clock().toIso8601String(), v.id],
     );
     _recordVoucherVersion(v.id, v.version + 1, reason);
     recordAuditEvent(
@@ -1261,13 +1264,13 @@ class LedgerDatabase {
     if (name.trim().isEmpty) {
       throw ArgumentError('Party name is required.');
     }
-    final now = DateTime.now().toIso8601String();
+    final now = clock().toIso8601String();
     return _runInTransaction(() {
       if (id == null) {
         final newId = _uuid.v4();
         final type = partyType ?? PartyType.customer;
         final opening = openingBalance ?? Money.zero;
-        final openingDate = openingBalanceDate ?? DateTime.now();
+        final openingDate = openingBalanceDate ?? clock();
         db.execute(
           '''
           INSERT INTO parties (
@@ -1457,7 +1460,7 @@ class LedgerDatabase {
     }
 
     if (lockedNet != 0) {
-      final today = DateTime.now();
+      final today = clock();
       _assertDateNotLocked(today);
       final vid = _uuid.v4();
       final nowIso = today.toIso8601String();
@@ -1503,7 +1506,7 @@ class LedgerDatabase {
       final name = rows.first['name'] as String;
       db.execute(
         'UPDATE parties SET is_archived = ?, updated_at = ? WHERE id = ?;',
-        [archived ? 1 : 0, DateTime.now().toIso8601String(), partyId],
+        [archived ? 1 : 0, clock().toIso8601String(), partyId],
       );
       recordAuditEvent(
         eventType: archived ? 'PARTY_ARCHIVED' : 'PARTY_UNARCHIVED',
@@ -1582,7 +1585,7 @@ class LedgerDatabase {
         ...split(src.phone),
         ...split(src.secondaryPhones),
       }.toList();
-      final nowIso = DateTime.now().toIso8601String();
+      final nowIso = clock().toIso8601String();
       db.execute(
         '''
         UPDATE parties SET phone = ?, secondary_phones = ?, opening_balance_paise = ?,
@@ -1682,7 +1685,7 @@ class LedgerDatabase {
       }
     }
 
-    final effectiveDate = entryDate ?? DateTime.now();
+    final effectiveDate = entryDate ?? clock();
     _assertDateNotLocked(effectiveDate);
 
     final isDebit = isDebitOverride ?? voucherType.defaultIsDebitOnParty;
@@ -1693,7 +1696,7 @@ class LedgerDatabase {
 
     return _runInTransaction(() {
       final profile = getBusinessProfile();
-      final now = DateTime.now();
+      final now = clock();
       final nowIso = now.toIso8601String();
       final dateIso = effectiveDate.toIso8601String();
       final fy = DateHelpers.financialYearForDate(
@@ -2197,7 +2200,7 @@ class LedgerDatabase {
 
       _ensureBaselineVoucherVersion(existing);
       final nextVersion = existing.version + 1;
-      final nowIso = DateTime.now().toIso8601String();
+      final nowIso = clock().toIso8601String();
       db.execute(
         '''
         UPDATE vouchers SET
@@ -2335,7 +2338,7 @@ class LedgerDatabase {
         : (paid > 0 ? InvoiceStatus.partlyPaid : InvoiceStatus.sent);
     db.execute(
       'UPDATE invoices SET paid_paise = ?, status = ?, updated_at = ? WHERE id = ?;',
-      [paid, status.value, DateTime.now().toIso8601String(), invoiceId],
+      [paid, status.value, clock().toIso8601String(), invoiceId],
     );
   }
 
@@ -2364,7 +2367,16 @@ class LedgerDatabase {
         _assertDateNotLocked(v.entryDate);
       }
 
-      final nowIso = DateTime.now().toIso8601String();
+      // Restoring a bill brings back what has the same time as the bill. So a payment deleted on
+      // its own just before must not share it, however slowly this computer's clock moves.
+      var deletedAt = clock();
+      for (final v in unit.entries) {
+        final earlier = v.deletedAt;
+        if (earlier != null && !deletedAt.isAfter(earlier)) {
+          deletedAt = earlier.add(const Duration(milliseconds: 1));
+        }
+      }
+      final nowIso = deletedAt.toIso8601String();
       for (final v in affected) {
         db.execute(
           'UPDATE vouchers SET deleted_at = ?, deleted_by = ?, delete_reason = ?, updated_at = ? WHERE id = ?;',
@@ -2417,7 +2429,7 @@ class LedgerDatabase {
         _assertDateNotLocked(v.entryDate);
       }
 
-      final nowIso = DateTime.now().toIso8601String();
+      final nowIso = clock().toIso8601String();
       for (final v in affected) {
         db.execute(
           'UPDATE vouchers SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL, updated_at = ? WHERE id = ?;',
@@ -2652,7 +2664,7 @@ class LedgerDatabase {
         entityId,
         version,
         jsonEncode(snapshot),
-        DateTime.now().toIso8601String(),
+        clock().toIso8601String(),
         _activeProfileId,
         _activeProfileName,
         reason,
@@ -2686,7 +2698,7 @@ class LedgerDatabase {
         GROUP BY voucher_id
       ) jl ON jl.voucher_id = v.id
       WHERE v.party_id = ? AND v.deleted_at IS NULL AND v.status != 'cancelled'
-      ORDER BY v.entry_date ASC, v.entry_seq ASC;
+      ORDER BY (v.voucher_type = 'opening') DESC, v.entry_date ASC, v.entry_seq ASC;
       ''',
       [partyId, partyId],
     );
@@ -2851,7 +2863,7 @@ class LedgerDatabase {
 
     return _runInTransaction(() {
       final profile = getBusinessProfile();
-      final nowIso = DateTime.now().toIso8601String();
+      final nowIso = clock().toIso8601String();
       final invoiceId = _uuid.v4();
       final fy = DateHelpers.financialYearForDate(
         invoiceDate,
@@ -3113,7 +3125,7 @@ class LedgerDatabase {
       }
       db.execute(
         "UPDATE invoices SET status = 'cancelled', cancel_reason = ?, updated_at = ? WHERE id = ?;",
-        [reason.trim(), DateTime.now().toIso8601String(), invoiceId],
+        [reason.trim(), clock().toIso8601String(), invoiceId],
       );
       for (final v in linked) {
         _cancelVoucher(v, reason: 'Bill ${inv.invoiceNo} cancelled: ${reason.trim()}');
@@ -3205,7 +3217,7 @@ class LedgerDatabase {
     final accounts = getPaymentAccounts();
     final totalCashAndBank = accounts.fold<int>(0, (s, a) => s + a.currentBalance.paise);
 
-    final now = DateTime.now();
+    final now = clock();
     final todayStart = DateTime(now.year, now.month, now.day).toIso8601String();
     final todayEnd = DateTime(now.year, now.month, now.day, 23, 59, 59).toIso8601String();
     final monthStart = DateTime(now.year, now.month, 1).toIso8601String();
@@ -3686,7 +3698,7 @@ class LedgerDatabase {
         _activeProfileName,
         oldValues != null ? jsonEncode(oldValues) : null,
         newValues != null ? jsonEncode(newValues) : null,
-        DateTime.now().toIso8601String(),
+        clock().toIso8601String(),
       ],
     );
   }

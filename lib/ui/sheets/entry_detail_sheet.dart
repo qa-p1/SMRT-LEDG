@@ -395,7 +395,7 @@ class _EntryDetailSheetState extends State<EntryDetailSheet> {
                     builder: (dCtx) => AlertDialog(
                       title: const Text('Move to Recycle Bin?'),
                       content: Text(
-                        '${entry.voucherNo} (${fmt(entry.amount)}) will be excluded from all balances and moved to the Recycle Bin. You can restore it anytime from Vault Settings.',
+                        '${entry.voucherNo} (${fmt(entry.amount)}) will be excluded from all balances and moved to the Recycle Bin. You can bring it back any time under Settings.',
                       ),
                       actions: [
                         TextButton(

@@ -311,7 +311,7 @@ class LedgerController extends ChangeNotifier {
     bool generateRecoveryKey = true,
     Argon2Params kdfParams = const Argon2Params(),
   }) async {
-    _setBusy(true, 'Deriving Argon2id key & creating v2 encrypted vault...');
+    _setBusy(true, 'Creating your business file...');
     try {
       await _closeCurrent();
 
@@ -398,7 +398,7 @@ class LedgerController extends ChangeNotifier {
     String password = 'demo1234',
     Argon2Params kdfParams = const Argon2Params(),
   }) async {
-    _setBusy(true, 'Building sample Indian business vault (Argon2id v2)...');
+    _setBusy(true, 'Preparing the sample business...');
     try {
       await _closeCurrent();
 
@@ -619,7 +619,7 @@ class LedgerController extends ChangeNotifier {
         _sqliteSession == null) {
       throw StateError('No pending v1 vault upgrade.');
     }
-    _setBusy(true, 'Backing up .v1.bak & upgrading vault to Argon2id v2...');
+    _setBusy(true, 'Making a backup and updating the file...');
     try {
       final bakPath = await VaultFileStore.saveV1Backup(
         _activeVaultRef!,
@@ -657,7 +657,7 @@ class LedgerController extends ChangeNotifier {
     required String passwordOrRecoveryKey,
     bool openReadOnly = false,
   }) async {
-    _setBusy(true, 'Decrypting ${picked.fileName}...');
+    _setBusy(true, 'Unlocking ${picked.fileName}...');
     try {
       final payload = await SmrtVaultCodec.decrypt(
         fileBytes: picked.bytes,
@@ -771,7 +771,7 @@ class LedgerController extends ChangeNotifier {
       throw const FinancialIntegrityException('This file is open in read-only mode.');
     }
     _ledgerDb!.authorize(const Access(owner: true));
-    _setBusy(true, 'Changing keys...');
+    _setBusy(true, 'Changing the password...');
     try {
       if (_dirty) await _save();
       if (_dirty) throw const UnsavedChangesException();

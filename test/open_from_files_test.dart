@@ -34,9 +34,9 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Open'));
-    await pumpUntil(tester, () => find.text('Unlock Vault').evaluate().isNotEmpty);
+    await pumpUntil(tester, () => find.text('Unlock').evaluate().isNotEmpty);
     await tester.enterText(find.byType(TextField), kTestPassword);
-    await tester.tap(find.text('Unlock Vault'));
+    await tester.tap(find.text('Unlock'));
     await pumpUntil(tester, () => ctrl.isUnlocked && !ctrl.isBusy);
     expect(ctrl.activeVaultRef!.fileName, 'shop.smrtledg');
 

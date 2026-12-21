@@ -42,6 +42,7 @@ class SampleVaultSeeder {
     );
 
     final accounts = ledger.getPaymentAccounts();
+    final openedOn = DateTime.now().subtract(const Duration(days: 45));
     final cashAcct = accounts.first.id;
     final bankAcct = accounts.length > 1 ? accounts[1].id : accounts.first.id;
 
@@ -60,6 +61,7 @@ class SampleVaultSeeder {
       stateCode: '27',
       gstin: '27ADFPS9912M1Z3',
       openingBalance: const Money.rupees(18500),
+      openingBalanceDate: openedOn,
       creditLimit: const Money.rupees(150000),
       creditDays: 15,
       areaRoute: 'Thane West Route',
@@ -75,6 +77,7 @@ class SampleVaultSeeder {
       stateCode: '24',
       gstin: '24BBCPP7182E1Z9',
       openingBalance: const Money.rupees(42000),
+      openingBalanceDate: openedOn,
       creditLimit: const Money.rupees(200000),
       creditDays: 30,
       areaRoute: 'Gujarat Highway',
@@ -92,6 +95,7 @@ class SampleVaultSeeder {
       udyamNo: 'UDYAM-DL-06-0092145',
       isMsme: true,
       openingBalance: const Money.rupees(-35000),
+      openingBalanceDate: openedOn,
       creditDays: 30,
       category: 'Primary Supplier',
       notes: 'Main electrical & LED fixtures stockist (MSME 45-day cycle).',
@@ -105,6 +109,7 @@ class SampleVaultSeeder {
       stateCode: '27',
       gstin: '27AAECD5501R1Z1',
       openingBalance: const Money.rupees(12000),
+      openingBalanceDate: openedOn,
       creditLimit: const Money.rupees(100000),
       creditDays: 21,
       areaRoute: 'Pune Express',
@@ -119,6 +124,7 @@ class SampleVaultSeeder {
       stateCode: '27',
       gstin: '27AAEPM8341B1Z7',
       openingBalance: const Money.rupees(-8400),
+      openingBalanceDate: openedOn,
       creditDays: 15,
       category: 'Logistics',
     );
@@ -130,6 +136,7 @@ class SampleVaultSeeder {
       city: 'Kalyan',
       stateCode: '27',
       openingBalance: const Money.rupees(6500),
+      openingBalanceDate: openedOn,
       creditLimit: const Money.rupees(25000),
       creditDays: 10,
       areaRoute: 'Kalyan Local',

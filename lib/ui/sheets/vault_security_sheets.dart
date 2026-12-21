@@ -126,7 +126,7 @@ class _CreateVaultSheetState extends State<CreateVaultSheet> {
       }
     } catch (e) {
       if (mounted) {
-        showSmrtSnack(context, 'Could not create vault: $e', isError: true);
+        showSmrtSnack(context, 'Could not create the business file: $e', isError: true);
       }
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -138,7 +138,7 @@ class _CreateVaultSheetState extends State<CreateVaultSheet> {
     final c = context.colors;
     final strength = IndianCurrency.passwordStrength(_passCtrl.text);
     final strengthColors = [c.border, c.debit, c.warning, c.brass, c.credit];
-    final strengthLabels = ['Enter password', 'Weak', 'Fair', 'Strong', 'Vault-grade'];
+    final strengthLabels = ['Enter password', 'Weak', 'Fair', 'Strong', 'Very strong'];
     final computedFy = DateHelpers.currentFinancialYear(startMonth: _fyStartMonth);
 
     return SingleChildScrollView(
@@ -165,10 +165,10 @@ class _CreateVaultSheetState extends State<CreateVaultSheet> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Create Encrypted Vault (v2)',
+                      Text('New business',
                           style: Theme.of(context).textTheme.headlineSmall),
                       Text(
-                        'Portable .$kVaultFileExtension · Argon2id + AES-256-GCM · FY $computedFy',
+                        'One password-locked file · Year $computedFy',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],
@@ -384,7 +384,7 @@ class _CreateVaultSheetState extends State<CreateVaultSheet> {
               title: 'Address, bank details, logo and signature',
               children: [
                 Text(
-                  'These appear on your bills. You can fill them in later under Vault.',
+                  'These appear on your bills. You can fill them in later under Settings.',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
                 const SizedBox(height: 10),
@@ -462,7 +462,7 @@ class _CreateVaultSheetState extends State<CreateVaultSheet> {
               obscureText: _obscurePass,
               onChanged: (_) => setState(() {}),
               decoration: InputDecoration(
-                labelText: 'Vault Password *',
+                labelText: 'Password *',
                 hintText: 'Minimum 6 characters',
                 prefixIcon: const Icon(LucideIcons.lockKeyhole, size: 18),
                 suffixIcon: IconButton(
@@ -551,7 +551,7 @@ class _CreateVaultSheetState extends State<CreateVaultSheet> {
                       )
                     : const Icon(LucideIcons.lock, size: 17),
                 label: Text(
-                  _submitting ? 'Encrypting with Argon2id...' : 'Create & Unlock Vault',
+                  _submitting ? 'Creating...' : 'Create business',
                 ),
               ),
             ),
@@ -596,7 +596,7 @@ class RecoveryKeyRevealSheet extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            'Write this down or print it for "$vaultName". If you ever forget your master password, these 24 words unlock the same encrypted data key. Shown ONCE.',
+            'Write this down or print it for "$vaultName". If you ever forget your password, these 24 words are the only other way in. They are shown only once.',
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 14),
@@ -690,7 +690,7 @@ class _UnlockVaultSheetState extends State<UnlockVaultSheet> {
     if (_passCtrl.text.trim().isEmpty) {
       setState(() => _error = _useRecovery
           ? 'Enter your 24-word recovery phrase.'
-          : 'Please enter your vault password.');
+          : 'Please enter your password.');
       return;
     }
     setState(() {
@@ -773,10 +773,10 @@ class _UnlockVaultSheetState extends State<UnlockVaultSheet> {
             decoration: InputDecoration(
               labelText: _useRecovery
                   ? '24-Word Recovery Key'
-                  : 'Master Vault Password',
+                  : 'Password',
               hintText: _useRecovery
                   ? 'Enter all 24 words separated by spaces'
-                  : 'Enter password to decrypt SQLite ledger',
+                  : 'The password of this file',
               prefixIcon: Icon(
                 _useRecovery ? LucideIcons.fileKey : LucideIcons.keyRound,
                 size: 18,
@@ -824,7 +824,7 @@ class _UnlockVaultSheetState extends State<UnlockVaultSheet> {
                           strokeWidth: 2, color: Colors.white),
                     )
                   : const Icon(LucideIcons.lockOpen, size: 17),
-              label: Text(_loading ? 'Deriving Argon2id Key...' : 'Unlock Vault'),
+              label: Text(_loading ? 'Unlocking...' : 'Unlock'),
             ),
           ),
         ],
@@ -871,7 +871,7 @@ class _ChangePasswordSheetState extends State<ChangePasswordSheet> {
         Navigator.of(context).pop(true);
         showSmrtSnack(
           context,
-          'Master password rotated (32-byte DEK re-wrapped in place).',
+          'Password changed.',
         );
       }
     } catch (e) {
@@ -894,7 +894,7 @@ class _ChangePasswordSheetState extends State<ChangePasswordSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Change Vault Password',
+            Text('Change password',
                 style: Theme.of(context).textTheme.headlineSmall),
             const SizedBox(height: 4),
             Text(
@@ -936,7 +936,7 @@ class _ChangePasswordSheetState extends State<ChangePasswordSheet> {
               width: double.infinity,
               child: FilledButton(
                 onPressed: _saving ? null : _submit,
-                child: Text(_saving ? 'Re-wrapping DEK...' : 'Update Password'),
+                child: Text(_saving ? 'Changing...' : 'Change password'),
               ),
             ),
           ],

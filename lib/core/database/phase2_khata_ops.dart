@@ -44,7 +44,7 @@ extension Phase2KhataOps on LedgerDatabase {
   }) {
     authorize(const Access(settings: true));
     return runInTransaction(() {
-      final now = DateTime.now().toIso8601String();
+      final now = clock().toIso8601String();
       if (isDefault) {
         db.execute('UPDATE branches SET is_default = 0;');
       }
@@ -144,7 +144,7 @@ extension Phase2KhataOps on LedgerDatabase {
         attachmentType,
         dataBase64,
         sizeBytes,
-        DateTime.now().toIso8601String(),
+        clock().toIso8601String(),
       ],
     );
     recordAuditEvent(
@@ -186,7 +186,7 @@ extension Phase2KhataOps on LedgerDatabase {
       assertDateNotLocked(DateTime.parse(row['entry_date'] as String));
       db.execute(
         'UPDATE entry_attachments SET deleted_at = ?, deleted_by = ? WHERE id = ?;',
-        [DateTime.now().toIso8601String(), activeProfileName, attachmentId],
+        [clock().toIso8601String(), activeProfileName, attachmentId],
       );
       recordAuditEvent(
         eventType: 'ATTACHMENT_REMOVED',
@@ -244,7 +244,7 @@ extension Phase2KhataOps on LedgerDatabase {
           quantity?.milli,
           unitRate?.paise,
           unit.trim().isEmpty ? 'PCS' : unit.trim(),
-          DateTime.now().toIso8601String(),
+          clock().toIso8601String(),
         ],
       );
       recordAuditEvent(
@@ -333,7 +333,7 @@ extension Phase2KhataOps on LedgerDatabase {
         'is_active': isActive ? 1 : 0,
       };
       if (old == null) {
-        final row = {'id': rid, ...values, 'created_at': DateTime.now().toIso8601String()};
+        final row = {'id': rid, ...values, 'created_at': clock().toIso8601String()};
         db.execute(
           'INSERT INTO recurring_khata (${row.keys.join(', ')}) VALUES (${List.filled(row.length, '?').join(', ')});',
           [...row.values],
@@ -404,7 +404,7 @@ extension Phase2KhataOps on LedgerDatabase {
     DateTime? asOfDate,
     bool Function(RecurringKhataRule rule)? where,
   }) {
-    final cutoff = _dateOnly(asOfDate ?? DateTime.now());
+    final cutoff = _dateOnly(asOfDate ?? clock());
     final posted = <String>[];
     final failed = <({RecurringKhataRule rule, String reason})>[];
 
@@ -531,7 +531,7 @@ extension Phase2KhataOps on LedgerDatabase {
     bool compoundMonthly = false,
     DateTime? asOf,
   }) {
-    final until = _dateOnly(asOf ?? DateTime.now());
+    final until = _dateOnly(asOf ?? clock());
     final last = db.select(
       '''
       SELECT MAX(entry_date) AS d FROM vouchers
@@ -637,7 +637,7 @@ extension Phase2KhataOps on LedgerDatabase {
     DateTime? followUpDate,
   }) {
     final id = newUuid();
-    final nowIso = DateTime.now().toIso8601String();
+    final nowIso = clock().toIso8601String();
     db.execute(
       '''
       INSERT INTO party_followups (
@@ -667,7 +667,7 @@ extension Phase2KhataOps on LedgerDatabase {
 
   List<PartyFollowup> getPartyFollowups(String partyId) {
     final rows = db.select(
-      'SELECT * FROM party_followups WHERE party_id = ? ORDER BY created_at DESC;',
+      'SELECT * FROM party_followups WHERE party_id = ? ORDER BY created_at DESC, rowid DESC;',
       [partyId],
     );
     return rows.map(PartyFollowup.fromRow).toList();
@@ -678,7 +678,7 @@ extension Phase2KhataOps on LedgerDatabase {
   List<CollectTodayItem> getCollectTodayList({String? routeFilter}) {
     final latest = <String, PartyFollowup>{};
     final scheduled = <String, PartyFollowup>{};
-    for (final r in db.select('SELECT * FROM party_followups ORDER BY created_at DESC;')) {
+    for (final r in db.select('SELECT * FROM party_followups ORDER BY created_at DESC, rowid DESC;')) {
       final f = PartyFollowup.fromRow(r);
       latest.putIfAbsent(f.partyId, () => f);
       if (f.followUpDate != null) scheduled.putIfAbsent(f.partyId, () => f);
@@ -706,7 +706,7 @@ extension Phase2KhataOps on LedgerDatabase {
             overdueDays: DateHelpers.daysOverdue(s.oldestUnpaidDueDate),
             latestFollowup: latest[s.party.id],
             scheduled: switch (scheduled[s.party.id]) {
-              final f? when !(lastPayment[s.party.id]?.isAfter(f.createdAt) ?? false) => f,
+              final f? when lastPayment[s.party.id]?.isBefore(f.createdAt) ?? true => f,
               _ => null,
             },
           ),
@@ -762,7 +762,7 @@ extension Phase2KhataOps on LedgerDatabase {
       payments.forEach((p) => settle(b, p));
     }
 
-    final today = DateTime.now();
+    final today = clock();
     final delays = [
       for (final b in bills)
         if (b.unpaid == 0 || DateHelpers.daysOverdue(b.due) > 0)

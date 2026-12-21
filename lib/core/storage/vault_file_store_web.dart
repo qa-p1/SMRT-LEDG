@@ -172,7 +172,7 @@ Future<void> deleteLocalVault(VaultFileRef ref) async {
 
 Future<PickedVaultFile?> pickExternalVaultFile() async {
   final picked = await FilePicker.pickFile(
-    dialogTitle: 'Open SMRT Ledger Vault (.$kVaultFileExtension)',
+    dialogTitle: 'Open a SMRT Ledger file (.$kVaultFileExtension)',
     type: FileType.any,
   );
   if (picked == null) return null;

@@ -402,6 +402,26 @@ END:VCARD
       expect(db.getCollectTodayList().single.isScheduledNow, isFalse);
     });
 
+    test('the order of notes and payments made at the same moment is kept', () {
+      final p = db.saveParty(name: 'Asha');
+      gave(p, 500, daysAgo: 5, dueAgo: 1);
+      final frozen = DateTime.now();
+      db.clock = () => frozen;
+      for (final day in [3, 0]) {
+        db.addPartyFollowup(
+          partyId: p,
+          logType: 'promise',
+          note: 'Pays in $day days',
+          promiseAmount: rs(200),
+          followUpDate: ago(-day),
+        );
+      }
+      expect(db.getPartyFollowups(p).first.note, 'Pays in 0 days');
+      expect(db.getCollectTodayList().single.isScheduledNow, isTrue);
+      db.addLedgerEntry(voucherType: VoucherType.youGot, partyId: p, amount: rs(200));
+      expect(db.getCollectTodayList().single.isScheduledNow, isFalse);
+    });
+
     test('what is due on the coming days is counted per day', () {
       final a = db.saveParty(name: 'Asha');
       final b = db.saveParty(name: 'Bina');
@@ -413,6 +433,17 @@ END:VCARD
       expect(due[today], 2, reason: 'parties, not entries');
       expect(due[ago(-3)], 1);
       expect(due.length, 2);
+    });
+  });
+
+  group('Running balance', () {
+    test('it ends at the balance even when the old balance is dated after some entries', () {
+      final p = db.saveParty(name: 'Asha', openingBalance: rs(1000), openingBalanceDate: ago(2));
+      gave(p, 300, daysAgo: 10);
+      gave(p, 200, daysAgo: 1);
+      final rows = db.getPartyLedgerRows(p);
+      expect(rows.first.runningBalance, balance(p));
+      expect(rows.map((r) => r.runningBalance), [rs(1500), rs(1300)]);
     });
   });
 
