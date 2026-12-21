@@ -265,6 +265,7 @@ class SystemAccountCodes {
   static const String tcsReceivable = '1206';
   static const String inventoryAsset = '1300';
   static const String fixedAssets = '1500';
+  static const String accumulatedDepreciation = '1590';
   static const String loansGiven = '1600';
   static const String prepaidExpenses = '1700';
 
@@ -278,6 +279,8 @@ class SystemAccountCodes {
   static const String reverseChargePayable = '2212';
   static const String loansTaken = '2500';
   static const String accruedExpenses = '2600';
+  static const String incomeInAdvance = '2610';
+  static const String provisions = '2700';
 
   static const String capital = '3001';
   static const String openingBalanceEquity = '3002';
@@ -291,6 +294,8 @@ class SystemAccountCodes {
   static const String interestIncome = '4101';
   static const String roundOffIncome = '4102';
   static const String discountReceived = '4103';
+  static const String assetProfit = '4104';
+  static const String currencyGain = '4105';
 
   static const String purchases = '5001';
   static const String purchaseReturn = '5002';
@@ -303,6 +308,9 @@ class SystemAccountCodes {
   static const String badDebtsExpense = '5106';
   static const String roundOffExpense = '5107';
   static const String discountAllowed = '5108';
+  static const String assetLoss = '5109';
+  static const String interestPaid = '5110';
+  static const String currencyLoss = '5111';
 }
 
 const List<String> kItemUnits = [

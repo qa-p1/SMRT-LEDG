@@ -170,6 +170,8 @@ extension AccessControl on LedgerDatabase {
     final perm = p.permissions;
     return (perm.canView || v.createdByProfileId == p.id) &&
         perm.allowsParty(v.partyId) &&
+        // An entry with several lines may be about other parties too.
+        (perm.restrictedPartyIds.isEmpty || !v.hasOwnLines || v.partyId != null) &&
         (perm.restrictedBranchIds.isEmpty || perm.restrictedBranchIds.contains(v.branchId)) &&
         (perm.restrictedVoucherTypes.isEmpty ||
             perm.restrictedVoucherTypes.contains(v.voucherType.value));

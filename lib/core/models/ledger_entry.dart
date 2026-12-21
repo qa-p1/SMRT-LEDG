@@ -44,6 +44,16 @@ class LedgerEntry {
   final String status; // 'active' or 'cancelled'
   final int version;
   final String? createdByProfileId;
+
+  /// Project, shop or person the entry counts for, and words to find it by.
+  final String? costCentreId;
+  final String tags;
+
+  /// "asset:…", "loan:…" or "spread:…" when another part of the app made it and keeps it.
+  final String? madeFor;
+
+  /// Its lines were typed one by one.
+  final bool hasOwnLines;
   final DateTime? deletedAt;
   final String? deletedBy;
   final String? deleteReason;
@@ -88,6 +98,10 @@ class LedgerEntry {
     this.status = 'active',
     this.version = 1,
     this.createdByProfileId,
+    this.costCentreId,
+    this.tags = '',
+    this.madeFor,
+    this.hasOwnLines = false,
     this.deletedAt,
     this.deletedBy,
     this.deleteReason,
@@ -150,6 +164,10 @@ class LedgerEntry {
       status: (row['status'] as String?) ?? 'active',
       version: ((row['version'] as num?) ?? 1).toInt(),
       createdByProfileId: row['created_by_profile_id'] as String?,
+      costCentreId: row['cost_centre_id'] as String?,
+      tags: (row['tags'] as String?) ?? '',
+      madeFor: row['made_for'] as String?,
+      hasOwnLines: row['has_own_lines'] == 1,
       deletedAt:
           row['deleted_at'] != null && (row['deleted_at'] as String).isNotEmpty
               ? DateTime.tryParse(row['deleted_at'] as String)

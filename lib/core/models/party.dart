@@ -17,6 +17,13 @@ class Party {
   final String pan;
   final String udyamNo;
   final bool isMsme;
+
+  /// "micro", "small", "medium" or "trader"; empty when it is not known. Only the first two, and
+  /// the unknown ones to be safe, must be paid within 45 days.
+  final String msmeKind;
+
+  /// Payment days were agreed in writing. Without that the law gives 15 days.
+  final bool msmeAgreement;
   /// Positive (+) = Receivable (You'll Get / Dr), Negative (-) = Payable (You'll Give / Cr)
   final Money openingBalance;
   final DateTime? openingBalanceDate;
@@ -50,6 +57,8 @@ class Party {
     this.pan = '',
     this.udyamNo = '',
     this.isMsme = false,
+    this.msmeKind = '',
+    this.msmeAgreement = false,
     this.openingBalance = Money.zero,
     this.openingBalanceDate,
     this.creditLimit = Money.zero,
@@ -100,6 +109,8 @@ class Party {
       pan: (row['pan'] as String?) ?? '',
       udyamNo: (row['udyam_no'] as String?) ?? '',
       isMsme: ((row['is_msme'] as num?)?.toInt() ?? 0) == 1,
+      msmeKind: (row['msme_kind'] as String?) ?? '',
+      msmeAgreement: row['msme_agreement'] == 1,
       openingBalance:
           Money.paise(((row['opening_balance_paise'] as num?) ?? 0).toInt()),
       openingBalanceDate: row['opening_balance_date'] != null &&

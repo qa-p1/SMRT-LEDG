@@ -8,6 +8,7 @@ import 'package:smrt_ledger/core/database/ledger_database.dart';
 import 'package:smrt_ledger/core/database/schema.dart';
 import 'package:smrt_ledger/core/models/bill_draft.dart';
 import 'package:smrt_ledger/core/models/bill_settings.dart';
+import 'package:smrt_ledger/core/models/books.dart';
 import 'package:smrt_ledger/core/models/money.dart';
 import 'package:smrt_ledger/core/storage/sqlite_engine.dart';
 
@@ -19,6 +20,8 @@ import 'package:smrt_ledger/core/storage/sqlite_engine.dart';
 ///   a payment recorded with a bill, two without one, and a payment by cheque
 /// - `v2_schema4.smrtledg`: written at commit 6320b24 (schema 4), with a return, a challan, a draft, a
 ///   cancelled bill, a post-dated cheque, a recurring bill and bill settings
+/// - `v2_schema5.smrtledg`: written at commit b1a2a63 (schema 5), with items, batches, a transfer, a price
+///   list, a counter day with a sale, and a supplier with an Udyam number
 Future<LedgerDatabase> openFixture(String name) async {
   final decrypted = await SmrtVaultCodec.decrypt(
     fileBytes: File('test/fixtures/$name').readAsBytesSync(),
@@ -170,6 +173,44 @@ void main() {
     final old = ledger.findBills(types: {VoucherType.saleInvoice}).firstWhere((b) => b.invoiceNo.endsWith('/0002'));
     ledger.saveBill(BillDraft.of(ledger.getInvoiceById(old.id)!), id: old.id);
     expect(ledger.getItems().single.onHand, QtyMilli.zero);
+  });
+
+  test('a schema 5 file keeps its balances and stock, and can use what schema 6 added', () async {
+    final expected = jsonDecode(
+      File('test/fixtures/v2_schema5.expected.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final ledger = await openFixture('v2_schema5.smrtledg');
+    expect(LedgerSchema.detectSchemaVersion(ledger.db), kLedgerSchemaVersion);
+    void sameAsBefore() {
+      expect(
+        {for (final s in ledger.getPartySummaries()) s.party.name: s.netBalance.paise},
+        expected['parties'],
+      );
+      expect({for (final s in ledger.getItems()) s.item.name: s.onHand.milli}, expected['stock']);
+      expect(ledger.getProfitAndLoss().netProfit.paise, expected['profit']);
+    }
+
+    sameAsBefore();
+    expect(
+      {for (final a in ledger.getPaymentAccounts()) a.name: a.currentBalance.paise},
+      expected['accounts'],
+    );
+    expect(ledger.getTrialBalance().totalDebit.paise, expected['trial']);
+    expect(ledger.getBalanceSheet().isBalanced, isTrue);
+    expect(ledger.getEntries().where((e) => e.hasOwnLines || e.madeFor != null), isEmpty);
+
+    ledger.saveAsset(
+      FixedAsset(
+        name: 'Shelf',
+        boughtOn: DateTime(2026, 5, 1),
+        usedFrom: DateTime(2026, 5, 1),
+        cost: const Money.rupees(500),
+        rate: const RateBps(1000),
+      ),
+      moneyAccountId: ledger.getPaymentAccounts().firstWhere((a) => a.name == 'Cash Drawer').id,
+    );
+    sameAsBefore();
+    expect(ledger.getBalanceSheet().isBalanced, isTrue);
   });
 
   test('upgrading twice changes nothing', () async {

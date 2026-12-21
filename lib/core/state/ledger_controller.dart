@@ -17,8 +17,10 @@ import '../database/sample_vault_seeder.dart';
 import '../database/schema.dart';
 import '../device/printer.dart';
 import '../models/account.dart';
+import '../models/bank.dart';
 import '../models/bill_draft.dart';
 import '../models/bill_settings.dart';
+import '../models/books.dart';
 import '../models/business_profile.dart';
 import '../models/counter.dart';
 import '../models/invoice.dart';
@@ -46,6 +48,7 @@ import '../storage/vault_file_store.dart';
 import '../utils/date_helpers.dart';
 
 part 'billing_actions.dart';
+part 'books_actions.dart';
 part 'stock_actions.dart';
 
 const String _kThemePrefKey = 'smrt_theme_mode_v1';
@@ -1411,6 +1414,8 @@ class LedgerController extends ChangeNotifier {
     String? pan,
     String? udyamNo,
     bool? isMsme,
+    String? msmeKind,
+    bool? msmeAgreement,
     Money? openingBalance,
     DateTime? openingBalanceDate,
     Money? creditLimit,
@@ -1444,6 +1449,8 @@ class LedgerController extends ChangeNotifier {
         pan: pan,
         udyamNo: udyamNo,
         isMsme: isMsme,
+        msmeKind: msmeKind,
+        msmeAgreement: msmeAgreement,
         openingBalance: openingBalance,
         openingBalanceDate: openingBalanceDate,
         creditLimit: creditLimit,
@@ -1890,6 +1897,7 @@ class LedgerController extends ChangeNotifier {
         voucherType: voucherType,
       ),
       (db) {
+      _assertNeedNotAsk(voucherType, amount);
       entryId = db.addLedgerEntry(
         voucherType: voucherType,
         amount: amount,
@@ -1943,6 +1951,8 @@ class LedgerController extends ChangeNotifier {
     await _commitMutation(
       (_) => Access(edit: true, voucherId: id),
       (db) {
+      final before = db.getEntryById(id);
+      if (before != null && amount > before.amount) _assertNeedNotAsk(before.voucherType, amount);
       db.updateLedgerEntry(
         id: id,
         amount: amount,

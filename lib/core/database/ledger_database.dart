@@ -10,8 +10,10 @@ import '../constants/accounting_constants.dart';
 import '../constants/gst_rates.dart';
 import '../constants/indian_states.dart';
 import '../models/account.dart';
+import '../models/bank.dart';
 import '../models/bill_draft.dart';
 import '../models/bill_settings.dart';
+import '../models/books.dart';
 import '../models/business_profile.dart';
 import '../models/counter.dart';
 import '../models/invoice.dart';
@@ -26,13 +28,17 @@ import '../models/stock.dart';
 import '../models/vault_entities.dart';
 import '../services/gst_returns.dart';
 import '../services/gstr2b.dart';
+import '../services/schedules.dart';
 import '../services/stock_costs.dart';
 import '../utils/date_helpers.dart';
 import 'access_control.dart';
 import 'open_items.dart';
+import 'phase2_khata_ops.dart';
 import 'schema.dart';
 
+part 'banking.dart';
 part 'billing.dart';
+part 'books.dart';
 part 'counter.dart';
 part 'items.dart';
 part 'payments.dart';
@@ -1188,6 +1194,7 @@ class LedgerDatabase {
       "UPDATE vouchers SET status = 'cancelled', version = ?, updated_at = ? WHERE id = ?;",
       [v.version + 1, clock().toIso8601String(), v.id],
     );
+    _dropWrongMatches(v.id);
     _recordVoucherVersion(v.id, v.version + 1, reason);
     recordAuditEvent(
       eventType: 'ENTRY_CANCELLED',
@@ -1284,6 +1291,8 @@ class LedgerDatabase {
     String? pan,
     String? udyamNo,
     bool? isMsme,
+    String? msmeKind,
+    bool? msmeAgreement,
     Money? openingBalance,
     DateTime? openingBalanceDate,
     Money? creditLimit,
@@ -1360,6 +1369,7 @@ class LedgerDatabase {
             reason: 'Opening balance',
           );
         }
+        _updateRow('parties', newId, {'msme_kind': msmeKind ?? '', 'msme_agreement': msmeAgreement == true ? 1 : 0});
         _recordRowVersion('party', 'parties', newId, 'Party added');
         recordAuditEvent(
           eventType: 'PARTY_ADDED',
@@ -1422,6 +1432,10 @@ class LedgerDatabase {
             id,
           ],
         );
+        _updateRow('parties', id, {
+          'msme_kind': msmeKind ?? old.msmeKind,
+          'msme_agreement': (msmeAgreement ?? old.msmeAgreement) ? 1 : 0,
+        });
         _moveToControlAccount(id);
         _syncOpeningVoucher(
           partyId: id,
@@ -1991,6 +2005,7 @@ class LedgerDatabase {
   }
 
   String _expenseAccountForCategory(String category) {
+    if (_ownAccountOf(category, isIncome: false) case final own?) return own;
     final lower = category.toLowerCase();
     if (lower.contains('rent') || lower.contains('utilit')) {
       return _systemAccountId(SystemAccountCodes.rentAndUtilities);
@@ -2067,7 +2082,12 @@ class LedgerDatabase {
         add(partyCtrl, 0, gross.paise, pId: partyId, note: 'You Got (Cr)');
       case VoucherType.cashIn:
         add(fallbackAcct, gross.paise, 0, note: 'Cash in');
-        add(_systemAccountId(SystemAccountCodes.directIncome), 0, taxable.paise, note: category);
+        add(
+          _ownAccountOf(category, isIncome: true) ?? _systemAccountId(SystemAccountCodes.directIncome),
+          0,
+          taxable.paise,
+          note: category,
+        );
         outputTax();
       case VoucherType.cashOut:
         add(_expenseAccountForCategory(category), taxable.paise, 0, note: category);
@@ -2183,6 +2203,9 @@ class LedgerDatabase {
       }
       if (_isUndone(id)) {
         throw FinancialIntegrityException('${existing.voucherNo} was a cheque that came back, so it stays as it was.');
+      }
+      if (existing.madeFor != null || existing.hasOwnLines) {
+        throw FinancialIntegrityException('${existing.voucherNo} has lines of its own and is changed where it was made.');
       }
       _assertDateNotLocked(existing.entryDate);
       _assertDateNotLocked(entryDate);
@@ -2339,6 +2362,7 @@ class LedgerDatabase {
       _touchVoucherParties(id);
       _trimLinks(id, gross);
       _syncChequeOf(id);
+      _dropWrongMatches(id);
       _recordVoucherVersion(id, nextVersion, reason);
       recordAuditEvent(
         eventType: 'ENTRY_UPDATED',
@@ -2404,6 +2428,7 @@ class LedgerDatabase {
           'The cheque of ${existing.voucherNo} came back. Delete the "Cheque returned" entry first.',
         );
       }
+      _assertGoesAlone(existing);
       final unit = _unitOf(existing);
       if (unit.isBill) _assertNoReturns(existing.invoiceId!);
       final affected = unit.entries.where((v) => !v.isDeleted).toList();
@@ -2427,6 +2452,7 @@ class LedgerDatabase {
           'UPDATE vouchers SET deleted_at = ?, deleted_by = ?, delete_reason = ?, updated_at = ? WHERE id = ?;',
           [nowIso, _activeProfileName, reason, nowIso, v.id],
         );
+        _dropWrongMatches(v.id);
       }
       if (unit.isBill) {
         db.execute(
@@ -2457,6 +2483,7 @@ class LedgerDatabase {
   void restoreLedgerEntry(String id) {
     _runInTransaction(() {
       final existing = _binnedEntry(id);
+      _assertGoesAlone(existing);
       final unit = _unitOf(existing);
       if (!unit.isBill && (existing.invoiceId ?? '').isNotEmpty) {
         final bill = db.select(
@@ -2510,12 +2537,14 @@ class LedgerDatabase {
   void purgeFromRecycleBin(String id) {
     _runInTransaction(() {
       final existing = _binnedEntry(id);
-      final unit = _unitOf(existing);
+      final unit = _purgeUnitOf(existing);
       for (final v in unit.entries) {
         _assertDateNotLocked(v.entryDate);
       }
       for (final v in unit.entries) {
         _ensureBaselineVoucherVersion(v);
+        db.execute('DELETE FROM bank_matches WHERE voucher_id = ?;', [v.id]);
+        db.execute('UPDATE pending_expenses SET voucher_id = NULL WHERE voucher_id = ?;', [v.id]);
         db.execute('DELETE FROM entry_attachments WHERE voucher_id = ?;', [v.id]);
         db.execute('DELETE FROM payment_links WHERE voucher_id = ?;', [v.id]);
         db.execute('DELETE FROM cheques WHERE voucher_id = ?;', [v.id]);
@@ -2750,7 +2779,7 @@ class LedgerDatabase {
         WHERE party_id = ?
         GROUP BY voucher_id
       ) jl ON jl.voucher_id = v.id
-      WHERE v.party_id = ? AND v.deleted_at IS NULL AND v.status != 'cancelled'
+      WHERE (v.party_id = ? OR jl.voucher_id IS NOT NULL) AND v.deleted_at IS NULL AND v.status != 'cancelled'
       ORDER BY (v.voucher_type = 'opening') DESC, v.entry_date ASC, v.entry_seq ASC;
       ''',
       [partyId, partyId],
@@ -2807,12 +2836,12 @@ class LedgerDatabase {
       args.add(voucherType.value);
     }
     if (accountId != null && accountId.isNotEmpty) {
-      clauses.add('(v.account_id = ? OR v.to_account_id = ?)');
-      args.addAll([accountId, accountId]);
+      clauses.add('v.id IN (SELECT voucher_id FROM journal_lines WHERE account_id = ?)');
+      args.add(accountId);
     }
     if (partyId != null && partyId.isNotEmpty) {
-      clauses.add('v.party_id = ?');
-      args.add(partyId);
+      clauses.add('(v.party_id = ? OR v.id IN (SELECT voucher_id FROM journal_lines WHERE party_id = ?))');
+      args.addAll([partyId, partyId]);
     }
     if (branchId != null && branchId.isNotEmpty) {
       clauses.add('v.branch_id = ?');

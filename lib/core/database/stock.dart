@@ -3,12 +3,13 @@ part of 'ledger_database.dart';
 /// What was there before a change, to refuse one that sells more than there is.
 typedef _StockKey = (String itemId, String godownId, String? batchId);
 
+String _dayText(DateTime d) => DateHelpers.isoDate.format(d);
+
 /// Stock: movements from bills and stock papers, and what it all cost (§4 Phase 4).
 ///
 /// Movements are never edited by hand. They are written again from the bill or paper they belong to
 /// whenever that changes, like the journal lines of an entry.
 extension Stock on LedgerDatabase {
-  static String _dayText(DateTime d) => DateHelpers.isoDate.format(d);
 
   // ---------------------------------------------------------------------------
   // Movements

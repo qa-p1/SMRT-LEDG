@@ -18,7 +18,7 @@ import 'ledger_database.dart';
 ///
 /// Any change to the tables needs a new number here, a step in [LedgerSchema.prepareForUse] and a
 /// test that opens a real file from the previous version (`test/older_files_test.dart`).
-const int kLedgerSchemaVersion = 5;
+const int kLedgerSchemaVersion = 6;
 
 /// Thrown when a file was last saved by a newer app. Opening it here could drop data, so it is refused.
 class NewerSchemaException implements Exception {
@@ -158,7 +158,8 @@ class LedgerSchema {
     }
     if (version == 2) _migrateV2ToV3(db);
     if (version == 2 || version == 3) _migrateV3ToV4(db);
-    if (version >= 2 && version <= 4) _migrateV4ToV5(db);
+    if (version >= 2 && version <= 4) _upgrade(db, 5, _addV5);
+    if (version >= 2 && version <= 5) _upgrade(db, 6, _addV6);
     createLatest(db);
     if (version == 2 || version == 3) LedgerDatabase(db).finishUpgradeToV4();
   }
@@ -255,12 +256,12 @@ class LedgerSchema {
     }
   }
 
-  /// Only adds things. Bills made before this know no items, so they do not touch the stock.
-  static void _migrateV4ToV5(CommonDatabase db) {
+  /// Brings a file to [version], or leaves it as it was.
+  static void _upgrade(CommonDatabase db, int version, void Function(CommonDatabase) add) {
     db.execute('BEGIN IMMEDIATE;');
     try {
-      _addV5(db);
-      db.execute("INSERT OR REPLACE INTO vault_meta(key, value) VALUES ('schema_version', '5');");
+      add(db);
+      db.execute("INSERT OR REPLACE INTO vault_meta(key, value) VALUES ('schema_version', '$version');");
       db.execute('COMMIT;');
     } catch (e) {
       try {
@@ -270,6 +271,169 @@ class LedgerSchema {
     }
   }
 
+  /// Phase 5: cost centres, categories, fixed assets, loans, costs spread over months, bank
+  /// statements, entries waiting for approval, and saved reports.
+  static void _addV6(CommonDatabase db) {
+    const text = "TEXT NOT NULL DEFAULT ''";
+    const zero = 'INTEGER NOT NULL DEFAULT 0';
+    ensureColumn(db, 'vouchers', 'cost_centre_id', 'TEXT');
+    ensureColumn(db, 'vouchers', 'tags', text);
+    // Set on entries another part of the app made, such as "loan:<id>". They are changed there.
+    ensureColumn(db, 'vouchers', 'made_for', 'TEXT');
+    // Entries whose lines the person typed: the standard posting must not replace them.
+    ensureColumn(db, 'vouchers', 'has_own_lines', zero);
+    ensureColumn(db, 'journal_lines', 'cost_centre_id', 'TEXT');
+    ensureColumn(db, 'invoices', 'cost_centre_id', 'TEXT');
+    ensureColumn(db, 'invoices', 'tags', text);
+    ensureColumn(db, 'invoices', 'currency_code', text);
+    ensureColumn(db, 'invoices', 'fx_rate_micro', zero);
+    ensureColumn(db, 'parties', 'msme_kind', text);
+    ensureColumn(db, 'parties', 'msme_agreement', zero);
+    ensureColumn(db, 'parties', 'currency_code', text);
+    db.execute('CREATE INDEX IF NOT EXISTS idx_vouchers_made_for ON vouchers(made_for);');
+    // An account the person gave one of the codes this version starts to use keeps its entries under
+    // another code. Otherwise the app would post to it.
+    for (final code in const ['1590', '2610', '2700', '4104', '4105', '5109', '5110', '5111']) {
+      db.execute("UPDATE accounts SET code = code || 'U' WHERE code = ? AND is_system = 0;", [code]);
+    }
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS cost_centres (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, is_archived $zero, created_at TEXT NOT NULL
+      );
+    ''');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS categories (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        parent_id TEXT REFERENCES categories(id) ON DELETE RESTRICT,
+        kind TEXT NOT NULL DEFAULT 'expense',
+        account_id TEXT REFERENCES accounts(id) ON DELETE RESTRICT,
+        is_archived $zero,
+        created_at TEXT NOT NULL
+      );
+    ''');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS fixed_assets (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        kind $text,
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE RESTRICT,
+        bought_on TEXT NOT NULL,
+        used_from TEXT NOT NULL,
+        cost_paise INTEGER NOT NULL,
+        scrap_paise $zero,
+        method TEXT NOT NULL DEFAULT 'wdv',
+        rate_bps $zero,
+        half_year_rule $zero,
+        opening_written_off_paise $zero,
+        opening_on TEXT,
+        sold_on TEXT,
+        sold_for_paise $zero,
+        serial_no $text,
+        place $text,
+        notes $text,
+        is_deleted $zero,
+        created_at TEXT NOT NULL
+      );
+    ''');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS loans (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        is_taken INTEGER NOT NULL,
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE RESTRICT,
+        money_account_id TEXT REFERENCES accounts(id) ON DELETE RESTRICT,
+        principal_paise INTEGER NOT NULL,
+        rate_bps $zero,
+        method TEXT NOT NULL DEFAULT 'reducing',
+        months INTEGER NOT NULL,
+        emi_paise INTEGER NOT NULL,
+        started_on TEXT NOT NULL,
+        first_due TEXT NOT NULL,
+        paid_before $zero,
+        notes $text,
+        is_closed $zero,
+        is_deleted $zero,
+        created_at TEXT NOT NULL
+      );
+    ''');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS spread_costs (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        category TEXT NOT NULL,
+        total_paise INTEGER NOT NULL,
+        first_month TEXT NOT NULL,
+        months INTEGER NOT NULL DEFAULT 1,
+        party_id TEXT REFERENCES parties(id) ON DELETE RESTRICT,
+        is_stopped $zero,
+        is_deleted $zero,
+        created_at TEXT NOT NULL
+      );
+    ''');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS bank_lines (
+        id TEXT PRIMARY KEY,
+        seq INTEGER NOT NULL,
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE RESTRICT,
+        batch_id TEXT NOT NULL,
+        day TEXT NOT NULL,
+        description $text,
+        reference $text,
+        amount_paise INTEGER NOT NULL,
+        balance_paise INTEGER,
+        is_ignored $zero,
+        created_at TEXT NOT NULL
+      );
+    ''');
+    db.execute('CREATE INDEX IF NOT EXISTS idx_bank_lines ON bank_lines(account_id, day);');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS bank_matches (
+        line_id TEXT NOT NULL REFERENCES bank_lines(id) ON DELETE RESTRICT,
+        voucher_id TEXT NOT NULL REFERENCES vouchers(id) ON DELETE RESTRICT,
+        account_id TEXT NOT NULL,
+        amount_paise INTEGER NOT NULL,
+        PRIMARY KEY (voucher_id, account_id)
+      );
+    ''');
+    db.execute('CREATE INDEX IF NOT EXISTS idx_bank_matches ON bank_matches(line_id);');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS bank_rules (
+        id TEXT PRIMARY KEY,
+        words TEXT NOT NULL,
+        is_deposit INTEGER NOT NULL,
+        party_id TEXT REFERENCES parties(id) ON DELETE RESTRICT,
+        category $text,
+        created_at TEXT NOT NULL
+      );
+    ''');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS pending_expenses (
+        id TEXT PRIMARY KEY,
+        amount_paise INTEGER NOT NULL,
+        day TEXT NOT NULL,
+        category $text,
+        narration $text,
+        details_json TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'waiting',
+        answer $text,
+        asked_by_id TEXT,
+        asked_by $text,
+        answered_by $text,
+        voucher_id TEXT REFERENCES vouchers(id) ON DELETE RESTRICT,
+        created_at TEXT NOT NULL,
+        answered_at TEXT
+      );
+    ''');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS saved_reports (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, spec_json TEXT NOT NULL, created_at TEXT NOT NULL
+      );
+    ''');
+  }
+
+  /// Phase 4: items and stock. Bills made before this know no items, so they do not touch the stock.
   static void _addV5(CommonDatabase db) {
     const text = "TEXT NOT NULL DEFAULT ''";
     const zero = 'INTEGER NOT NULL DEFAULT 0';
@@ -931,6 +1095,7 @@ class LedgerSchema {
     _addV3Columns(db);
     _addV4(db);
     _addV5(db);
+    _addV6(db);
     _createInvoiceNumberGuard(db);
 
     // Performance indexes (tuned for 100k+ vouchers & 5k+ parties §5 #15)
@@ -1012,6 +1177,7 @@ class LedgerSchema {
       (SystemAccountCodes.tcsReceivable, 'TCS Receivable', AccountGroup.assets, 'Duties & Taxes'),
       (SystemAccountCodes.inventoryAsset, 'Stock / Inventory', AccountGroup.assets, 'Current Assets'),
       (SystemAccountCodes.fixedAssets, 'Fixed Assets', AccountGroup.assets, 'Fixed Assets'),
+      (SystemAccountCodes.accumulatedDepreciation, 'Depreciation Written Off So Far', AccountGroup.assets, 'Fixed Assets'),
       (SystemAccountCodes.loansGiven, 'Loans & Advances Given', AccountGroup.assets, 'Current Assets'),
       (SystemAccountCodes.prepaidExpenses, 'Prepaid Expenses', AccountGroup.assets, 'Current Assets'),
       (SystemAccountCodes.sundryCreditors, 'Sundry Creditors', AccountGroup.liabilities, 'Current Liabilities'),
@@ -1024,6 +1190,8 @@ class LedgerSchema {
       (SystemAccountCodes.reverseChargePayable, 'GST Payable, Reverse Charge', AccountGroup.liabilities, 'Duties & Taxes'),
       (SystemAccountCodes.loansTaken, 'Loans & Borrowings', AccountGroup.liabilities, 'Loans'),
       (SystemAccountCodes.accruedExpenses, 'Accrued Expenses', AccountGroup.liabilities, 'Current Liabilities'),
+      (SystemAccountCodes.incomeInAdvance, 'Income Received in Advance', AccountGroup.liabilities, 'Current Liabilities'),
+      (SystemAccountCodes.provisions, 'Provisions', AccountGroup.liabilities, 'Current Liabilities'),
       (SystemAccountCodes.capital, 'Capital Account', AccountGroup.equity, 'Capital'),
       (SystemAccountCodes.openingBalanceEquity, 'Opening Balance Equity', AccountGroup.equity, 'Capital'),
       (SystemAccountCodes.drawings, 'Owner Drawings', AccountGroup.equity, 'Capital'),
@@ -1035,6 +1203,8 @@ class LedgerSchema {
       (SystemAccountCodes.interestIncome, 'Interest Income', AccountGroup.income, 'Indirect Income'),
       (SystemAccountCodes.roundOffIncome, 'Round-Off Income', AccountGroup.income, 'Indirect Income'),
       (SystemAccountCodes.discountReceived, 'Discount Received', AccountGroup.income, 'Indirect Income'),
+      (SystemAccountCodes.assetProfit, 'Profit on Sale of Assets', AccountGroup.income, 'Indirect Income'),
+      (SystemAccountCodes.currencyGain, 'Exchange Rate Gain', AccountGroup.income, 'Indirect Income'),
       (SystemAccountCodes.purchases, 'Purchase Account', AccountGroup.expenses, 'Direct Expenses'),
       (SystemAccountCodes.purchaseReturn, 'Purchase Returns', AccountGroup.expenses, 'Direct Expenses'),
       (SystemAccountCodes.operatingExpenses, 'Operating Expenses', AccountGroup.expenses, 'Indirect Expenses'),
@@ -1046,6 +1216,9 @@ class LedgerSchema {
       (SystemAccountCodes.badDebtsExpense, 'Bad Debts Written Off', AccountGroup.expenses, 'Indirect Expenses'),
       (SystemAccountCodes.roundOffExpense, 'Round-Off Expense', AccountGroup.expenses, 'Indirect Expenses'),
       (SystemAccountCodes.discountAllowed, 'Discount Allowed', AccountGroup.expenses, 'Indirect Expenses'),
+      (SystemAccountCodes.assetLoss, 'Loss on Sale of Assets', AccountGroup.expenses, 'Indirect Expenses'),
+      (SystemAccountCodes.interestPaid, 'Interest Paid', AccountGroup.expenses, 'Indirect Expenses'),
+      (SystemAccountCodes.currencyLoss, 'Exchange Rate Loss', AccountGroup.expenses, 'Indirect Expenses'),
     ];
 
     for (final a in defaults) {
