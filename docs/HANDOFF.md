@@ -14,8 +14,8 @@
 | What is still unpaid, for every overdue figure | `lib/core/database/open_items.dart` |
 | Entries, bills, parties, versions, Recycle Bin | `lib/core/database/ledger_database.dart` |
 | Khata tools: recurring, templates, follow-ups, interest | `lib/core/database/phase2_khata_ops.dart` |
-| Bills, payments over bills, cheques, recurring bills | `lib/core/database/billing.dart`, called through `lib/core/state/billing_actions.dart` |
-| Tax of one bill (no database) | `lib/core/services/tax_calculator.dart` |
+| Bills; payments, cheques, recurring bills | `lib/core/database/billing.dart`; `payments.dart`. Called through `lib/core/state/billing_actions.dart` |
+| Tax of one bill (no database) | `BillTotals` in `lib/core/models/bill_draft.dart` |
 | GST returns | `lib/core/services/gst_returns.dart`, `gstr2b.dart` |
 | Bills on paper, print window | `lib/core/services/bill_pdf.dart`, `lib/core/device/printer.dart` |
 | Full-page forms, bill tiles | `lib/ui/widgets/page_frame.dart`, `bill_widgets.dart` |
@@ -65,7 +65,7 @@ Write it in the database layer inside `runInTransaction` (it can be nested), rec
 - Printing uses the `printing` package and the system's print window. The browser version has no sample picture, because the package would load a viewer from the internet.
 
 **GST**
-- Rates, limits and forms were looked up in December 2026: notifications 9/2025 and 19/2025 for rates (0, 5, 18, 40 and the special ones), and one lakh rupees for listing interstate bills without a GSTIN one by one. Rates live in `gst_rates` with a start date; add a row, never change one.
+- Rates, limits and forms were looked up in December 2026: notifications 9/2025 and 19/2025 for rates (0, 5, 18, 40 and the special ones), and one lakh rupees for listing interstate bills without a GSTIN one by one. Rates live in `lib/core/constants/gst_rates.dart` with start and end dates; add a period, never change one. Rates the user adds are in the table `gst_custom_rates`.
 - A new file with GST has it on every date. Switched on later, it starts on the chosen day.
 - Whether a purchase is interstate follows the supplier's state.
 - Under reverse charge the tax is owed to the government, not the supplier. Blocked credit is part of the cost. A composition dealer charges no GST and claims none.

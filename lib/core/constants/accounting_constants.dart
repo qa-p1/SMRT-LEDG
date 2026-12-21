@@ -148,6 +148,14 @@ enum VoucherType {
   bool get isReturnOrNote =>
       this == salesReturn || this == creditNote || this == purchaseReturn || this == debitNote;
 
+  /// Goods change hands with it: 1 for goods coming in, -1 for goods going out. Credit and debit notes
+  /// are about money only.
+  int get stockDirection => switch (this) {
+        purchaseBill || salesReturn => 1,
+        saleInvoice || deliveryChallan || purchaseReturn => -1,
+        _ => 0,
+      };
+
   /// Non-posting documents (estimates, proforma, orders, challans) do not hit accounts until converted.
   bool get isNonPostingDoc =>
       this == estimate ||

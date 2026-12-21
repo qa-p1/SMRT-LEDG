@@ -13,23 +13,30 @@ import '../models/account.dart';
 import '../models/bill_draft.dart';
 import '../models/bill_settings.dart';
 import '../models/business_profile.dart';
+import '../models/counter.dart';
 import '../models/invoice.dart';
+import '../models/item.dart';
 import '../models/ledger_entry.dart';
 import '../models/money.dart';
 import '../models/party.dart';
 import '../models/payment_account.dart';
 import '../models/payments.dart';
 import '../models/report_models.dart';
+import '../models/stock.dart';
 import '../models/vault_entities.dart';
 import '../services/gst_returns.dart';
 import '../services/gstr2b.dart';
+import '../services/stock_costs.dart';
 import '../utils/date_helpers.dart';
 import 'access_control.dart';
 import 'open_items.dart';
 import 'schema.dart';
 
 part 'billing.dart';
+part 'counter.dart';
+part 'items.dart';
 part 'payments.dart';
+part 'stock.dart';
 
 /// Thrown when an operation violates financial immutability (e.g. hard-deleting a party with history).
 class FinancialIntegrityException implements Exception {
@@ -229,6 +236,10 @@ class LedgerDatabase {
   /// Parties whose entries changed in this transaction. Their bills are brought up to date at the end.
   final Set<String> _touchedParties = {};
 
+  /// Stock before this transaction touched it, and the serial numbers in it. Checked at the end.
+  final Map<_StockKey, int> _stockBefore = {};
+  final Set<(String itemId, String serial)> _touchedSerials = {};
+
   /// All or nothing. Inside another one, [action] simply becomes part of it.
   T _runInTransaction<T>(T Function() action) {
     if (_inTransaction) return action();
@@ -237,6 +248,7 @@ class LedgerDatabase {
     try {
       final result = action();
       _touchedParties.toList().forEach(_refreshPartyBills);
+      _checkStock();
       db.execute('COMMIT;');
       return result;
     } catch (e) {
@@ -246,6 +258,8 @@ class LedgerDatabase {
       rethrow;
     } finally {
       _touchedParties.clear();
+      _stockBefore.clear();
+      _touchedSerials.clear();
       _inTransaction = false;
     }
   }
@@ -2419,6 +2433,7 @@ class LedgerDatabase {
           'UPDATE invoices SET deleted_at = ?, deleted_by = ?, delete_reason = ?, updated_at = ? WHERE id = ?;',
           [nowIso, _activeProfileName, reason, nowIso, existing.invoiceId],
         );
+        _syncStockOfBill(existing.invoiceId!);
       }
       _afterReturnEntryMoved(id, isLive: false);
 
@@ -2472,6 +2487,7 @@ class LedgerDatabase {
           'UPDATE invoices SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL, updated_at = ? WHERE id = ?;',
           [nowIso, existing.invoiceId],
         );
+        _syncStockOfBill(existing.invoiceId!);
       }
       _afterReturnEntryMoved(id, isLive: true);
 
@@ -2949,7 +2965,7 @@ class LedgerDatabase {
       if (inv.isDraft) {
         throw const FinancialIntegrityException('A draft has no number yet. Delete it instead.');
       }
-      if ((inv.ledgerEntryId ?? '').isNotEmpty) _assertDateNotLocked(inv.invoiceDate);
+      if ((inv.ledgerEntryId ?? '').isNotEmpty || _movesStock(inv)) _assertDateNotLocked(inv.invoiceDate);
       final linked = [
         for (final v in db.select(
           "SELECT * FROM vouchers WHERE invoice_id = ? AND deleted_at IS NULL AND status != 'cancelled';",
@@ -2974,6 +2990,7 @@ class LedgerDatabase {
         "UPDATE invoices SET status = 'cancelled', cancel_reason = ?, updated_at = ? WHERE id = ?;",
         [reason.trim(), clock().toIso8601String(), invoiceId],
       );
+      _syncStockOfBill(invoiceId);
       for (final v in linked) {
         _cancelVoucher(v, reason: 'Bill ${inv.invoiceNo} cancelled: ${reason.trim()}');
       }
@@ -3289,7 +3306,10 @@ class LedgerDatabase {
       }
     }
 
+    final stock = getStockForPeriod(from: startDate, to: endDate);
     return ProfitAndLossReport(
+      openingStock: stock.opening,
+      closingStock: stock.closing,
       totalSales: Money.paise(sales),
       otherIncome: Money.paise(otherIncome),
       totalPurchases: Money.paise(purchases),
@@ -3334,7 +3354,17 @@ class LedgerDatabase {
       }
     }
 
-    totalLiabEq += pnl.netProfit.paise;
+    // Stock is counted, not posted: what is there is an asset, and what was there at the start came from
+    // the owner.
+    void add(List<BalanceSheetRow> rows, String name, String group, Money amount) {
+      if (!amount.isZero) rows.add(BalanceSheetRow(name: name, subGroup: group, amount: amount));
+    }
+
+    final openingStock = getOpeningStockValue(until: asOfDate);
+    add(assets, 'Stock in hand', 'Current Assets', pnl.closingStock);
+    add(equity, 'Opening stock', 'Capital', openingStock);
+    totalAssets += pnl.closingStock.paise;
+    totalLiabEq += openingStock.paise + pnl.netProfit.paise;
 
     return BalanceSheetReport(
       assets: assets,

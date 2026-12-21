@@ -78,6 +78,11 @@ class BillLine {
   /// Freight, packing and the like. Taxed like any line, but not part of the bill discount.
   final bool isCharge;
 
+  /// For items kept by batch or by serial number.
+  final String batchNo;
+  final DateTime? batchExpiry;
+  final List<String> serials;
+
   const BillLine({
     this.itemId,
     required this.name,
@@ -93,6 +98,9 @@ class BillLine {
     this.cessPerUnit = Money.zero,
     this.taxKind = LineTaxKind.taxable,
     this.isCharge = false,
+    this.batchNo = '',
+    this.batchExpiry,
+    this.serials = const [],
   });
 
   const BillLine.charge(this.name, this.rate, {this.gstRate = RateBps.zero, this.hsn = ''})
@@ -105,7 +113,10 @@ class BillLine {
         cessRate = RateBps.zero,
         cessPerUnit = Money.zero,
         taxKind = LineTaxKind.taxable,
-        isCharge = true;
+        isCharge = true,
+        batchNo = '',
+        batchExpiry = null,
+        serials = const [];
 
   factory BillLine.of(InvoiceLineItem i) => BillLine(
         itemId: i.itemId,
@@ -122,6 +133,9 @@ class BillLine {
         cessPerUnit: i.cessPerUnit,
         taxKind: i.taxKind,
         isCharge: i.isCharge,
+        batchNo: i.batchNo,
+        batchExpiry: i.batchExpiry,
+        serials: i.serials,
       );
 
   BillLine copyWith({
@@ -130,6 +144,9 @@ class BillLine {
     RateBps? gstRate,
     RateBps? discountRate,
     Money? discountFlat,
+    String? batchNo,
+    DateTime? batchExpiry,
+    List<String>? serials,
   }) =>
       BillLine(
         itemId: itemId,
@@ -146,6 +163,9 @@ class BillLine {
         cessPerUnit: cessPerUnit,
         taxKind: taxKind,
         isCharge: isCharge,
+        batchNo: batchNo ?? this.batchNo,
+        batchExpiry: batchExpiry ?? this.batchExpiry,
+        serials: serials ?? this.serials,
       );
 
   /// Quantity × rate, less the line's own discount.
@@ -170,6 +190,9 @@ class BillLine {
         'cessPerUnit': cessPerUnit.paise,
         'kind': taxKind.value,
         'charge': isCharge,
+        if (batchNo.isNotEmpty) 'batch': batchNo,
+        if (batchExpiry != null) 'expiry': batchExpiry!.toIso8601String(),
+        if (serials.isNotEmpty) 'serials': serials,
       };
 
   factory BillLine.fromJson(Map<String, Object?> j) => BillLine(
@@ -187,6 +210,9 @@ class BillLine {
         cessPerUnit: Money.paise(j['cessPerUnit'] as int? ?? 0),
         taxKind: LineTaxKind.fromValue(j['kind'] as String?),
         isCharge: j['charge'] as bool? ?? false,
+        batchNo: j['batch'] as String? ?? '',
+        batchExpiry: DateTime.tryParse(j['expiry'] as String? ?? ''),
+        serials: ((j['serials'] as List?) ?? const []).cast<String>(),
       );
 }
 
@@ -236,6 +262,12 @@ class BillDraft {
   final RateBps earlyDiscountRate;
   final int earlyDiscountDays;
 
+  /// Where the goods leave from or come to. Null is the usual place.
+  final String? godownId;
+
+  /// Made on the counter screen.
+  final bool isCounterSale;
+
   const BillDraft({
     required this.type,
     required this.partyId,
@@ -274,6 +306,8 @@ class BillDraft {
     this.branchId,
     this.earlyDiscountRate = RateBps.zero,
     this.earlyDiscountDays = 0,
+    this.godownId,
+    this.isCounterSale = false,
   });
 
   /// A saved bill, ready to be edited, repeated or turned into another document.
@@ -326,6 +360,8 @@ class BillDraft {
         branchId: i.branchId,
         earlyDiscountRate: i.earlyDiscountRate,
         earlyDiscountDays: i.earlyDiscountDays,
+        godownId: i.godownId,
+        isCounterSale: i.isCounterSale,
       );
 
   /// The same goods as another document, dated [on]. What belongs to one paper only (its number, its
@@ -363,6 +399,7 @@ class BillDraft {
         branchId: branchId,
         earlyDiscountRate: earlyDiscountRate,
         earlyDiscountDays: earlyDiscountDays,
+        godownId: godownId,
       );
 
   BillDraft inBranch(String? id) => id == branchId
@@ -405,6 +442,8 @@ class BillDraft {
           branchId: id,
           earlyDiscountRate: earlyDiscountRate,
           earlyDiscountDays: earlyDiscountDays,
+          godownId: godownId,
+          isCounterSale: isCounterSale,
         );
 
   Map<String, Object?> toJson() => {
@@ -428,6 +467,7 @@ class BillDraft {
         'branchId': branchId,
         'earlyBps': earlyDiscountRate.bps,
         'earlyDays': earlyDiscountDays,
+        if (godownId != null) 'godown': godownId,
       };
 
   /// What a recurring bill repeats. The dates are given for each new bill.
@@ -457,6 +497,7 @@ class BillDraft {
         branchId: j['branchId'] as String?,
         earlyDiscountRate: RateBps(j['earlyBps'] as int? ?? 0),
         earlyDiscountDays: j['earlyDays'] as int? ?? 0,
+        godownId: j['godown'] as String?,
       );
 }
 
@@ -562,6 +603,9 @@ class BillTotals {
         cessPerUnit: taxed ? l.cessPerUnit : Money.zero,
         taxKind: l.taxKind,
         isCharge: l.isCharge,
+        batchNo: l.batchNo.trim(),
+        batchExpiry: l.batchExpiry,
+        serials: l.serials,
         taxableValue: taxable,
         cgstAmount: tax.cgst,
         sgstAmount: tax.sgst,

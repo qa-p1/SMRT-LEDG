@@ -93,6 +93,9 @@ class TrialBalanceReport {
 }
 
 class ProfitAndLossReport {
+  /// The value of the goods there at the start and at the end. Zero without stock.
+  final Money openingStock;
+  final Money closingStock;
   final Money totalSales;
   final Money otherIncome;
   final Money totalPurchases;
@@ -101,6 +104,8 @@ class ProfitAndLossReport {
   final Map<String, Money> incomeByCategory;
 
   const ProfitAndLossReport({
+    this.openingStock = Money.zero,
+    this.closingStock = Money.zero,
     required this.totalSales,
     required this.otherIncome,
     required this.totalPurchases,
@@ -110,8 +115,11 @@ class ProfitAndLossReport {
   });
 
   Money get totalIncome => totalSales + otherIncome;
-  Money get totalExpenses => totalPurchases + operatingExpenses;
-  Money get grossProfit => totalSales - totalPurchases;
+
+  /// What the goods that were sold had cost.
+  Money get costOfGoods => openingStock + totalPurchases - closingStock;
+  Money get totalExpenses => costOfGoods + operatingExpenses;
+  Money get grossProfit => totalSales - costOfGoods;
   Money get netProfit => totalIncome - totalExpenses;
 
   /// Net margin in basis points (e.g. 2550 = 25.50%).

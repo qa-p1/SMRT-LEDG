@@ -7,6 +7,7 @@ import 'package:smrt_ledger/core/crypto/smrt_vault_codec.dart';
 import 'package:smrt_ledger/core/database/ledger_database.dart';
 import 'package:smrt_ledger/core/database/schema.dart';
 import 'package:smrt_ledger/core/models/bill_draft.dart';
+import 'package:smrt_ledger/core/models/bill_settings.dart';
 import 'package:smrt_ledger/core/models/money.dart';
 import 'package:smrt_ledger/core/storage/sqlite_engine.dart';
 
@@ -16,6 +17,8 @@ import 'package:smrt_ledger/core/storage/sqlite_engine.dart';
 ///   payment and a month-end recurring rule
 /// - `v2_schema3.smrtledg`: written at commit 2bc6b57 (schema 3), with paid, unpaid and cancelled bills,
 ///   a payment recorded with a bill, two without one, and a payment by cheque
+/// - `v2_schema4.smrtledg`: written at commit 6320b24 (schema 4), with a return, a challan, a draft, a
+///   cancelled bill, a post-dated cheque, a recurring bill and bill settings
 Future<LedgerDatabase> openFixture(String name) async {
   final decrypted = await SmrtVaultCodec.decrypt(
     fileBytes: File('test/fixtures/$name').readAsBytesSync(),
@@ -132,6 +135,41 @@ void main() {
     ledger.saveBill(draft, id: old.id);
     expect(ledger.getInvoiceById(old.id)!.invoiceNo, 'INV/26-27/0002');
     expect(ledger.getTrialBalance().isBalanced, isTrue);
+  });
+
+  test('a schema 4 file keeps everything, and can start counting stock', () async {
+    final expected = jsonDecode(
+      File('test/fixtures/v2_schema4.expected.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final ledger = await openFixture('v2_schema4.smrtledg');
+    expect(LedgerSchema.detectSchemaVersion(ledger.db), kLedgerSchemaVersion);
+    expect(
+      {for (final s in ledger.getPartySummaries()) s.party.name: s.netBalance.paise},
+      expected['parties'],
+    );
+    expect(
+      {for (final a in ledger.getPaymentAccounts()) a.name: a.currentBalance.paise},
+      expected['accounts'],
+    );
+    expect(
+      {
+        for (final b in ledger.findBills())
+          b.isDraft ? 'DRAFT' : b.invoiceNo: [b.grandTotal.paise, b.paidAmount.paise, b.status.value],
+      },
+      expected['invoices'],
+    );
+    expect(ledger.getCheques().single.chequeNo, '55');
+    expect(ledger.getRecurringBills().single.title, 'Monthly');
+    expect(ledger.getBillSettings().paper, BillPaper.a5);
+    expect(ledger.getItems(), isEmpty);
+    expect(ledger.getGodowns().single.isDefault, isTrue);
+    expect(ledger.getBalanceSheet().isBalanced, isTrue);
+
+    // Old bills know no items, so they leave the stock alone, also when they are changed.
+    expect(ledger.addItemsFromBills(tracksStock: true), 1);
+    final old = ledger.findBills(types: {VoucherType.saleInvoice}).firstWhere((b) => b.invoiceNo.endsWith('/0002'));
+    ledger.saveBill(BillDraft.of(ledger.getInvoiceById(old.id)!), id: old.id);
+    expect(ledger.getItems().single.onHand, QtyMilli.zero);
   });
 
   test('upgrading twice changes nothing', () async {

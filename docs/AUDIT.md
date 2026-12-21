@@ -105,7 +105,7 @@ Tests named here: `phase2_khata_parties_test` (books and rules), `phase2_flows_t
 ## §4 Phase 3 — Billing, Payments & GST
 
 Tests named here: `phase3_billing_test` (books and rules), `phase3_tax_test` (tax arithmetic), `phase3_gst_test` (returns), `phase3_app_test` (controller, permissions, settings), `phase3_flows_test` (taps through the real app), `bill_pdf_test` (paper), `layout_test`.
-Code: `core/database/billing.dart`, `core/services/tax_calculator.dart`, `gst_returns.dart`, `gstr2b.dart`, `bill_pdf.dart`, `core/state/billing_actions.dart`, and the screens in `ui/screens` and `ui/sheets`.
+Code: `core/database/billing.dart`, `core/database/payments.dart`, `core/models/bill_draft.dart` (tax of a bill), `core/constants/gst_rates.dart`, `core/services/gst_returns.dart`, `gstr2b.dart`, `bill_pdf.dart`, `core/state/billing_actions.dart`, and the screens in `ui/screens` and `ui/sheets`.
 
 ### Payments
 | Spec Item | Status | Where, and what proves it |
@@ -142,7 +142,7 @@ Code: `core/database/billing.dart`, `core/services/tax_calculator.dart`, `gst_re
 | Export GSTR-1 as portal-compatible JSON + Excel | `PARTIAL` | `phase3_gst_test` checks the layout. **To check:** the file in the government's offline tool or on the portal, before a first real filing |
 | E-invoice / e-way bill fields (IRN, ack no., e-way bill no., QR string) stored & printed | `DONE` | `bill_editor_screen.dart`, `bill_pdf_test` |
 | TDS/TCS fields on vouchers + summary report | `DONE` | `phase3_billing_test`, `phase3_gst_test`. The person types the section and amount |
-| Versioned GST rate config with effective dates | `DONE` | Table `gst_rates`. `phase3_tax_test`, `phase3_billing_test` |
+| Versioned GST rate config with effective dates | `DONE` | `gst_rates.dart` with start and end dates, and the table `gst_custom_rates` for rates the user adds. `phase3_tax_test`, `phase3_billing_test` |
 | GST OFF hides all GST UI; switching ON starts from chosen effective date | `DONE` | `phase3_flows_test`, `phase3_billing_test`, `phase3_app_test` |
 
 ---

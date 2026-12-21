@@ -39,6 +39,9 @@ class InvoiceLineItem {
   final Money igstAmount;
   final Money cessAmount;
   final Money lineTotal;
+  final String batchNo;
+  final DateTime? batchExpiry;
+  final List<String> serials;
 
   const InvoiceLineItem({
     required this.id,
@@ -63,6 +66,9 @@ class InvoiceLineItem {
     required this.igstAmount,
     required this.cessAmount,
     required this.lineTotal,
+    this.batchNo = '',
+    this.batchExpiry,
+    this.serials = const [],
   });
 
   Money get totalTax => cgstAmount + sgstAmount + igstAmount + cessAmount;
@@ -159,6 +165,12 @@ class InvoiceLineItem {
       igstAmount: Money.paise(((row['igst_paise'] as num?) ?? 0).toInt()),
       cessAmount: Money.paise(((row['cess_paise'] as num?) ?? 0).toInt()),
       lineTotal: Money.paise(((row['line_total_paise'] as num?) ?? 0).toInt()),
+      batchNo: (row['batch_no'] as String?) ?? '',
+      batchExpiry: DateTime.tryParse((row['batch_expiry'] as String?) ?? ''),
+      serials: [
+        for (final s in ((row['serials'] as String?) ?? '').split('\n'))
+          if (s.isNotEmpty) s,
+      ],
     );
   }
 }
@@ -227,6 +239,8 @@ class Invoice {
   final RateBps earlyDiscountRate;
   final int earlyDiscountDays;
   final String? branchId;
+  final String? godownId;
+  final bool isCounterSale;
   final String notes;
   final String? ledgerEntryId;
   final int version;
@@ -295,6 +309,8 @@ class Invoice {
     this.earlyDiscountRate = RateBps.zero,
     this.earlyDiscountDays = 0,
     this.branchId,
+    this.godownId,
+    this.isCounterSale = false,
     this.notes = '',
     this.ledgerEntryId,
     this.version = 1,
@@ -393,6 +409,8 @@ class Invoice {
       earlyDiscountRate: RateBps((row['early_discount_bps'] as int?) ?? 0),
       earlyDiscountDays: (row['early_discount_days'] as int?) ?? 0,
       branchId: row['branch_id'] as String?,
+      godownId: row['godown_id'] as String?,
+      isCounterSale: row['is_counter_sale'] == 1,
       notes: (row['notes'] as String?) ?? '',
       ledgerEntryId: row['ledger_entry_id'] as String?,
       version: ((row['version'] as num?) ?? 1).toInt(),

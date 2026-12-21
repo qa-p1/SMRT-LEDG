@@ -13,10 +13,12 @@ import 'ledger_database.dart';
 ///   the Recycle Bin, bill numbers unique per series (two suppliers may use the same number)
 /// - 4: billing. One payment over several bills (`payment_links`), cheques, recurring bills, notes,
 ///   exports, TDS/TCS, extra GST rates, GSTR-2B lines, settings
+/// - 5: items and stock. Items with other units, sizes, recipes and price lists; godowns, batches,
+///   serial numbers, stock movements and stock papers; counter sales and the cash count of a day
 ///
 /// Any change to the tables needs a new number here, a step in [LedgerSchema.prepareForUse] and a
 /// test that opens a real file from the previous version (`test/older_files_test.dart`).
-const int kLedgerSchemaVersion = 4;
+const int kLedgerSchemaVersion = 5;
 
 /// Thrown when a file was last saved by a newer app. Opening it here could drop data, so it is refused.
 class NewerSchemaException implements Exception {
@@ -156,6 +158,7 @@ class LedgerSchema {
     }
     if (version == 2) _migrateV2ToV3(db);
     if (version == 2 || version == 3) _migrateV3ToV4(db);
+    if (version >= 2 && version <= 4) _migrateV4ToV5(db);
     createLatest(db);
     if (version == 2 || version == 3) LedgerDatabase(db).finishUpgradeToV4();
   }
@@ -249,6 +252,201 @@ class LedgerSchema {
         db.execute('ROLLBACK;');
       } catch (_) {}
       throw VaultMigrationException('The file could not be upgraded: $e. It has not been changed.');
+    }
+  }
+
+  /// Only adds things. Bills made before this know no items, so they do not touch the stock.
+  static void _migrateV4ToV5(CommonDatabase db) {
+    db.execute('BEGIN IMMEDIATE;');
+    try {
+      _addV5(db);
+      db.execute("INSERT OR REPLACE INTO vault_meta(key, value) VALUES ('schema_version', '5');");
+      db.execute('COMMIT;');
+    } catch (e) {
+      try {
+        db.execute('ROLLBACK;');
+      } catch (_) {}
+      throw VaultMigrationException('The file could not be upgraded: $e. It has not been changed.');
+    }
+  }
+
+  static void _addV5(CommonDatabase db) {
+    const text = "TEXT NOT NULL DEFAULT ''";
+    const zero = 'INTEGER NOT NULL DEFAULT 0';
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS items (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        sku $text,
+        barcode $text,
+        hsn_sac $text,
+        is_service $zero,
+        category $text,
+        unit TEXT NOT NULL DEFAULT 'PCS',
+        purchase_price_paise $zero,
+        sale_price_paise $zero,
+        mrp_paise $zero,
+        gst_rate_bps $zero,
+        cess_rate_bps $zero,
+        cess_per_unit_paise $zero,
+        tax_kind TEXT NOT NULL DEFAULT 'taxable',
+        description $text,
+        tracks_stock INTEGER NOT NULL DEFAULT 1,
+        tracks_batches $zero,
+        tracks_serials $zero,
+        reorder_level_milli $zero,
+        reorder_qty_milli $zero,
+        group_id TEXT REFERENCES items(id) ON DELETE RESTRICT,
+        variant $text,
+        is_group $zero,
+        recipe_makes_milli INTEGER NOT NULL DEFAULT 1000,
+        recipe_extra_paise $zero,
+        image_base64 $text,
+        is_archived $zero,
+        version INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    ''');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS item_units (
+        item_id TEXT NOT NULL REFERENCES items(id) ON DELETE RESTRICT,
+        unit TEXT NOT NULL,
+        holds_milli INTEGER NOT NULL CHECK (holds_milli > 0),
+        barcode $text,
+        sale_price_paise INTEGER,
+        PRIMARY KEY (item_id, unit)
+      );
+    ''');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS item_parts (
+        item_id TEXT NOT NULL REFERENCES items(id) ON DELETE RESTRICT,
+        part_id TEXT NOT NULL REFERENCES items(id) ON DELETE RESTRICT,
+        qty_milli INTEGER NOT NULL CHECK (qty_milli > 0),
+        PRIMARY KEY (item_id, part_id)
+      );
+    ''');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS price_lists (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        adjust_bps $zero,
+        created_at TEXT NOT NULL
+      );
+    ''');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS price_list_items (
+        list_id TEXT NOT NULL REFERENCES price_lists(id) ON DELETE RESTRICT,
+        item_id TEXT NOT NULL REFERENCES items(id) ON DELETE RESTRICT,
+        price_paise INTEGER NOT NULL,
+        PRIMARY KEY (list_id, item_id)
+      );
+    ''');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS godowns (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        address $text,
+        is_default $zero,
+        is_archived $zero,
+        created_at TEXT NOT NULL
+      );
+    ''');
+    db.execute('''
+      INSERT INTO godowns (id, name, is_default, created_at)
+      SELECT 'main', 'Main store', 1, '${DateTime.now().toIso8601String()}'
+      WHERE NOT EXISTS (SELECT 1 FROM godowns);
+    ''');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS item_batches (
+        id TEXT PRIMARY KEY,
+        item_id TEXT NOT NULL REFERENCES items(id) ON DELETE RESTRICT,
+        batch_no TEXT NOT NULL,
+        expiry_date TEXT,
+        created_at TEXT NOT NULL,
+        UNIQUE (item_id, batch_no)
+      );
+    ''');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS stock_papers (
+        id TEXT PRIMARY KEY,
+        doc_no TEXT NOT NULL UNIQUE,
+        kind TEXT NOT NULL,
+        paper_date TEXT NOT NULL,
+        godown_id TEXT NOT NULL REFERENCES godowns(id) ON DELETE RESTRICT,
+        to_godown_id TEXT REFERENCES godowns(id) ON DELETE RESTRICT,
+        reason $text,
+        lines_json TEXT NOT NULL,
+        extra_paise $zero,
+        is_cancelled $zero,
+        created_by $text,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    ''');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS stock_moves (
+        id TEXT PRIMARY KEY,
+        seq INTEGER NOT NULL,
+        item_id TEXT NOT NULL REFERENCES items(id) ON DELETE RESTRICT,
+        godown_id TEXT NOT NULL REFERENCES godowns(id) ON DELETE RESTRICT,
+        batch_id TEXT REFERENCES item_batches(id) ON DELETE RESTRICT,
+        day TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        qty_milli INTEGER NOT NULL CHECK (qty_milli != 0),
+        cost_paise INTEGER,
+        invoice_id TEXT REFERENCES invoices(id) ON DELETE RESTRICT,
+        source_invoice_id TEXT,
+        paper_id TEXT REFERENCES stock_papers(id) ON DELETE RESTRICT
+      );
+    ''');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS stock_serials (
+        move_id TEXT NOT NULL REFERENCES stock_moves(id) ON DELETE RESTRICT,
+        item_id TEXT NOT NULL,
+        serial TEXT NOT NULL,
+        PRIMARY KEY (move_id, serial)
+      );
+    ''');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS counter_days (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE RESTRICT,
+        opened_at TEXT NOT NULL,
+        opened_by $text,
+        opening_paise $zero,
+        opening_count_json TEXT NOT NULL DEFAULT '{}',
+        closed_at TEXT,
+        closed_by $text,
+        closing_paise INTEGER,
+        closing_count_json TEXT NOT NULL DEFAULT '{}',
+        expected_paise INTEGER,
+        difference_voucher_id TEXT REFERENCES vouchers(id) ON DELETE SET NULL,
+        summary_json TEXT NOT NULL DEFAULT '{}',
+        note $text
+      );
+    ''');
+    ensureColumn(db, 'parties', 'price_list_id', 'TEXT REFERENCES price_lists(id) ON DELETE SET NULL');
+    ensureColumn(db, 'invoices', 'godown_id', 'TEXT REFERENCES godowns(id) ON DELETE RESTRICT');
+    ensureColumn(db, 'invoices', 'is_counter_sale', zero);
+    ensureColumn(db, 'invoice_items', 'main_qty_milli', 'INTEGER');
+    ensureColumn(db, 'invoice_items', 'batch_no', text);
+    ensureColumn(db, 'invoice_items', 'batch_expiry', 'TEXT');
+    ensureColumn(db, 'invoice_items', 'serials', text);
+    for (final index in const [
+      'idx_items_name ON items(name COLLATE NOCASE)',
+      'idx_items_barcode ON items(barcode)',
+      'idx_item_units_barcode ON item_units(barcode)',
+      'idx_items_group ON items(group_id)',
+      'idx_stock_moves_item ON stock_moves(item_id, godown_id, batch_id, qty_milli)',
+      'idx_stock_moves_day ON stock_moves(day)',
+      'idx_stock_moves_invoice ON stock_moves(invoice_id)',
+      'idx_stock_moves_paper ON stock_moves(paper_id)',
+      'idx_stock_serials ON stock_serials(item_id, serial)',
+      'idx_invoice_items_item ON invoice_items(item_id)',
+      'idx_invoices_source ON invoices(source_doc_id)',
+    ]) {
+      db.execute('CREATE INDEX IF NOT EXISTS $index;');
     }
   }
 
@@ -732,6 +930,7 @@ class LedgerSchema {
     ensureColumn(db, 'vouchers', 'rate_paise', 'INTEGER');
     _addV3Columns(db);
     _addV4(db);
+    _addV5(db);
     _createInvoiceNumberGuard(db);
 
     // Performance indexes (tuned for 100k+ vouchers & 5k+ parties §5 #15)

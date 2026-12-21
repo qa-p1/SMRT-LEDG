@@ -164,8 +164,16 @@ extension Billing on LedgerDatabase {
       final old = id == null ? null : getInvoiceById(id);
       if (id != null) _assertBillEditable(old, d, draft: draft);
       final posts = !d.type.isNonPostingDoc && !draft;
-      if (posts) _assertDateNotLocked(d.date);
-      if (posts && (old?.ledgerEntryId ?? '').isNotEmpty) _assertDateNotLocked(old!.invoiceDate);
+      final items = {for (final l in d.lines) ?l.itemId: ?getItem(l.itemId ?? '')};
+      if (items.values.where((i) => i.isGroup).firstOrNull case final group?) {
+        throw FinancialIntegrityException('Choose which "${group.name}" it is.');
+      }
+      final movesStock =
+          !draft && d.type.stockDirection != 0 && items.values.any((i) => i.tracksStock);
+      if (posts || movesStock) _assertDateNotLocked(d.date);
+      if ((posts && (old?.ledgerEntryId ?? '').isNotEmpty) || (old != null && _movesStock(old))) {
+        _assertDateNotLocked(old!.invoiceDate);
+      }
 
       final profile = getBusinessProfile();
       final supply = supplyOf(d);
@@ -265,6 +273,8 @@ extension Billing on LedgerDatabase {
         'notes': d.notes.trim(),
         'ledger_entry_id': voucherId,
         'branch_id': (d.branchId ?? '').isEmpty ? null : d.branchId,
+        'godown_id': d.godownId,
+        'is_counter_sale': d.isCounterSale ? 1 : 0,
         'version': (old?.version ?? 0) + 1,
         'updated_at': nowIso,
         if (paidNow.isPositive) 'payment_mode': paidBy.value,
@@ -290,6 +300,10 @@ extension Billing on LedgerDatabase {
           'description': l.description,
           'hsn_sac': l.hsnSac,
           'quantity_milli': l.quantity.milli,
+          'main_qty_milli': items[l.itemId]?.inMainUnit(l.quantity, l.unit).milli,
+          'batch_no': l.batchNo,
+          'batch_expiry': l.batchExpiry?.toIso8601String(),
+          'serials': l.serials.join('\n'),
           'unit': l.unit,
           'unit_price_paise': l.unitPrice.paise,
           'discount_bps': l.discountRate.bps,
@@ -309,6 +323,7 @@ extension Billing on LedgerDatabase {
         });
       }
 
+      _syncStockOfBill(billId);
       if (voucherId != null) {
         _postBill(billId, voucherId, number, fy, d, t, reason: editReason);
         if (d.type == VoucherType.purchaseBill) _syncBillTds(billId, number, d, t);
@@ -878,11 +893,13 @@ extension Billing on LedgerDatabase {
           deleteLedgerEntry(bill.ledgerEntryId!, reason: reason.isEmpty ? 'Moved to Recycle Bin' : reason);
           return;
         }
+        if (_movesStock(bill)) _assertDateNotLocked(bill.invoiceDate);
         _updateRow('invoices', id, {
           'deleted_at': clock().toIso8601String(),
           'deleted_by': _activeProfileName,
           'delete_reason': reason,
         });
+        _syncStockOfBill(id);
         recordAuditEvent(
           eventType: 'DOCUMENT_DELETED',
           summary: 'Moved ${bill.invoiceType.label.toLowerCase()} ${bill.invoiceNo} to the Recycle Bin',
@@ -905,6 +922,8 @@ extension Billing on LedgerDatabase {
         final bill = getInvoiceById(id);
         if (bill == null || bill.deletedAt == null) return;
         _updateRow('invoices', id, {'deleted_at': null, 'deleted_by': null, 'delete_reason': null});
+        _syncStockOfBill(id);
+        if (_movesStock(bill)) _assertDateNotLocked(bill.invoiceDate);
         recordAuditEvent(
           eventType: 'DOCUMENT_RESTORED',
           summary: 'Restored ${bill.invoiceType.label.toLowerCase()} ${bill.invoiceNo}',
