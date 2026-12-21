@@ -17,6 +17,7 @@ import '../models/books.dart';
 import '../models/business_profile.dart';
 import '../models/counter.dart';
 import '../models/invoice.dart';
+import '../models/forecast.dart';
 import '../models/item.dart';
 import '../models/ledger_entry.dart';
 import '../models/money.dart';
@@ -24,10 +25,13 @@ import '../models/party.dart';
 import '../models/payment_account.dart';
 import '../models/payments.dart';
 import '../models/report_models.dart';
+import '../models/report_spec.dart';
+import '../models/report_table.dart';
 import '../models/stock.dart';
 import '../models/vault_entities.dart';
 import '../services/gst_returns.dart';
 import '../services/gstr2b.dart';
+import '../services/gst_dates.dart';
 import '../services/schedules.dart';
 import '../services/stock_costs.dart';
 import '../utils/date_helpers.dart';
@@ -41,6 +45,7 @@ part 'billing.dart';
 part 'books.dart';
 part 'counter.dart';
 part 'items.dart';
+part 'reports.dart';
 part 'payments.dart';
 part 'stock.dart';
 
@@ -3088,6 +3093,38 @@ class LedgerDatabase {
   // Financial Statements & Analytics (Derived Strictly from `journal_lines`)
   // ---------------------------------------------------------------------------
 
+  /// Money that came into and left cash and bank. Moving it between our own accounts is neither.
+  ({Money into, Money out}) _moneyMoved(DateTime from, DateTime to) {
+    final r = db.select(
+      '''
+      SELECT COALESCE(SUM(MAX(n, 0)), 0) AS into_paise, COALESCE(SUM(MAX(-n, 0)), 0) AS out_paise FROM (
+        SELECT SUM(j.debit_paise - j.credit_paise) AS n
+        FROM journal_lines j INNER JOIN vouchers v ON v.id = j.voucher_id INNER JOIN accounts a ON a.id = j.account_id
+        WHERE a.payment_account_type IS NOT NULL AND v.voucher_type != 'opening'
+          AND v.deleted_at IS NULL AND v.status != 'cancelled' AND v.entry_date >= ? AND v.entry_date < ?
+        GROUP BY v.id
+      );
+      ''',
+      [_dayText(from), _dayText(DateTime(to.year, to.month, to.day + 1))],
+    ).first;
+    return (
+      into: Money.paise((r['into_paise'] as num).toInt()),
+      out: Money.paise((r['out_paise'] as num).toInt()),
+    );
+  }
+
+  /// Costs entered for [day], other than purchase bills.
+  Money _expensesOn(DateTime day) => Money.paise((db.select(
+        '''
+        SELECT COALESCE(SUM(j.debit_paise - j.credit_paise), 0) AS n
+        FROM journal_lines j INNER JOIN vouchers v ON v.id = j.voucher_id INNER JOIN accounts a ON a.id = j.account_id
+        WHERE a.account_group = 'Expenses' AND v.invoice_id IS NULL
+          AND v.deleted_at IS NULL AND v.status != 'cancelled' AND v.entry_date >= ? AND v.entry_date < ?;
+        ''',
+        [_dayText(day), _dayText(DateTime(day.year, day.month, day.day + 1))],
+      ).first['n'] as num)
+          .toInt());
+
   DashboardStats getDashboardStats() {
     final parties = getPartySummaries();
     var totalRec = 0;
@@ -3119,8 +3156,6 @@ class LedgerDatabase {
     final monthRow = db.select(
       '''
       SELECT
-        COALESCE(SUM(CASE WHEN voucher_type IN ('you_got', 'cash_in') THEN amount_paise ELSE 0 END), 0) AS inflow,
-        COALESCE(SUM(CASE WHEN voucher_type IN ('you_gave', 'cash_out') THEN amount_paise ELSE 0 END), 0) AS outflow,
         COALESCE(SUM(CASE WHEN voucher_type = 'sale_invoice' THEN amount_paise ELSE 0 END), 0) AS sales,
         COALESCE(SUM(CASE WHEN voucher_type = 'purchase_bill' THEN amount_paise ELSE 0 END), 0) AS purchases,
         COALESCE(SUM(CASE WHEN voucher_type = 'sale_invoice' AND gst_applied = 1 THEN cgst_paise + sgst_paise + igst_paise + cess_paise ELSE 0 END), 0) AS out_gst,
@@ -3134,9 +3169,7 @@ class LedgerDatabase {
     final todayRow = db.select(
       '''
       SELECT
-        COALESCE(SUM(CASE WHEN voucher_type = 'sale_invoice' THEN amount_paise ELSE 0 END), 0) AS sales,
-        COALESCE(SUM(CASE WHEN voucher_type IN ('you_got', 'cash_in') THEN amount_paise ELSE 0 END), 0) AS collections,
-        COALESCE(SUM(CASE WHEN voucher_type = 'cash_out' THEN amount_paise ELSE 0 END), 0) AS expenses
+        COALESCE(SUM(CASE WHEN voucher_type = 'sale_invoice' THEN amount_paise ELSE 0 END), 0) AS sales
       FROM vouchers
       WHERE deleted_at IS NULL AND status != 'cancelled' AND entry_date >= ? AND entry_date <= ?;
       ''',
@@ -3147,25 +3180,14 @@ class LedgerDatabase {
     final monthFmt = DateFormat('MMM');
     for (var i = 5; i >= 0; i--) {
       final mDate = DateTime(now.year, now.month - i, 1);
-      final mStart = DateTime(mDate.year, mDate.month, 1).toIso8601String();
-      final mEnd = DateTime(mDate.year, mDate.month + 1, 0, 23, 59, 59).toIso8601String();
-      final r = db.select(
-        '''
-        SELECT
-          COALESCE(SUM(CASE WHEN voucher_type IN ('you_got', 'cash_in') THEN amount_paise ELSE 0 END), 0) AS inflow,
-          COALESCE(SUM(CASE WHEN voucher_type IN ('you_gave', 'cash_out') THEN amount_paise ELSE 0 END), 0) AS outflow
-        FROM vouchers
-        WHERE deleted_at IS NULL AND status != 'cancelled' AND entry_date >= ? AND entry_date <= ?;
-        ''',
-        [mStart, mEnd],
-      ).first;
+      final moved = _moneyMoved(mDate, DateTime(mDate.year, mDate.month + 1, 0));
       history.add(
         MonthlyCashflowPoint(
           monthLabel: monthFmt.format(mDate),
           year: mDate.year,
           month: mDate.month,
-          inflow: Money.paise(((r['inflow'] as num?) ?? 0).toInt()),
-          outflow: Money.paise(((r['outflow'] as num?) ?? 0).toInt()),
+          inflow: moved.into,
+          outflow: moved.out,
         ),
       );
     }
@@ -3179,13 +3201,13 @@ class LedgerDatabase {
       payablePartyCount: payCount,
       totalPartyCount: parties.length,
       totalCashAndBank: Money.paise(totalCashAndBank),
-      monthInflow: Money.paise(((monthRow['inflow'] as num?) ?? 0).toInt()),
-      monthOutflow: Money.paise(((monthRow['outflow'] as num?) ?? 0).toInt()),
+      monthInflow: history.last.inflow,
+      monthOutflow: history.last.outflow,
       monthSales: Money.paise(((monthRow['sales'] as num?) ?? 0).toInt()),
       monthPurchases: Money.paise(((monthRow['purchases'] as num?) ?? 0).toInt()),
       todaySales: Money.paise(((todayRow['sales'] as num?) ?? 0).toInt()),
-      todayCollections: Money.paise(((todayRow['collections'] as num?) ?? 0).toInt()),
-      todayExpenses: Money.paise(((todayRow['expenses'] as num?) ?? 0).toInt()),
+      todayCollections: _moneyMoved(now, now).into,
+      todayExpenses: _expensesOn(now),
       outputGstThisMonth: Money.paise(((monthRow['out_gst'] as num?) ?? 0).toInt()),
       inputGstThisMonth: Money.paise(((monthRow['in_gst'] as num?) ?? 0).toInt()),
       cashflowHistory: history,

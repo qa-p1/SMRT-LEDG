@@ -29,6 +29,9 @@ class ReportTable {
   /// What each row is about, to open it when tapped.
   final List<String?> ids;
 
+  /// Rows that are a heading or a sum.
+  final Set<int> bold;
+
   const ReportTable({
     required this.title,
     this.about = '',
@@ -36,6 +39,7 @@ class ReportTable {
     required this.rows,
     this.totals,
     this.ids = const [],
+    this.bold = const {},
   });
 
   static String text(Object? v, {String Function(Money)? money}) => switch (v) {

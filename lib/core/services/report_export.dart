@@ -101,7 +101,7 @@ class ReportExport {
               decoration: pw.BoxDecoration(color: PdfColor.fromHex('#F6F5F1')),
               children: [for (final c in t.columns) cell(c.title, right: c.isNumber, bold: true)],
             ),
-            for (final r in t.rows) row(r),
+            for (final (i, r) in t.rows.indexed) row(r, bold: t.bold.contains(i)),
             if (t.totals != null) row(t.totals!, bold: true, fill: '#F6F5F1'),
           ],
         ),

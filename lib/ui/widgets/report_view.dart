@@ -83,7 +83,7 @@ class _ReportTableViewState extends State<ReportTableView> {
         final words = t.columns.where((col) => col.kind == ColumnKind.text).fold(0.0, (f, col) => f + col.flex);
         final extra = words == 0 ? 0.0 : (width - natural) / words;
         double w(ReportColumn col) => widthOf(col) + (col.kind == ColumnKind.text ? extra * col.flex : 0);
-        Widget row(List<Object?> cells, {bool head = false, bool total = false, String? id}) {
+        Widget row(List<Object?> cells, {bool head = false, bool total = false, bool bold = false, String? id}) {
           final line = Container(
             color: head || total ? c.surfaceSubtle : null,
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -102,8 +102,8 @@ class _ReportTableViewState extends State<ReportTableView> {
                         style: head
                             ? TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: c.inkSecondary)
                             : t.columns[i].isNumber
-                                ? SmrtTheme.numeric(size: 13, weight: total ? FontWeight.w700 : FontWeight.w500)
-                                : TextStyle(fontSize: 13, fontWeight: total ? FontWeight.w700 : FontWeight.w500),
+                                ? SmrtTheme.numeric(size: 13, weight: total || bold ? FontWeight.w700 : FontWeight.w500)
+                                : TextStyle(fontSize: 13, fontWeight: total || bold ? FontWeight.w700 : FontWeight.w500),
                       ),
                     ),
                   ),
@@ -126,7 +126,7 @@ class _ReportTableViewState extends State<ReportTableView> {
                   row([for (final col in t.columns) col.title], head: true),
                   for (final (i, r) in t.rows.take(_shown).indexed) ...[
                     Divider(height: 1, color: c.border),
-                    row(r, id: i < t.ids.length ? t.ids[i] : null),
+                    row(r, id: i < t.ids.length ? t.ids[i] : null, bold: t.bold.contains(i)),
                   ],
                   if (t.rows.length > _shown)
                     TextButton(

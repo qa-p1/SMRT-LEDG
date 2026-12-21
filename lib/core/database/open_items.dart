@@ -96,6 +96,14 @@ extension OpenItems on LedgerDatabase {
           ),
       ];
 
+  /// What falls due on each day, in ([owedToUs]) or out. Late amounts are on their own past day.
+  List<({DateTime due, bool owedToUs, Money unpaid})> getDueAmounts() => [
+        for (final r in db.select(
+          _query('SELECT due, net > 0 AS ours, SUM(unpaid) AS n FROM item GROUP BY due, net > 0 ORDER BY due'),
+        ))
+          (due: DateTime.parse(r['due'] as String), owedToUs: r['ours'] == 1, unpaid: Money.paise(r['n'] as int)),
+      ];
+
   /// Per party: the oldest due date among unpaid items, how much is past its due date, and the
   /// unpaid amount by age in days past due (not yet due, 1–30, 31–60, 61–90, over 90).
   Map<String, OpenItemTotals> getOpenItemTotals({String? partyId}) {
