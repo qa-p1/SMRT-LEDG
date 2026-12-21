@@ -365,6 +365,48 @@ class BillDraft {
         earlyDiscountDays: earlyDiscountDays,
       );
 
+  BillDraft inBranch(String? id) => id == branchId
+      ? this
+      : BillDraft(
+          type: type,
+          partyId: partyId,
+          date: date,
+          dueDate: dueDate,
+          placeOfSupply: placeOfSupply,
+          supplyKind: supplyKind,
+          isReverseCharge: isReverseCharge,
+          isTaxInclusive: isTaxInclusive,
+          lines: lines,
+          discountRate: discountRate,
+          discountFlat: discountFlat,
+          roundOff: roundOff,
+          itc: itc,
+          number: number,
+          sourceId: sourceId,
+          againstNo: againstNo,
+          againstDate: againstDate,
+          reason: reason,
+          tcsRate: tcsRate,
+          tdsRate: tdsRate,
+          taxSection: taxSection,
+          vehicleNo: vehicleNo,
+          lrNo: lrNo,
+          transporter: transporter,
+          ewayBillNo: ewayBillNo,
+          irn: irn,
+          ackNo: ackNo,
+          einvoiceQr: einvoiceQr,
+          portCode: portCode,
+          shippingBillNo: shippingBillNo,
+          shippingBillDate: shippingBillDate,
+          shippingAddress: shippingAddress,
+          customFields: customFields,
+          notes: notes,
+          branchId: id,
+          earlyDiscountRate: earlyDiscountRate,
+          earlyDiscountDays: earlyDiscountDays,
+        );
+
   Map<String, Object?> toJson() => {
         'type': type.value,
         'partyId': partyId,

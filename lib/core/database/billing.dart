@@ -11,11 +11,13 @@ extension Billing on LedgerDatabase {
   /// Whether a document of [type] dated [day] shows GST. Bills from before GST was switched on have
   /// none. A composition dealer charges none, but still sees the GST on what they buy.
   bool gstAppliesTo(VoucherType type, DateTime day) {
+    return _isRegisteredOn(day) && !(type.isSalesSide && getBusinessProfile().compositionScheme);
+  }
+
+  bool _isRegisteredOn(DateTime day) {
     final p = getBusinessProfile();
-    if (!p.gstEnabled) return false;
     final from = p.gstEffectiveDate;
-    if (from != null && _dayOf(day).isBefore(_dayOf(from))) return false;
-    return !(type.isSalesSide && p.compositionScheme);
+    return p.gstEnabled && (from == null || !_dayOf(day).isBefore(_dayOf(from)));
   }
 
   static DateTime _dayOf(DateTime d) => DateTime(d.year, d.month, d.day);
@@ -88,6 +90,35 @@ extension Billing on LedgerDatabase {
       );
     });
   }
+
+  BillSettings getBillSettings() => BillSettings.decode(getSetting('billing'));
+
+  void saveBillSettings(BillSettings s) {
+    final problem = s.prefixProblem(getBusinessProfile());
+    if (problem != null) throw FinancialIntegrityException(problem);
+    setSetting('billing', s.encode());
+  }
+
+  /// The goods and services on earlier bills, each as it was billed last, most used first.
+  List<BillLine> itemsUsedBefore({required bool forSale}) => [
+        for (final r in db.select(
+          '''
+          SELECT it.*, COUNT(*) OVER (PARTITION BY lower(trim(it.item_name))) AS times,
+            ROW_NUMBER() OVER (
+              PARTITION BY lower(trim(it.item_name)) ORDER BY i.invoice_date DESC, i.created_at DESC
+            ) AS newest
+          FROM invoice_items it INNER JOIN invoices i ON i.id = it.invoice_id
+          WHERE i.deleted_at IS NULL AND i.status != 'cancelled' AND it.is_charge = 0
+            AND i.doc_type IN (${forSale ? _kSaleTypes : _kPurchaseTypes})
+          ORDER BY newest, times DESC, it.item_name LIMIT 500;
+          ''',
+        ))
+          if (r['newest'] == 1) BillLine.of(InvoiceLineItem.fromRow(r)),
+      ];
+
+  static const _kSaleTypes =
+      "'sale_invoice', 'estimate', 'proforma', 'sales_order', 'delivery_challan'";
+  static const _kPurchaseTypes = "'purchase_bill', 'purchase_order'";
 
   // ---------------------------------------------------------------------------
   // Saving a document
@@ -188,7 +219,8 @@ extension Billing on LedgerDatabase {
         'is_union_territory':
             !t.isInterstate && (findIndianStateByCode(profile.stateCode)?.usesUtgst ?? false) ? 1 : 0,
         'is_reverse_charge': d.isReverseCharge ? 1 : 0,
-        'is_composition': d.type.isSalesSide && profile.compositionScheme ? 1 : 0,
+        'is_composition':
+            d.type.isSalesSide && profile.compositionScheme && _isRegisteredOn(d.date) ? 1 : 0,
         'is_export_lut': d.supplyKind.isUnderLut ? 1 : 0,
         'is_tax_inclusive': d.isTaxInclusive ? 1 : 0,
         'supply_kind': d.supplyKind.value,
@@ -665,6 +697,25 @@ extension Billing on LedgerDatabase {
           [billId],
         ))
           (entry: LedgerEntry.fromRow(r), amount: Money.paise(r['link_paise'] as int)),
+      ];
+
+  LedgerEntry? getEntryById(String id) => db
+      .select(
+        'SELECT v.*, p.name AS party_name, a.name AS account_name FROM vouchers v '
+        'LEFT JOIN parties p ON p.id = v.party_id LEFT JOIN accounts a ON a.id = v.account_id WHERE v.id = ?;',
+        [id],
+      )
+      .map(LedgerEntry.fromRow)
+      .firstOrNull;
+
+  /// The bills a payment was made for, with how much went to each.
+  List<(String billNo, Money amount)> getBillsPaidBy(String entryId) => [
+        for (final r in db.select(
+          'SELECT i.invoice_no, l.amount_paise FROM payment_links l INNER JOIN invoices i ON i.id = l.invoice_id '
+          'WHERE l.voucher_id = ? ORDER BY i.invoice_date, i.created_at;',
+          [entryId],
+        ))
+          (r['invoice_no'] as String, Money.paise(r['amount_paise'] as int)),
       ];
 
   /// Everything the GST returns from [from] to [to] need.

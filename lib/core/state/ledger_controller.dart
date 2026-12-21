@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../constants/accounting_constants.dart';
+import '../constants/gst_rates.dart';
 import '../crypto/recovery_key.dart';
 import '../crypto/smrt_vault_codec.dart';
 import '../database/access_control.dart';
@@ -14,21 +15,30 @@ import '../database/open_items.dart';
 import '../database/phase2_khata_ops.dart';
 import '../database/sample_vault_seeder.dart';
 import '../database/schema.dart';
+import '../device/printer.dart';
 import '../models/account.dart';
+import '../models/bill_draft.dart';
+import '../models/bill_settings.dart';
 import '../models/business_profile.dart';
 import '../models/invoice.dart';
 import '../models/ledger_entry.dart';
 import '../models/money.dart';
 import '../models/party.dart';
 import '../models/payment_account.dart';
+import '../models/payments.dart';
 import '../models/report_models.dart';
 import '../models/vault_entities.dart';
+import '../services/bill_pdf.dart';
 import '../services/csv_export_service.dart';
+import '../services/gst_returns.dart';
+import '../services/gstr2b.dart';
 import '../services/pdf_export_service.dart';
 import '../services/vcf_contact_parser.dart';
 import '../storage/sqlite_engine.dart';
 import '../storage/vault_file_store.dart';
 import '../utils/date_helpers.dart';
+
+part 'billing_actions.dart';
 
 const String _kThemePrefKey = 'smrt_theme_mode_v1';
 const String _kAutoLockPrefKey = 'smrt_auto_lock_minutes_v1';
@@ -1952,12 +1962,6 @@ class LedgerController extends ChangeNotifier {
       (db) => db.purgeFromRecycleBin(id));
   }
 
-  Future<void> cancelInvoice(String invoiceId, {required String reason}) async {
-    await _commitMutation(
-      (_) => Access(delete: true, invoiceId: invoiceId),
-      (db) => db.cancelInvoice(invoiceId, reason: reason));
-  }
-
   Future<String> createInvoice({
     required VoucherType invoiceType,
     required String partyId,
@@ -2049,11 +2053,6 @@ class LedgerController extends ChangeNotifier {
       (entityType == 'voucher' ? _readerFor(entityId) : _reader(const Access(balances: true)))
           ?.getEntityVersions(entityType, entityId) ??
       const [];
-
-  Invoice? getInvoiceById(String invoiceId) {
-    final inv = _reader(const Access())?.getInvoiceById(invoiceId);
-    return inv != null && activePermissions.allowsParty(inv.partyId) ? inv : null;
-  }
 
   List<LedgerEntry> queryEntries({
     DateTime? startDate,
@@ -2184,25 +2183,6 @@ class LedgerController extends ChangeNotifier {
       mimeType: 'application/pdf',
       subject: '${summary.party.name} — Party Ledger Statement',
       text: message,
-    );
-  }
-
-  Future<String?> exportInvoicePdf(String invoiceId) async {
-    _reader(Access(export: true, invoiceId: invoiceId));
-    final invoice = getInvoiceById(invoiceId);
-    if (invoice == null) throw StateError('Invoice not found');
-    final party = getPartySummary(invoice.partyId)?.party;
-    final bytes = await PdfExportService.generateInvoicePdf(
-      business: profile,
-      invoice: invoice,
-      party: party,
-    );
-    final safeNo = invoice.invoiceNo.replaceAll(RegExp(r'[^a-zA-Z0-9]+'), '_');
-    return _export(
-      fileName: '$safeNo.pdf',
-      bytes: bytes,
-      mimeType: 'application/pdf',
-      subject: '${invoice.invoiceNo} — ${profile.businessName}',
     );
   }
 

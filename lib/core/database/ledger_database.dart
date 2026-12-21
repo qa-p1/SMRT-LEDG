@@ -11,6 +11,7 @@ import '../constants/gst_rates.dart';
 import '../constants/indian_states.dart';
 import '../models/account.dart';
 import '../models/bill_draft.dart';
+import '../models/bill_settings.dart';
 import '../models/business_profile.dart';
 import '../models/invoice.dart';
 import '../models/ledger_entry.dart';
@@ -424,7 +425,7 @@ class LedgerDatabase {
       case VoucherType.youGot:
         return p.receiptPrefix;
       default:
-        return type.prefix;
+        return getBillSettings().prefixOf(type, p);
     }
   }
 
@@ -470,13 +471,21 @@ class LedgerDatabase {
     // Guard: warn/block changing FY start month if entries already exist
     if (old.fyStartMonth != profile.fyStartMonth) {
       final count = ((db.select(
-        "SELECT COUNT(*) AS c FROM vouchers WHERE deleted_at IS NULL AND voucher_type != 'opening';",
+        "SELECT (SELECT COUNT(*) FROM vouchers WHERE deleted_at IS NULL AND voucher_type != 'opening') "
+        '+ (SELECT COUNT(*) FROM invoices) AS c;',
       ).first['c'] as num)).toInt();
       if (count > 0) {
         throw const FinancialIntegrityException(
           'Cannot change Financial Year start month after transactions exist. Create a new financial year or migrate books first.',
         );
       }
+    }
+    if (old.invoicePrefix != profile.invoicePrefix ||
+        old.purchasePrefix != profile.purchasePrefix ||
+        old.paymentPrefix != profile.paymentPrefix ||
+        old.receiptPrefix != profile.receiptPrefix) {
+      final problem = getBillSettings().prefixProblem(profile);
+      if (problem != null) throw FinancialIntegrityException(problem);
     }
 
     db.execute(

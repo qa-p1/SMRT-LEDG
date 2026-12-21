@@ -1,4 +1,5 @@
 import '../constants/accounting_constants.dart';
+import '../models/invoice.dart';
 import '../models/ledger_entry.dart';
 import '../models/vault_entities.dart';
 import 'ledger_database.dart';
@@ -106,6 +107,10 @@ extension AccessControl on LedgerDatabase {
         !perm.restrictedVoucherTypes.contains(type.value)) {
       deny('use ${type.label} entries');
     }
+    if (need.invoiceId != null) {
+      final bill = getInvoiceById(need.invoiceId!);
+      if (bill != null && visibleBills([bill]).isEmpty) deny('work with ${bill.invoiceNo}');
+    }
     for (final v in _touchedVouchers(need)) {
       if (!_canSee(p, v)) deny('work with ${v.voucherNo}');
     }
@@ -122,6 +127,32 @@ extension AccessControl on LedgerDatabase {
     if (p == null) return const [];
     if (p.isOwner || !p.permissions.isLimited) return all;
     return all.where((v) => _canSee(p, v)).toList();
+  }
+
+  /// Keeps only the bills, quotes and orders the profile in use may see.
+  List<Invoice> visibleBills(List<Invoice> all) {
+    final p = getActiveProfileRecord();
+    if (p == null) return const [];
+    if (p.isOwner || !p.permissions.isLimited) return all;
+    final perm = p.permissions;
+    final own = perm.canView
+        ? const <String>{}
+        : {
+            for (final r in db.select(
+              "SELECT entity_id FROM entity_versions WHERE entity_type = 'invoice' AND version = 1 AND changed_by_profile_id = ?;",
+              [p.id],
+            ))
+              r['entity_id'] as String,
+          };
+    return [
+      for (final b in all)
+        if ((perm.canView || own.contains(b.id)) &&
+            perm.allowsParty(b.partyId) &&
+            (perm.restrictedBranchIds.isEmpty || perm.restrictedBranchIds.contains(b.branchId)) &&
+            (perm.restrictedVoucherTypes.isEmpty ||
+                perm.restrictedVoucherTypes.contains(b.invoiceType.value)))
+          b,
+    ];
   }
 
   /// The branch a new entry goes to. A profile limited to one branch always posts there; one
