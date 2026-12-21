@@ -159,7 +159,7 @@ Tests named here: `phase4_stock_test` (stock and money), `phase4_app_test` (pric
 | Low-stock alerts & reorder level | `DONE` | Notice on the overview, "Running low" and the report "To buy". `phase4_stock_test`, `layout_test` |
 | Multiple godowns & stock transfers | `DONE` | `GodownsSheet`, a godown on each bill. `phase4_stock_test`, `phase4_flows_test` |
 | Batch & expiry; serial/IMEI tracking | `DONE` | On purchases, sales, stock papers and printed bills. `phase4_stock_test`, `phase4_flows_test` |
-| Inventory valuation: FIFO & weighted average | `DONE` | `stock_costs.dart`. `phase4_stock_test`, with 200 random days where nothing may be lost |
+| Inventory valuation: FIFO & weighted average | `DONE` | `stock_costs.dart`. `phase4_stock_test`, with 200 random stock histories for each method, where no money may be lost |
 | Bill of materials (BOM) / assembly | `DONE` | "Made from other items" and "Make some". `phase4_stock_test`, `phase4_flows_test` |
 | Price lists (retail, wholesale, per party) | `DONE` | `price_lists_screen.dart`, chosen in the party form. `phase4_app_test`, `phase4_flows_test` |
 | Barcode scan & barcode label generator/print | `DONE` | `scanner.dart`, `label_pdf.dart`. USB and Bluetooth scanners type into any search field (`phase4_flows_test`). **Real device:** the camera scanner and a label printer. The camera is not offered in the browser, on Windows or on Linux |
