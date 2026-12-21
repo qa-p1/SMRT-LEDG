@@ -87,8 +87,8 @@ class ReminderService {
           symbol: business.currencySymbol,
           indianGrouping: business.indianNumbering,
         );
-    final dueStr = partySummary.earliestOverdueDate != null
-        ? DateHelpers.shortDate.format(partySummary.earliestOverdueDate!)
+    final dueStr = partySummary.oldestUnpaidDueDate != null
+        ? DateHelpers.shortDate.format(partySummary.oldestUnpaidDueDate!)
         : DateHelpers.shortDate.format(DateTime.now());
     final upiLink =
         buildUpiDeepLink(business: business, partySummary: partySummary) ??
@@ -114,9 +114,9 @@ class ReminderService {
           indianGrouping: business.indianNumbering,
         );
     final dateStr = DateHelpers.shortDate.format(DateTime.now());
-    final dueDate = partySummary.earliestOverdueDate;
+    final dueDate = partySummary.oldestUnpaidDueDate;
     final dueSuffixEn = dueDate != null
-        ? ' (Due since ${DateHelpers.shortDate.format(dueDate)})'
+        ? ' (Due ${partySummary.hasOverdue ? 'since' : 'on'} ${DateHelpers.shortDate.format(dueDate)})'
         : '';
     final dueSuffixHi = dueDate != null
         ? ' (देय तिथि: ${DateHelpers.shortDate.format(dueDate)})'

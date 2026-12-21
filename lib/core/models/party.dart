@@ -136,7 +136,12 @@ class PartySummary {
   final Money netBalance;
   final int entryCount;
   final DateTime? lastEntryDate;
-  final DateTime? earliestOverdueDate;
+
+  /// Due date of the oldest item that is not fully paid. It can still be in the future.
+  final DateTime? oldestUnpaidDueDate;
+
+  /// The unpaid part of everything whose due date has passed.
+  final Money overdueAmount;
 
   const PartySummary({
     required this.party,
@@ -145,7 +150,8 @@ class PartySummary {
     required this.netBalance,
     required this.entryCount,
     this.lastEntryDate,
-    this.earliestOverdueDate,
+    this.oldestUnpaidDueDate,
+    this.overdueAmount = Money.zero,
   });
 
   bool get isReceivable => netBalance.isPositive;
@@ -153,10 +159,5 @@ class PartySummary {
   bool get isSettled => netBalance.isZero;
   bool get isOverCreditLimit =>
       party.creditLimit.isPositive && netBalance > party.creditLimit;
-  bool get hasOverdue {
-    if (isSettled || earliestOverdueDate == null) return false;
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    return earliestOverdueDate!.isBefore(today);
-  }
+  bool get hasOverdue => overdueAmount.isPositive;
 }

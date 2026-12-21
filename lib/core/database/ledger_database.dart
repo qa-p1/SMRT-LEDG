@@ -19,6 +19,7 @@ import '../models/report_models.dart';
 import '../models/vault_entities.dart';
 import '../utils/date_helpers.dart';
 import 'access_control.dart';
+import 'open_items.dart';
 import 'schema.dart';
 
 /// Thrown when an operation violates financial immutability (e.g. hard-deleting a party with history).
@@ -212,8 +213,13 @@ class LedgerDatabase {
     );
   }
 
+  bool _inTransaction = false;
+
+  /// All or nothing. Inside another one, [action] simply becomes part of it.
   T _runInTransaction<T>(T Function() action) {
+    if (_inTransaction) return action();
     db.execute('BEGIN IMMEDIATE;');
+    _inTransaction = true;
     try {
       final result = action();
       db.execute('COMMIT;');
@@ -223,6 +229,8 @@ class LedgerDatabase {
         db.execute('ROLLBACK;');
       } catch (_) {}
       rethrow;
+    } finally {
+      _inTransaction = false;
     }
   }
 
@@ -1155,16 +1163,20 @@ class LedgerDatabase {
   // Parties (Balances strictly derived from `journal_lines`, Archive not Delete)
   // ---------------------------------------------------------------------------
 
-  List<PartySummary> getPartySummaries({bool includeArchived = false}) {
-    final where = includeArchived ? '' : 'WHERE p.is_archived = 0';
+  List<PartySummary> getPartySummaries({bool includeArchived = false, String? partyId}) {
+    final where = partyId != null
+        ? 'WHERE p.id = ?'
+        : includeArchived
+            ? ''
+            : 'WHERE p.is_archived = 0';
+    final open = getOpenItemTotals(partyId: partyId);
     final rows = db.select('''
       SELECT
         p.*,
         COALESCE(jl.sum_dr, 0) AS total_debit_paise,
         COALESCE(jl.sum_cr, 0) AS total_credit_paise,
         COALESCE(vc.entry_count, 0) AS entry_count,
-        vc.last_entry_date AS last_entry_date,
-        vc.earliest_due_date AS earliest_due_date
+        vc.last_entry_date AS last_entry_date
       FROM parties p
       LEFT JOIN (
         SELECT
@@ -1180,15 +1192,14 @@ class LedgerDatabase {
         SELECT
           party_id,
           COUNT(id) AS entry_count,
-          MAX(entry_date) AS last_entry_date,
-          MIN(CASE WHEN due_date IS NOT NULL AND due_date != '' THEN due_date ELSE NULL END) AS earliest_due_date
+          MAX(entry_date) AS last_entry_date
         FROM vouchers
         WHERE party_id IS NOT NULL AND deleted_at IS NULL AND status != 'cancelled' AND voucher_type != 'opening'
         GROUP BY party_id
       ) vc ON vc.party_id = p.id
       $where
       ORDER BY COALESCE(vc.last_entry_date, p.updated_at) DESC;
-    ''');
+    ''', [?partyId]);
 
     return rows.map((row) {
       final party = Party.fromRow(row);
@@ -1196,7 +1207,7 @@ class LedgerDatabase {
       final totalCr = Money.paise(((row['total_credit_paise'] as num?) ?? 0).toInt());
       final net = totalDr - totalCr;
       final lastDateStr = row['last_entry_date'] as String?;
-      final dueStr = row['earliest_due_date'] as String?;
+      final unpaid = open[party.id];
       return PartySummary(
         party: party,
         totalDebit: totalDr,
@@ -1204,17 +1215,14 @@ class LedgerDatabase {
         netBalance: net,
         entryCount: ((row['entry_count'] as num?) ?? 0).toInt(),
         lastEntryDate: lastDateStr != null ? DateTime.tryParse(lastDateStr) : null,
-        earliestOverdueDate: dueStr != null ? DateTime.tryParse(dueStr) : null,
+        oldestUnpaidDueDate: unpaid?.oldestDueDate,
+        overdueAmount: unpaid?.overdue ?? Money.zero,
       );
     }).toList();
   }
 
   PartySummary? getPartySummary(String partyId) {
-    final all = getPartySummaries(includeArchived: true);
-    for (final s in all) {
-      if (s.party.id == partyId) return s;
-    }
-    return null;
+    return getPartySummaries(partyId: partyId).firstOrNull;
   }
 
   /// Creates a party, or edits one when [id] is given.
@@ -3260,67 +3268,24 @@ class LedgerDatabase {
     );
   }
 
-  /// Aging Report with 0–30 / 31–60 / 61–90 / 90+ buckets (§4 Phase 5).
+  /// Unpaid amounts by how long they are past their due date (§4 Phase 5).
   List<AgingRow> getAgingReport({required bool receivables}) {
-    final summaries = getPartySummaries().where(
-      (s) => receivables ? s.isReceivable : s.isPayable,
-    );
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final rows = <AgingRow>[];
-
-    for (final s in summaries) {
-      var remaining = s.netBalance.abs().paise;
-      final entries = getEntries(partyId: s.party.id);
-      var current = 0;
-      var d1To30 = 0;
-      var d31To60 = 0;
-      var d61To90 = 0;
-      var d90Plus = 0;
-      var maxOverdue = 0;
-
-      for (final e in entries) {
-        if (remaining <= 0) break;
-        final matchesSide = receivables ? e.isDebit : e.isCredit;
-        if (!matchesSide) continue;
-        final chunk = e.amount.paise > remaining ? remaining : e.amount.paise;
-        remaining -= chunk;
-        final refDate = e.dueDate ?? e.entryDate;
-        final age = today
-            .difference(DateTime(refDate.year, refDate.month, refDate.day))
-            .inDays;
-        if (age > maxOverdue) maxOverdue = age;
-        if (age <= 0) {
-          current += chunk;
-        } else if (age <= 30) {
-          d1To30 += chunk;
-        } else if (age <= 60) {
-          d31To60 += chunk;
-        } else if (age <= 90) {
-          d61To90 += chunk;
-        } else {
-          d90Plus += chunk;
-        }
-      }
-      if (remaining > 0) current += remaining;
-
-      rows.add(
-        AgingRow(
-          partySummary: s,
-          currentAmount: Money.paise(current),
-          days1To30: Money.paise(d1To30),
-          days31To60: Money.paise(d31To60),
-          days61To90: Money.paise(d61To90),
-          days90Plus: Money.paise(d90Plus),
-          maxOverdueDays: maxOverdue,
-        ),
-      );
-    }
-
-    rows.sort((a, b) => b.partySummary.netBalance.abs().compareTo(
-          a.partySummary.netBalance.abs(),
-        ));
-    return rows;
+    final open = getOpenItemTotals();
+    return [
+      for (final s in getPartySummaries())
+        if (receivables ? s.isReceivable : s.isPayable)
+          if (open[s.party.id] case final t?)
+            AgingRow(
+              partySummary: s,
+              currentAmount: t.byAge[0],
+              days1To30: t.byAge[1],
+              days31To60: t.byAge[2],
+              days61To90: t.byAge[3],
+              days90Plus: t.byAge[4],
+              maxOverdueDays: t.maxDaysOverdue,
+            ),
+    ]..sort((a, b) =>
+        b.partySummary.netBalance.abs().compareTo(a.partySummary.netBalance.abs()));
   }
 
   /// Pure Double-Entry Trial Balance derived STRICTLY from `journal_lines` (ZERO synthetic plugs §3.7!).

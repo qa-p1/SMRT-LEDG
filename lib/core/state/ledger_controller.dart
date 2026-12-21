@@ -1560,6 +1560,9 @@ class LedgerController extends ChangeNotifier {
     String unit = 'PCS',
     String frequency = 'daily',
     required DateTime nextRunDate,
+    DateTime? endDate,
+    PaymentMode paymentMode = PaymentMode.credit,
+    String? accountId,
     String narration = '',
     bool isActive = true,
   }) async {
@@ -1583,6 +1586,9 @@ class LedgerController extends ChangeNotifier {
         unit: unit,
         frequency: frequency,
         nextRunDate: nextRunDate,
+        endDate: endDate,
+        paymentMode: paymentMode,
+        accountId: accountId,
         narration: narration,
         isActive: isActive,
       );
@@ -1602,15 +1608,13 @@ class LedgerController extends ChangeNotifier {
       (db) => db.deleteRecurringKhataRule(id));
   }
 
-  Future<int> postDueRecurringKhataRules() async {
-    var count = 0;
-    await _commitMutation(
-      (_) => const Access(create: true),
-      (db) {
-      count = db.postDueRecurringKhataRules().length;
-    });
-    return count;
-  }
+  /// Posts due recurring entries for the parties this profile may see.
+  Future<RecurringPostResult> postDueRecurringKhataRules() => _commitMutation(
+        (_) => const Access(create: true),
+        (db) => db.postDueRecurringKhataRules(
+          where: (r) => activePermissions.allowsParty(r.partyId),
+        ),
+      );
 
   Future<String> addSplitPaymentEntry({
     required VoucherType voucherType,

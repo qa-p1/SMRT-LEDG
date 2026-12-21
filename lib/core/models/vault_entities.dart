@@ -416,6 +416,12 @@ class RecurringKhataRule {
   final String unit;
   final String frequency; // 'daily', 'weekly', 'monthly'
   final DateTime nextRunDate;
+
+  /// For a monthly rule, the day of the month it is meant for. Shorter months use their last day.
+  final int anchorDay;
+  final DateTime? endDate;
+  final PaymentMode paymentMode;
+  final String? accountId;
   final String narration;
   final bool isActive;
   final DateTime createdAt;
@@ -432,6 +438,10 @@ class RecurringKhataRule {
     this.unit = 'PCS',
     required this.frequency,
     required this.nextRunDate,
+    required this.anchorDay,
+    this.endDate,
+    this.paymentMode = PaymentMode.credit,
+    this.accountId,
     this.narration = '',
     this.isActive = true,
     required this.createdAt,
@@ -446,6 +456,7 @@ class RecurringKhataRule {
   factory RecurringKhataRule.fromRow(Map<String, Object?> row) {
     final qty = (row['qty_milli'] as num?)?.toInt();
     final rate = (row['rate_paise'] as num?)?.toInt();
+    final next = DateTime.parse(row['next_run_date'] as String);
     return RecurringKhataRule(
       id: row['id'] as String,
       title: row['title'] as String,
@@ -457,14 +468,28 @@ class RecurringKhataRule {
       unitRate: rate != null && rate > 0 ? Money.paise(rate) : null,
       unit: (row['unit'] as String?) ?? 'PCS',
       frequency: (row['frequency'] as String?) ?? 'monthly',
-      nextRunDate: DateTime.tryParse((row['next_run_date'] as String?) ?? '') ??
-          DateTime.now(),
+      nextRunDate: next,
+      anchorDay: (row['anchor_day'] as int?) ?? next.day,
+      endDate: DateTime.tryParse((row['end_date'] as String?) ?? ''),
+      paymentMode: PaymentMode.fromValue(row['payment_mode'] as String?),
+      accountId: row['account_id'] as String?,
       narration: (row['narration'] as String?) ?? '',
       isActive: ((row['is_active'] as num?)?.toInt() ?? 1) == 1,
       createdAt: DateTime.tryParse((row['created_at'] as String?) ?? '') ??
           DateTime.now(),
     );
   }
+}
+
+/// What happened when due recurring entries were posted.
+class RecurringPostResult {
+  /// IDs of the new entries.
+  final List<String> posted;
+
+  /// Rules that could not be posted. Nothing was changed for them.
+  final List<({RecurringKhataRule rule, String reason})> failed;
+
+  const RecurringPostResult({required this.posted, required this.failed});
 }
 
 /// Collection call/visit log & Promise-to-Pay record for a party (§4 Phase 2).

@@ -88,13 +88,16 @@ class DateHelpers {
     return d.isBefore(today);
   }
 
+  /// Calendar days from [from] to [to], ignoring the time of day and clock changes.
+  static int daysBetween(DateTime from, DateTime to) =>
+      DateTime.utc(to.year, to.month, to.day)
+          .difference(DateTime.utc(from.year, from.month, from.day))
+          .inDays;
+
   static int daysOverdue(DateTime? dueDate) {
     if (dueDate == null) return 0;
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final d = DateTime(dueDate.year, dueDate.month, dueDate.day);
-    final diff = today.difference(d).inDays;
-    return diff > 0 ? diff : 0;
+    final days = daysBetween(dueDate, DateTime.now());
+    return days > 0 ? days : 0;
   }
 
   static String formatBytes(int bytes) {

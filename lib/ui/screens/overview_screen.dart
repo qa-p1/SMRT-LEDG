@@ -602,7 +602,7 @@ class OverviewScreen extends StatelessWidget {
             )
           else
             ...overdue.map((s) {
-              final days = DateHelpers.daysOverdue(s.earliestOverdueDate);
+              final days = DateHelpers.daysOverdue(s.oldestUnpaidDueDate);
               return Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: Row(

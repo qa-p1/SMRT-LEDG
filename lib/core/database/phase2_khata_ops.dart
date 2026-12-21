@@ -1,7 +1,10 @@
+import 'dart:math';
+
 import '../constants/accounting_constants.dart';
 import '../models/money.dart';
 import '../models/vault_entities.dart';
 import '../services/vcf_contact_parser.dart';
+import '../utils/date_helpers.dart';
 import 'access_control.dart';
 import 'ledger_database.dart';
 
@@ -264,87 +267,160 @@ extension Phase2KhataOps on LedgerDatabase {
     String unit = 'PCS',
     String frequency = 'daily', // 'daily', 'weekly', 'monthly'
     required DateTime nextRunDate,
+    DateTime? endDate,
+    PaymentMode paymentMode = PaymentMode.credit,
+    String? accountId,
     String narration = '',
     bool isActive = true,
   }) {
-    final rid = id ?? newUuid();
-    db.execute(
-      '''
-      INSERT OR REPLACE INTO recurring_khata (
-        id, title, party_id, voucher_type, amount_paise, qty_milli, rate_paise,
-        unit, frequency, next_run_date, narration, is_active, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-      ''',
-      [
-        rid,
-        title.trim(),
-        partyId,
-        voucherType.value,
-        amount.paise,
-        quantity?.milli,
-        unitRate?.paise,
-        unit.trim().isEmpty ? 'PCS' : unit.trim(),
-        frequency,
-        nextRunDate.toIso8601String(),
-        narration.trim(),
-        isActive ? 1 : 0,
-        DateTime.now().toIso8601String(),
-      ],
-    );
-    return rid;
-  }
-
-  void toggleRecurringKhataRule(String id, bool isActive) {
-    db.execute(
-      'UPDATE recurring_khata SET is_active = ? WHERE id = ?;',
-      [isActive ? 1 : 0, id],
-    );
-  }
-
-  void deleteRecurringKhataRule(String id) {
-    db.execute('DELETE FROM recurring_khata WHERE id = ?;', [id]);
-  }
-
-  /// Posts all active recurring khata rules due on or before [asOfDate] and advances `next_run_date`.
-  List<String> postDueRecurringKhataRules({DateTime? asOfDate}) {
-    final cutoff = asOfDate ?? DateTime.now();
-    final cutoffEnd = DateTime(cutoff.year, cutoff.month, cutoff.day, 23, 59, 59);
-    final rules = getRecurringKhataRules(activeOnly: true)
-        .where((r) => !r.nextRunDate.isAfter(cutoffEnd))
-        .toList();
-    final postedIds = <String>[];
-
-    for (final r in rules) {
-      final entryId = addLedgerEntry(
-        voucherType: r.voucherType,
-        partyId: r.partyId,
-        amount: r.amount,
-        entryDate: r.nextRunDate,
-        quantity: r.quantity,
-        unit: r.unit,
-        unitRate: r.unitRate,
-        category: 'Recurring Khata',
-        narration: r.narration.isNotEmpty
-            ? '${r.title} · ${r.narration}'
-            : r.title,
-      );
-      postedIds.add(entryId);
-
-      final nextDate = switch (r.frequency) {
-        'daily' => r.nextRunDate.add(const Duration(days: 1)),
-        'weekly' => r.nextRunDate.add(const Duration(days: 7)),
-        _ => DateTime(
-            r.nextRunDate.year,
-            r.nextRunDate.month + 1,
-            r.nextRunDate.day,
-          ),
-      };
-      db.execute(
-        'UPDATE recurring_khata SET next_run_date = ? WHERE id = ?;',
-        [nextDate.toIso8601String(), r.id],
-      );
+    if (title.trim().isEmpty) throw ArgumentError('Give the recurring entry a name.');
+    if (!amount.isPositive) throw ArgumentError('Enter an amount greater than zero.');
+    final next = _dateOnly(nextRunDate);
+    if (endDate != null && endDate.isBefore(next)) {
+      throw ArgumentError('The end date is before the next entry.');
     }
-    return postedIds;
+    return runInTransaction(() {
+      final old = id == null
+          ? null
+          : db.select('SELECT * FROM recurring_khata WHERE id = ?;', [id]).firstOrNull;
+      // A monthly rule for the 31st posts on Feb 28 but must go back to the 31st in March, so the
+      // intended day is remembered. It only changes when the user picks another date.
+      final sameDate = old != null && _dateOnly(DateTime.parse(old['next_run_date'] as String)) == next;
+      final anchor = sameDate ? (old['anchor_day'] as int? ?? next.day) : next.day;
+      final rid = (old?['id'] as String?) ?? id ?? newUuid();
+      final values = {
+        'title': title.trim(),
+        'party_id': partyId,
+        'voucher_type': voucherType.value,
+        'amount_paise': amount.paise,
+        'qty_milli': quantity?.milli,
+        'rate_paise': unitRate?.paise,
+        'unit': unit.trim().isEmpty ? 'PCS' : unit.trim(),
+        'frequency': frequency,
+        'next_run_date': next.toIso8601String(),
+        'anchor_day': anchor,
+        'end_date': endDate == null ? null : _dateOnly(endDate).toIso8601String(),
+        'payment_mode': paymentMode.value,
+        'account_id': accountId,
+        'narration': narration.trim(),
+        'is_active': isActive ? 1 : 0,
+      };
+      if (old == null) {
+        final row = {'id': rid, ...values, 'created_at': DateTime.now().toIso8601String()};
+        db.execute(
+          'INSERT INTO recurring_khata (${row.keys.join(', ')}) VALUES (${List.filled(row.length, '?').join(', ')});',
+          [...row.values],
+        );
+      } else {
+        db.execute(
+          'UPDATE recurring_khata SET ${values.keys.map((k) => '$k = ?').join(', ')} WHERE id = ?;',
+          [...values.values, rid],
+        );
+      }
+      recordAuditEvent(
+        eventType: old == null ? 'RECURRING_CREATED' : 'RECURRING_EDITED',
+        summary: 'Recurring entry "${title.trim()}": ${amount.format()} $frequency',
+        entityType: 'recurring',
+        entityId: rid,
+        oldValues: old == null ? null : {for (final k in values.keys) k: old[k]},
+        newValues: values,
+      );
+      return rid;
+    });
+  }
+
+  void toggleRecurringKhataRule(String id, bool isActive) =>
+      _changeRule(id, isActive ? 'RECURRING_RESUMED' : 'RECURRING_PAUSED', () {
+        db.execute(
+          'UPDATE recurring_khata SET is_active = ? WHERE id = ?;',
+          [isActive ? 1 : 0, id],
+        );
+      });
+
+  /// Removes the schedule only. Entries it has posted stay.
+  void deleteRecurringKhataRule(String id) => _changeRule(id, 'RECURRING_DELETED', () {
+        db.execute('DELETE FROM recurring_khata WHERE id = ?;', [id]);
+      });
+
+  void _changeRule(String id, String eventType, void Function() change) {
+    final rule = getRecurringKhataRules().where((r) => r.id == id).firstOrNull;
+    if (rule == null) return;
+    runInTransaction(() {
+      change();
+      recordAuditEvent(
+        eventType: eventType,
+        summary: 'Recurring entry "${rule.title}"',
+        entityType: 'recurring',
+        entityId: id,
+      );
+    });
+  }
+
+  static DateTime _dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
+
+  static DateTime _nextOccurrence(RecurringKhataRule r, DateTime date) {
+    switch (r.frequency) {
+      case 'daily':
+        return DateTime(date.year, date.month, date.day + 1);
+      case 'weekly':
+        return DateTime(date.year, date.month, date.day + 7);
+      default:
+        final lastDay = DateTime(date.year, date.month + 2, 0).day;
+        return DateTime(date.year, date.month + 1, min(r.anchorDay, lastDay));
+    }
+  }
+
+  /// Posts every occurrence that is due by [asOfDate], including ones missed while the app was not
+  /// opened. Each rule is posted completely or not at all, and each occurrence only once, however
+  /// often this is called. Only rules that pass [where] are looked at.
+  RecurringPostResult postDueRecurringKhataRules({
+    DateTime? asOfDate,
+    bool Function(RecurringKhataRule rule)? where,
+  }) {
+    final cutoff = _dateOnly(asOfDate ?? DateTime.now());
+    final posted = <String>[];
+    final failed = <({RecurringKhataRule rule, String reason})>[];
+
+    for (final r in getRecurringKhataRules(activeOnly: true)) {
+      if (where != null && !where(r)) continue;
+      var next = _dateOnly(r.nextRunDate);
+      if (next.isAfter(cutoff)) continue;
+      final ids = <String>[];
+      try {
+        runInTransaction(() {
+          bool ended() => r.endDate != null && next.isAfter(_dateOnly(r.endDate!));
+          while (!next.isAfter(cutoff) && !ended()) {
+            final key = 'recurring:${r.id}:${next.toIso8601String().substring(0, 10)}';
+            final already = db.select('SELECT 1 FROM vouchers WHERE idempotency_key = ?;', [key]);
+            if (already.isEmpty) {
+              ids.add(addLedgerEntry(
+                voucherType: r.voucherType,
+                partyId: r.partyId,
+                accountId: r.accountId,
+                amount: r.amount,
+                entryDate: next,
+                quantity: r.quantity,
+                unit: r.unit,
+                unitRate: r.unitRate,
+                paymentMode: r.paymentMode,
+                category: 'Recurring Khata',
+                narration: r.narration.isEmpty ? r.title : '${r.title} · ${r.narration}',
+                idempotencyKey: key,
+              ));
+            }
+            next = _nextOccurrence(r, next);
+          }
+          db.execute(
+            'UPDATE recurring_khata SET next_run_date = ?, is_active = ? WHERE id = ?;',
+            [next.toIso8601String(), ended() ? 0 : 1, r.id],
+          );
+        });
+        posted.addAll(ids);
+      } catch (e) {
+        failed.add((rule: r, reason: '$e'));
+      }
+    }
+    return RecurringPostResult(posted: posted, failed: failed);
   }
 
   // ---------------------------------------------------------------------------
@@ -558,8 +634,6 @@ extension Phase2KhataOps on LedgerDatabase {
   /// Offline "Collect Today" list: receivable parties (excluding `doNotRemind`),
   /// sorted by overdue days DESC then outstanding balance DESC, ready for area/route grouping.
   List<CollectTodayItem> getCollectTodayList({String? routeFilter}) {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
     final parties = getPartySummaries(includeArchived: false)
         .where((s) => s.isReceivable && !s.party.doNotRemind)
         .toList();
@@ -571,16 +645,11 @@ extension Phase2KhataOps on LedgerDatabase {
           s.party.areaRoute.trim().toLowerCase() != routeFilter.trim().toLowerCase()) {
         continue;
       }
-      var overdueDays = 0;
-      if (s.earliestOverdueDate != null &&
-          s.earliestOverdueDate!.isBefore(today)) {
-        overdueDays = today.difference(s.earliestOverdueDate!).inDays;
-      }
       final followups = getPartyFollowups(s.party.id);
       items.add(
         CollectTodayItem(
           summary: s,
-          overdueDays: overdueDays,
+          overdueDays: DateHelpers.daysOverdue(s.oldestUnpaidDueDate),
           latestFollowup: followups.isNotEmpty ? followups.first : null,
         ),
       );
@@ -595,84 +664,62 @@ extension Phase2KhataOps on LedgerDatabase {
     return items;
   }
 
-  /// Computes a FIFO-approximated Payment Behaviour Score (on-time % & average delay days)
-  /// from chronological party debits with due dates vs credits received.
+  /// How reliably a party pays: which share of its bills was paid by the due date, and how many
+  /// days late they were on average. Payments are matched to bills as in `open_items.dart`. A bill
+  /// that is unpaid but not due yet says nothing either way and is left out.
   PartyPaymentScore getPartyPaymentScore(String partyId) {
-    final rows = getPartyLedgerRows(partyId).reversed.toList(); // oldest first
-    final debits = <({DateTime dueDate, int amountPaise})>[];
-    final credits = <({DateTime date, int amountPaise})>[];
+    final creditDays = getPartySummary(partyId)?.party.creditDays ?? 0;
+    final bills = <_ScoredBill>[];
+    final payments = <_Payment>[];
+    for (final r in db.select(
+      '''
+      SELECT v.entry_date, v.due_date, v.invoice_id, v.voucher_type,
+        SUM(j.debit_paise - j.credit_paise) AS net
+      FROM journal_lines j INNER JOIN vouchers v ON v.id = j.voucher_id
+      WHERE j.party_id = ? AND v.deleted_at IS NULL AND v.status != 'cancelled'
+      GROUP BY v.id ORDER BY v.entry_date, v.entry_seq;
+      ''',
+      [partyId],
+    )) {
+      final date = DateTime.parse(r['entry_date'] as String);
+      final due = DateTime.tryParse((r['due_date'] as String?) ?? '') ??
+          DateTime(date.year, date.month, date.day + creditDays);
+      final net = r['net'] as int;
+      final invoiceId = r['invoice_id'] as String?;
+      if (net > 0) bills.add(_ScoredBill(due, net, invoiceId));
+      if (net < 0) payments.add(_Payment(date, -net, invoiceId));
+    }
 
-    final party = getPartySummary(partyId)?.party;
-    final defaultCreditDays = party?.creditDays ?? 30;
-
-    for (final r in rows) {
-      final e = r.entry;
-      if (e.isDebit && e.debitAmount.isPositive) {
-        final due = e.dueDate ?? e.entryDate.add(Duration(days: defaultCreditDays));
-        debits.add((dueDate: due, amountPaise: e.debitAmount.paise));
-      } else if (e.isCredit && e.creditAmount.isPositive) {
-        credits.add((date: e.entryDate, amountPaise: e.creditAmount.paise));
+    void settle(_ScoredBill bill, _Payment payment) {
+      final paid = min(bill.unpaid, payment.left);
+      if (paid == 0) return;
+      bill.unpaid -= paid;
+      payment.left -= paid;
+      if (bill.lastPaid == null || payment.date.isAfter(bill.lastPaid!)) {
+        bill.lastPaid = payment.date;
       }
     }
 
-    if (debits.isEmpty) {
-      return const PartyPaymentScore(
-        onTimePercent: 100,
-        avgDelayDays: 0,
-        evaluatedBills: 0,
-      );
+    for (final p in payments.where((p) => p.invoiceId != null)) {
+      bills.where((b) => b.invoiceId == p.invoiceId).forEach((b) => settle(b, p));
+    }
+    for (final b in bills) {
+      payments.forEach((p) => settle(b, p));
     }
 
-    var crIdx = 0;
-    var crRem = credits.isNotEmpty ? credits.first.amountPaise : 0;
-    var onTimeCount = 0;
-    var totalDelayDays = 0;
-    var evaluated = 0;
     final today = DateTime.now();
-
-    for (final dr in debits) {
-      var drRem = dr.amountPaise;
-      DateTime? settledDate;
-      while (drRem > 0 && crIdx < credits.length) {
-        final take = drRem < crRem ? drRem : crRem;
-        drRem -= take;
-        crRem -= take;
-        if (drRem == 0) {
-          settledDate = credits[crIdx].date;
-        }
-        if (crRem == 0) {
-          crIdx++;
-          if (crIdx < credits.length) crRem = credits[crIdx].amountPaise;
-        }
-      }
-
-      if (settledDate != null) {
-        evaluated++;
-        final delay = settledDate.difference(dr.dueDate).inDays;
-        if (delay <= 0) {
-          onTimeCount++;
-        } else {
-          totalDelayDays += delay;
-        }
-      } else if (dr.dueDate.isBefore(today)) {
-        evaluated++;
-        totalDelayDays += today.difference(dr.dueDate).inDays;
-      }
+    final delays = [
+      for (final b in bills)
+        if (b.unpaid == 0 || DateHelpers.daysOverdue(b.due) > 0)
+          DateHelpers.daysBetween(b.due, b.unpaid == 0 ? b.lastPaid! : today),
+    ];
+    if (delays.isEmpty) {
+      return const PartyPaymentScore(onTimePercent: 100, avgDelayDays: 0, evaluatedBills: 0);
     }
-
-    if (evaluated == 0) {
-      return const PartyPaymentScore(
-        onTimePercent: 100,
-        avgDelayDays: 0,
-        evaluatedBills: 0,
-      );
-    }
-    final pct = ((onTimeCount * 100) / evaluated).round().clamp(0, 100);
-    final avgDelay = (totalDelayDays / evaluated).round();
     return PartyPaymentScore(
-      onTimePercent: pct,
-      avgDelayDays: avgDelay < 0 ? 0 : avgDelay,
-      evaluatedBills: evaluated,
+      onTimePercent: (delays.where((d) => d <= 0).length * 100 / delays.length).round(),
+      avgDelayDays: (delays.fold(0, (t, d) => t + max(0, d)) / delays.length).round(),
+      evaluatedBills: delays.length,
     );
   }
 
@@ -707,4 +754,19 @@ extension Phase2KhataOps on LedgerDatabase {
     }
     return imported;
   }
+}
+
+class _ScoredBill {
+  final DateTime due;
+  int unpaid;
+  final String? invoiceId;
+  DateTime? lastPaid;
+  _ScoredBill(this.due, this.unpaid, this.invoiceId);
+}
+
+class _Payment {
+  final DateTime date;
+  int left;
+  final String? invoiceId;
+  _Payment(this.date, this.left, this.invoiceId);
 }
