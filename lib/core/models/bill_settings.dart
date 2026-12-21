@@ -57,6 +57,9 @@ class BillSettings {
   final RateBps compositionRate;
   final bool filesQuarterly;
 
+  /// Sale prices of items are what the customer pays, GST included. New sale bills start that way too.
+  final bool pricesIncludeTax;
+
   const BillSettings({
     this.paper = BillPaper.a4,
     this.letterheadTopMm = 45,
@@ -74,6 +77,7 @@ class BillSettings {
     this.hsnDigits = 4,
     this.compositionRate = const RateBps(100),
     this.filesQuarterly = false,
+    this.pricesIncludeTax = false,
   });
 
   BillSettings copyWith({
@@ -93,6 +97,7 @@ class BillSettings {
     int? hsnDigits,
     RateBps? compositionRate,
     bool? filesQuarterly,
+    bool? pricesIncludeTax,
   }) =>
       BillSettings(
         paper: paper ?? this.paper,
@@ -111,6 +116,7 @@ class BillSettings {
         hsnDigits: hsnDigits ?? this.hsnDigits,
         compositionRate: compositionRate ?? this.compositionRate,
         filesQuarterly: filesQuarterly ?? this.filesQuarterly,
+        pricesIncludeTax: pricesIncludeTax ?? this.pricesIncludeTax,
       );
 
   String prefixOf(VoucherType type, BusinessProfile p) => switch (type) {
@@ -155,6 +161,7 @@ class BillSettings {
         'hsnDigits': hsnDigits,
         'compositionBps': compositionRate.bps,
         'quarterly': filesQuarterly,
+        'pricesWithTax': pricesIncludeTax,
       };
 
   String encode() => jsonEncode(toJson());
@@ -183,6 +190,7 @@ class BillSettings {
       hsnDigits: j['hsnDigits'] as int? ?? d.hsnDigits,
       compositionRate: RateBps(j['compositionBps'] as int? ?? d.compositionRate.bps),
       filesQuarterly: j['quarterly'] as bool? ?? false,
+      pricesIncludeTax: j['pricesWithTax'] as bool? ?? false,
     );
   }
 }

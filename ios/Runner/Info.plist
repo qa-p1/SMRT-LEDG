@@ -40,7 +40,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>To photograph bills, parties and your logo. Photos are kept only inside your encrypted file.</string>
+	<string>To photograph bills, items, parties and your logo, and to read barcodes. Photos are kept only inside your encrypted file.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>To record voice notes for your entries. They are kept only inside your encrypted file.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

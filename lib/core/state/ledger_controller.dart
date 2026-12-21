@@ -20,25 +20,33 @@ import '../models/account.dart';
 import '../models/bill_draft.dart';
 import '../models/bill_settings.dart';
 import '../models/business_profile.dart';
+import '../models/counter.dart';
 import '../models/invoice.dart';
+import '../models/item.dart';
 import '../models/ledger_entry.dart';
 import '../models/money.dart';
 import '../models/party.dart';
 import '../models/payment_account.dart';
 import '../models/payments.dart';
 import '../models/report_models.dart';
+import '../models/report_table.dart';
+import '../models/stock.dart';
 import '../models/vault_entities.dart';
 import '../services/bill_pdf.dart';
 import '../services/csv_export_service.dart';
 import '../services/gst_returns.dart';
 import '../services/gstr2b.dart';
+import '../services/item_import.dart';
+import '../services/label_pdf.dart';
 import '../services/pdf_export_service.dart';
+import '../services/report_export.dart';
 import '../services/vcf_contact_parser.dart';
 import '../storage/sqlite_engine.dart';
 import '../storage/vault_file_store.dart';
 import '../utils/date_helpers.dart';
 
 part 'billing_actions.dart';
+part 'stock_actions.dart';
 
 const String _kThemePrefKey = 'smrt_theme_mode_v1';
 const String _kAutoLockPrefKey = 'smrt_auto_lock_minutes_v1';
@@ -132,6 +140,7 @@ class LedgerController extends ChangeNotifier {
   List<RecurringKhataRule> _recurringRules = [];
   List<LedgerAccount> _chartOfAccounts = [];
   List<PartySummary> _parties = [];
+  List<ItemStock>? _itemsCache;
   List<PartySummary> _archivedParties = [];
   List<PaymentAccount> _accounts = [];
   List<LedgerEntry> _recentEntries = [];
@@ -1072,6 +1081,7 @@ class LedgerController extends ChangeNotifier {
   }
 
   void _reloadSnapshots() {
+    _itemsCache = null;
     final db = _ledgerDb;
     if (db == null) return;
     _profile = db.getBusinessProfile();

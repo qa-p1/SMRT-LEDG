@@ -5,16 +5,9 @@ import '../models/ledger_entry.dart';
 import '../models/party.dart';
 import '../models/report_models.dart';
 import '../utils/date_helpers.dart';
+import 'csv.dart';
 
 class CsvExportService {
-  static String _esc(Object? value) {
-    final s = (value ?? '').toString();
-    if (s.contains(',') || s.contains('"') || s.contains('\n')) {
-      return '"${s.replaceAll('"', '""')}"';
-    }
-    return s;
-  }
-
   static Uint8List exportPartiesCsv(List<PartySummary> parties) {
     final buf = StringBuffer();
     buf.writeln(
@@ -42,7 +35,7 @@ class CsvExportService {
           status,
           p.creditLimit.toInputString(),
           p.areaRoute,
-        ].map(_esc).join(','),
+        ].map(Csv.cell).join(','),
       );
     }
     return Uint8List.fromList(utf8.encode(buf.toString()));
@@ -74,7 +67,7 @@ class CsvExportService {
           e.referenceNo,
           e.narration,
           'v${e.version}',
-        ].map(_esc).join(','),
+        ].map(Csv.cell).join(','),
       );
     }
     return Uint8List.fromList(utf8.encode(buf.toString()));
@@ -97,7 +90,7 @@ class CsvExportService {
           b.igst.toInputString(),
           b.cess.toInputString(),
           b.totalTax.toInputString(),
-        ].map(_esc).join(','),
+        ].map(Csv.cell).join(','),
       );
     }
     for (final b in report.inwardRateBuckets) {
@@ -112,7 +105,7 @@ class CsvExportService {
           b.igst.toInputString(),
           b.cess.toInputString(),
           b.totalTax.toInputString(),
-        ].map(_esc).join(','),
+        ].map(Csv.cell).join(','),
       );
     }
     buf.writeln('');
@@ -129,7 +122,7 @@ class CsvExportService {
           h.igst.toInputString(),
           h.cess.toInputString(),
           h.totalTax.toInputString(),
-        ].map(_esc).join(','),
+        ].map(Csv.cell).join(','),
       );
     }
     return Uint8List.fromList(utf8.encode(buf.toString()));
