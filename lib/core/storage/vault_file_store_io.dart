@@ -636,6 +636,7 @@ Future<String?> exportOrShareBytes({
   required Uint8List bytes,
   required String mimeType,
   String? subject,
+  String? text,
   bool preferSaveDialog = false,
 }) async {
   if (preferSaveDialog ||
@@ -663,7 +664,7 @@ Future<String?> exportOrShareBytes({
     ShareParams(
       files: [XFile(file.path, mimeType: mimeType, name: fileName)],
       subject: subject ?? fileName,
-      text: subject,
+      text: text ?? subject,
     ),
   );
   return result.status == ShareResultStatus.dismissed ? null : 'Shared $fileName';

@@ -345,6 +345,7 @@ void main() {
         required bytes,
         required mimeType,
         subject,
+        text,
         preferSaveDialog = false,
       }) async {
         if (fileName.contains('Daybook')) return null; // The user cancels this one.

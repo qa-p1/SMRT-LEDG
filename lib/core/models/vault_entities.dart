@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import '../constants/accounting_constants.dart';
 import 'money.dart';
@@ -36,6 +37,37 @@ class ProfilePermissions {
     this.restrictedBranchIds = const [],
     this.restrictedVoucherTypes = const [],
   });
+
+  ProfilePermissions copyWith({
+    bool? canView,
+    bool? canCreate,
+    bool? canEdit,
+    bool? canDelete,
+    bool? canViewBalances,
+    bool? canViewProfit,
+    bool? canExport,
+    bool? canManageSettings,
+    bool? canApproveExpenses,
+    bool? canUnlockPeriods,
+    List<String>? restrictedPartyIds,
+    List<String>? restrictedBranchIds,
+    List<String>? restrictedVoucherTypes,
+  }) =>
+      ProfilePermissions(
+        canView: canView ?? this.canView,
+        canCreate: canCreate ?? this.canCreate,
+        canEdit: canEdit ?? this.canEdit,
+        canDelete: canDelete ?? this.canDelete,
+        canViewBalances: canViewBalances ?? this.canViewBalances,
+        canViewProfit: canViewProfit ?? this.canViewProfit,
+        canExport: canExport ?? this.canExport,
+        canManageSettings: canManageSettings ?? this.canManageSettings,
+        canApproveExpenses: canApproveExpenses ?? this.canApproveExpenses,
+        canUnlockPeriods: canUnlockPeriods ?? this.canUnlockPeriods,
+        restrictedPartyIds: restrictedPartyIds ?? this.restrictedPartyIds,
+        restrictedBranchIds: restrictedBranchIds ?? this.restrictedBranchIds,
+        restrictedVoucherTypes: restrictedVoucherTypes ?? this.restrictedVoucherTypes,
+      );
 
   /// Nothing allowed. Used while nobody has been chosen.
   static const none = ProfilePermissions(
@@ -357,6 +389,23 @@ class EntryAttachment {
 }
 
 /// Reusable Khata entry template for frequent amounts/items (§4 Phase 2).
+/// A photo, voice note or document that is about to be added to an entry.
+class NewAttachment {
+  final String fileName;
+  final String mimeType;
+
+  /// 'photo', 'voice' or 'document'.
+  final String type;
+  final Uint8List bytes;
+
+  const NewAttachment({
+    required this.fileName,
+    required this.mimeType,
+    required this.type,
+    required this.bytes,
+  });
+}
+
 class EntryTemplate {
   final String id;
   final String name;
@@ -576,6 +625,15 @@ class CollectTodayItem {
   bool get isScheduledNow {
     final date = scheduled?.followUpDate;
     return date != null && !date.isAfter(DateTime.now());
+  }
+
+  /// How much to ask for: all of it, or only what is promised for now or past its due date.
+  Money toCollect({required bool everything}) {
+    if (everything) return summary.netBalance;
+    final promised = isScheduledNow ? scheduled!.promiseAmount : Money.zero;
+    final due = summary.overdueAmount > promised ? summary.overdueAmount : promised;
+    // Due today, or a promise without an amount: ask for the balance.
+    return due.isPositive && due < summary.netBalance ? due : summary.netBalance;
   }
 
   /// Something to collect today: a bill is due, or a promise is.

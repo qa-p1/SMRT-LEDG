@@ -221,6 +221,7 @@ typedef ExportHandler = Future<String?> Function({
   required Uint8List bytes,
   required String mimeType,
   String? subject,
+  String? text,
   bool preferSaveDialog,
 });
 
@@ -320,12 +321,14 @@ class VaultFileStore {
   @visibleForTesting
   static ExportHandler exportHandler = platform_store.exportOrShareBytes;
 
-  /// Returns what happened, or null if the user backed out.
+  /// Returns what happened, or null if the user backed out. A phone's share sheet sends [text]
+  /// along with the file.
   static Future<String?> exportOrShareBytes({
     required String fileName,
     required Uint8List bytes,
     required String mimeType,
     String? subject,
+    String? text,
     bool preferSaveDialog = false,
   }) =>
       exportHandler(
@@ -333,6 +336,7 @@ class VaultFileStore {
         bytes: bytes,
         mimeType: mimeType,
         subject: subject,
+        text: text,
         preferSaveDialog: preferSaveDialog,
       );
 

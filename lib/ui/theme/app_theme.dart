@@ -276,8 +276,9 @@ class SmrtTheme {
       bodyLarge: TextStyle(
         fontFamily: 'PlusJakartaSans',
         fontFamilyFallback: _fallbackFonts,
-        fontSize: 15,
-        fontWeight: FontWeight.w400,
+        fontSize: 14.5,
+        fontWeight: FontWeight.w500,
+        letterSpacing: 0,
         color: c.inkPrimary,
       ),
       bodyMedium: TextStyle(
@@ -405,7 +406,25 @@ class SmrtTheme {
           ),
         ),
       ),
-      chipTheme: const ChipThemeData(showCheckmark: false),
+      chipTheme: ChipThemeData(
+        showCheckmark: false,
+        selectedColor: c.brandSoft,
+        labelStyle: baseText.bodySmall?.copyWith(
+          fontWeight: FontWeight.w600,
+          color: WidgetStateColor.resolveWith(
+            (s) => s.contains(WidgetState.selected) ? c.brand : c.inkSecondary,
+          ),
+        ),
+        // ChoiceChip uses this one while it is selected.
+        secondaryLabelStyle: baseText.bodySmall?.copyWith(
+          fontWeight: FontWeight.w700,
+          color: c.brand,
+        ),
+      ),
+      listTileTheme: ListTileThemeData(
+        titleTextStyle: baseText.bodyLarge?.copyWith(fontWeight: FontWeight.w600),
+        subtitleTextStyle: baseText.bodySmall,
+      ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         backgroundColor: brightness == Brightness.dark

@@ -1988,6 +1988,20 @@ class LedgerDatabase {
       lines.add((accountId: acct, partyId: pId, debitPaise: dr, creditPaise: cr, narration: note));
     }
 
+    void outputTax() {
+      add(_systemAccountId(SystemAccountCodes.outputCgst), 0, cgst.paise, note: 'Output CGST');
+      add(_systemAccountId(SystemAccountCodes.outputSgst), 0, sgst.paise, note: 'Output SGST');
+      add(_systemAccountId(SystemAccountCodes.outputIgst), 0, igst.paise, note: 'Output IGST');
+      add(_systemAccountId(SystemAccountCodes.outputCess), 0, cess.paise, note: 'Output Cess');
+    }
+
+    void inputTax() {
+      add(_systemAccountId(SystemAccountCodes.inputCgst), cgst.paise, 0, note: 'Input CGST');
+      add(_systemAccountId(SystemAccountCodes.inputSgst), sgst.paise, 0, note: 'Input SGST');
+      add(_systemAccountId(SystemAccountCodes.inputIgst), igst.paise, 0, note: 'Input IGST');
+      add(_systemAccountId(SystemAccountCodes.inputCess), cess.paise, 0, note: 'Input Cess');
+    }
+
     switch (voucherType) {
       // Without a cash or bank account, goods changed hands and not money: a sale or a purchase.
       case VoucherType.youGave:
@@ -1996,25 +2010,23 @@ class LedgerDatabase {
           add(accountId, 0, gross.paise, note: 'Payment out');
         } else {
           add(_systemAccountId(SystemAccountCodes.sales), 0, taxable.paise, note: 'Goods on credit');
-          add(_systemAccountId(SystemAccountCodes.outputCgst), 0, cgst.paise, note: 'Output CGST');
-          add(_systemAccountId(SystemAccountCodes.outputSgst), 0, sgst.paise, note: 'Output SGST');
-          add(_systemAccountId(SystemAccountCodes.outputIgst), 0, igst.paise, note: 'Output IGST');
+          outputTax();
         }
       case VoucherType.youGot:
         if (accountId != null) {
           add(accountId, gross.paise, 0, note: 'Receipt in');
         } else {
           add(_systemAccountId(SystemAccountCodes.purchases), taxable.paise, 0, note: 'Goods on credit');
-          add(_systemAccountId(SystemAccountCodes.inputCgst), cgst.paise, 0, note: 'Input CGST');
-          add(_systemAccountId(SystemAccountCodes.inputSgst), sgst.paise, 0, note: 'Input SGST');
-          add(_systemAccountId(SystemAccountCodes.inputIgst), igst.paise, 0, note: 'Input IGST');
+          inputTax();
         }
         add(partyCtrl, 0, gross.paise, pId: partyId, note: 'You Got (Cr)');
       case VoucherType.cashIn:
         add(fallbackAcct, gross.paise, 0, note: 'Cash in');
-        add(_systemAccountId(SystemAccountCodes.directIncome), 0, gross.paise, note: category);
+        add(_systemAccountId(SystemAccountCodes.directIncome), 0, taxable.paise, note: category);
+        outputTax();
       case VoucherType.cashOut:
-        add(_expenseAccountForCategory(category), gross.paise, 0, note: category);
+        add(_expenseAccountForCategory(category), taxable.paise, 0, note: category);
+        inputTax();
         add(fallbackAcct, 0, gross.paise, note: 'Cash out');
       case VoucherType.contra:
         add(toAccountId ?? fallbackAcct, gross.paise, 0, note: 'Contra transfer in');
@@ -2022,10 +2034,7 @@ class LedgerDatabase {
       case VoucherType.saleInvoice:
         add(partyCtrl, gross.paise, 0, pId: partyId, note: 'Sale Invoice');
         add(_systemAccountId(SystemAccountCodes.sales), 0, taxable.paise, note: 'Sales');
-        add(_systemAccountId(SystemAccountCodes.outputCgst), 0, cgst.paise, note: 'Output CGST');
-        add(_systemAccountId(SystemAccountCodes.outputSgst), 0, sgst.paise, note: 'Output SGST');
-        add(_systemAccountId(SystemAccountCodes.outputIgst), 0, igst.paise, note: 'Output IGST');
-        add(_systemAccountId(SystemAccountCodes.outputCess), 0, cess.paise, note: 'Output Cess');
+        outputTax();
         if (roundOff.isPositive) {
           add(_systemAccountId(SystemAccountCodes.roundOffIncome), 0, roundOff.paise, note: 'Round-off');
         } else if (roundOff.isNegative) {
@@ -2033,10 +2042,7 @@ class LedgerDatabase {
         }
       case VoucherType.purchaseBill:
         add(_systemAccountId(SystemAccountCodes.purchases), taxable.paise, 0, note: 'Purchases');
-        add(_systemAccountId(SystemAccountCodes.inputCgst), cgst.paise, 0, note: 'Input CGST');
-        add(_systemAccountId(SystemAccountCodes.inputSgst), sgst.paise, 0, note: 'Input SGST');
-        add(_systemAccountId(SystemAccountCodes.inputIgst), igst.paise, 0, note: 'Input IGST');
-        add(_systemAccountId(SystemAccountCodes.inputCess), cess.paise, 0, note: 'Input Cess');
+        inputTax();
         if (roundOff.isPositive) {
           add(_systemAccountId(SystemAccountCodes.roundOffExpense), roundOff.paise, 0, note: 'Round-off');
         } else if (roundOff.isNegative) {
@@ -2173,11 +2179,10 @@ class LedgerDatabase {
       final singlePart = splitParts != null && splitParts.length == 1 ? splitParts.single : null;
       final newMode = keepLines
           ? existing.paymentMode
-          : (singlePart?.mode ?? splitParts?.first.mode ?? paymentMode);
+          : (splitParts?.firstOrNull?.mode ?? paymentMode);
       final resolvedAcct = keepLines
           ? existing.accountId
-          : (singlePart?.accountId ??
-              splitParts?.first.accountId ??
+          : (splitParts?.firstOrNull?.accountId ??
               (newMode == PaymentMode.credit
                   ? null
                   : accountId ??

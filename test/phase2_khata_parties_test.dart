@@ -191,6 +191,66 @@ END:VCARD
       expectBooksBalanced();
     });
 
+    test('GST on a cash expense and a cash sale goes to the GST accounts', () {
+      db.setGstEnabled(true);
+      for (final type in [VoucherType.cashIn, VoucherType.cashOut]) {
+        db.addLedgerEntry(
+          voucherType: type,
+          accountId: cash,
+          amount: rs(118),
+          category: 'Miscellaneous',
+          gstApplied: true,
+          gstRate: const RateBps(1800),
+          isTaxInclusive: true,
+        );
+      }
+      final pl = db.getProfitAndLoss();
+      expect((pl.otherIncome, pl.operatingExpenses), (rs(100), rs(100)));
+      expectBooksBalanced();
+    });
+
+    test('an entry paid in parts can go back to a single payment', () {
+      final p = db.saveParty(name: 'Asha');
+      Money at(String id) => db.getPaymentAccounts().firstWhere((a) => a.id == id).currentBalance;
+      final (cashBefore, bankBefore) = (at(cash), at(bank));
+      final id = db.addSplitPaymentEntry(
+        voucherType: VoucherType.youGot,
+        partyId: p,
+        parts: [
+          SplitPaymentPart(mode: PaymentMode.cash, accountId: cash, amount: rs(400)),
+          SplitPaymentPart(mode: PaymentMode.upi, accountId: bank, amount: rs(600)),
+        ],
+      );
+      db.updateLedgerEntry(
+        id: id,
+        amount: rs(1000),
+        entryDate: today,
+        accountId: bank,
+        paymentMode: PaymentMode.upi,
+        referenceNo: '',
+        category: 'General',
+        narration: '',
+        splitParts: const [],
+      );
+      expect((at(cash) - cashBefore, at(bank) - bankBefore), (Money.zero, rs(1000)));
+      expect(db.getSplitPaymentParts(id), isEmpty);
+      expectBooksBalanced();
+    });
+
+    test('changing the photo of a party does not store it again in every version', () {
+      final photo = base64Encode(List.filled(30000, 7));
+      final p = db.saveParty(name: 'Asha', photoBase64: photo);
+      for (var i = 0; i < 5; i++) {
+        db.saveParty(id: p, name: 'Asha $i');
+      }
+      final stored = db.db.select(
+        'SELECT (SELECT SUM(LENGTH(snapshot_json)) FROM entity_versions) + '
+        "(SELECT SUM(LENGTH(COALESCE(old_values_json, '') || COALESCE(new_values_json, ''))) FROM audit_logs) AS n;",
+      ).first['n'] as int;
+      expect(stored, lessThan(30000));
+      expect(db.getPartySummary(p)!.party.photoBase64, photo);
+    });
+
     test('quantity and rate are kept with the entry', () {
       final p = db.saveParty(name: 'Milk home');
       db.addLedgerEntry(

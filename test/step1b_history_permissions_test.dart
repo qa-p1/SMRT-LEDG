@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -42,6 +44,13 @@ String sampleBill(LedgerDatabase l, String party, {Money paid = Money.zero, Date
         riceLine(const Money.rupees(1000)),
       ],
     );
+
+final photo = NewAttachment(
+  fileName: 'a.jpg',
+  mimeType: 'image/jpeg',
+  type: 'photo',
+  bytes: Uint8List(3),
+);
 
 void main() {
   group('7. Opening balance changes keep history and respect locks', () {
@@ -299,14 +308,8 @@ void main() {
           riceLine(const Money.rupees(10)),
         ],
       );
-      attachment = await ctrl.addEntryAttachment(
-        voucherId: entry,
-        fileName: 'a.jpg',
-        mimeType: 'image/jpeg',
-        attachmentType: 'photo',
-        dataBase64: 'AAAA',
-        sizeBytes: 3,
-      );
+      await ctrl.addEntryAttachments(entry, [photo]);
+      attachment = ctrl.getAttachmentsForVoucher(entry).single.id;
     });
 
     Map<String, Future<Object?> Function()> writes() => {
@@ -334,14 +337,7 @@ void main() {
           'merge': () async => ctrl.mergeParties(sourcePartyId: other, targetPartyId: party),
           'add branch': () => ctrl.saveBranch(name: 'B'),
           'archive branch': () async => ctrl.archiveBranch('x'),
-          'add attachment': () => ctrl.addEntryAttachment(
-                voucherId: entry,
-                fileName: 'b.jpg',
-                mimeType: 'image/jpeg',
-                attachmentType: 'photo',
-                dataBase64: 'AAAA',
-                sizeBytes: 3,
-              ),
+          'add attachment': () => ctrl.addEntryAttachments(entry, [photo]),
           'remove attachment': () async => ctrl.deleteEntryAttachment(attachment),
           'save template': () => ctrl.saveEntryTemplate(
                 name: 'T',

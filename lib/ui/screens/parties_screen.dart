@@ -6,12 +6,15 @@ import '../../core/models/money.dart';
 import '../../core/models/party.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
+import '../sheets/contact_import_sheet.dart';
 import '../sheets/party_form_sheet.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/party_picker.dart';
+import 'collect_today_screen.dart';
 import 'party_detail_screen.dart';
 
-enum _PartyFilter { all, customers, suppliers, receivable, payable, overdue, settled }
+enum _PartyFilter { all, customers, suppliers, receivable, payable, overdue, settled, archived }
 enum _PartySort { recent, highestReceivable, highestPayable, nameAsc }
 
 class PartiesScreen extends StatefulWidget {
@@ -50,16 +53,8 @@ class _PartiesScreenState extends State<PartiesScreen> {
   }
 
   List<PartySummary> _applyFilters(List<PartySummary> source) {
-    final q = _searchCtrl.text.trim().toLowerCase();
     var list = source.where((s) {
-      if (q.isNotEmpty) {
-        final match = s.party.name.toLowerCase().contains(q) ||
-            s.party.phone.toLowerCase().contains(q) ||
-            s.party.city.toLowerCase().contains(q) ||
-            s.party.areaRoute.toLowerCase().contains(q) ||
-            s.party.gstin.toLowerCase().contains(q);
-        if (!match) return false;
-      }
+      if (!partyMatches(s, _searchCtrl.text)) return false;
       switch (_filter) {
         case _PartyFilter.all:
           return true;
@@ -77,6 +72,8 @@ class _PartiesScreenState extends State<PartiesScreen> {
           return s.hasOverdue || s.isOverCreditLimit;
         case _PartyFilter.settled:
           return s.isSettled;
+        case _PartyFilter.archived:
+          return true;
       }
     }).toList();
 
@@ -102,7 +99,11 @@ class _PartiesScreenState extends State<PartiesScreen> {
   Widget build(BuildContext context) {
     final ctrl = LedgerScope.of(context);
     final c = context.colors;
-    final filtered = _applyFilters(ctrl.parties);
+    // The last archived party was brought back: there is nothing left to show under that filter.
+    if (_filter == _PartyFilter.archived && ctrl.archivedParties.isEmpty) _filter = _PartyFilter.all;
+    final archived = _filter == _PartyFilter.archived;
+    final source = archived ? ctrl.archivedParties : ctrl.parties;
+    final filtered = _applyFilters(source);
     final isSplit = MediaQuery.sizeOf(context).width >= 860;
 
     final totalRec = ctrl.parties
@@ -118,7 +119,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
     if (isSplit &&
         filtered.isNotEmpty &&
         (_selectedPartyId == null ||
-            !ctrl.parties.any((p) => p.party.id == _selectedPartyId))) {
+            !source.any((p) => p.party.id == _selectedPartyId))) {
       _selectedPartyId = filtered.first.party.id;
     }
 
@@ -204,7 +205,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
                       controller: _searchCtrl,
                       onChanged: (_) => setState(() {}),
                       decoration: InputDecoration(
-                        hintText: 'Search party, phone, city, route, GSTIN...',
+                        hintText: 'Search name, phone, city, area',
                         prefixIcon: const Icon(LucideIcons.search, size: 17),
                         isDense: true,
                         suffixIcon: _searchCtrl.text.isNotEmpty
@@ -255,28 +256,49 @@ class _PartiesScreenState extends State<PartiesScreen> {
                     ],
                   ),
                   const SizedBox(width: 6),
-                  if (ctrl.canCreate) IconButton.filled(
-                    tooltip: 'Add New Party',
-                    style: IconButton.styleFrom(
-                      backgroundColor: c.brand,
-                      foregroundColor: c.brandOn,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
+                  if (ctrl.canCreate)
+                    PopupMenuButton<bool>(
+                      tooltip: 'Add a party',
+                      onSelected: (contacts) async {
+                        if (contacts) {
+                          await showSmrtSheet<bool>(
+                            context: context,
+                            builder: (_) => const ContactImportSheet(),
+                          );
+                          return;
+                        }
+                        final id = await showSmrtSheet<String>(
+                          context: context,
+                          builder: (_) => const PartyFormSheet(),
+                        );
+                        if (id != null && mounted) setState(() => _selectedPartyId = id);
+                      },
+                      icon: Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: c.brand,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Icon(LucideIcons.userPlus, size: 18, color: c.brandOn),
                       ),
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(value: false, child: Text('New party')),
+                        PopupMenuItem(value: true, child: Text('From contacts')),
+                      ],
                     ),
-                    onPressed: () async {
-                      final newId = await showSmrtSheet<String>(
-                        context: context,
-                        builder: (_) => const PartyFormSheet(),
-                      );
-                      if (newId != null && mounted) {
-                        setState(() => _selectedPartyId = newId);
-                      }
-                    },
-                    icon: const Icon(LucideIcons.userPlus, size: 18),
-                  ),
                 ],
               ),
+              if (showBalances && ctrl.parties.any((p) => p.isReceivable)) ...[
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () => CollectTodayScreen.open(context),
+                    icon: const Icon(LucideIcons.route, size: 16),
+                    label: const Text('Collect today'),
+                  ),
+                ),
+              ],
               const SizedBox(height: 10),
 
               SingleChildScrollView(
@@ -292,6 +314,11 @@ class _PartiesScreenState extends State<PartiesScreen> {
                       _filterChip('Overdue', _PartyFilter.overdue),
                       _filterChip('Settled', _PartyFilter.settled),
                     ],
+                    if (ctrl.archivedParties.isNotEmpty)
+                      _filterChip(
+                        'Archived (${ctrl.archivedParties.length})',
+                        _PartyFilter.archived,
+                      ),
                   ],
                 ),
               ),
@@ -308,10 +335,10 @@ class _PartiesScreenState extends State<PartiesScreen> {
                       ? 'No parties in your Khata yet'
                       : 'No matching parties',
                   description: ctrl.parties.isEmpty
-                      ? 'Add customers and suppliers to track Udhaar, payments, bills, and GST balances.'
+                      ? 'Add customers and suppliers to keep track of who owes what.'
                       : 'Try clearing your search or switching filter chips.',
                   actionLabel:
-                      ctrl.parties.isEmpty && ctrl.canCreate ? 'Add First Party' : null,
+                      ctrl.parties.isEmpty && ctrl.canCreate ? 'Add a party' : null,
                   onAction: ctrl.parties.isEmpty
                       ? () => showSmrtSheet(
                             context: context,
@@ -419,7 +446,12 @@ class _PartiesScreenState extends State<PartiesScreen> {
           ),
           child: Row(
             children: [
-              PartyAvatar(initials: p.initials, seed: p.id, size: 40),
+              PartyAvatar(
+                initials: p.initials,
+                seed: p.id,
+                size: 40,
+                photoBase64: p.photoBase64,
+              ),
               const SizedBox(width: 11),
               Expanded(
                 child: Column(

@@ -1,14 +1,21 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/constants/accounting_constants.dart';
 import '../../core/constants/indian_states.dart';
+import '../../core/device/due_reminders.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
+import '../sheets/profiles_and_branches_sheets.dart';
+import '../sheets/recurring_sheets.dart';
 import '../sheets/vault_security_sheets.dart';
 import '../theme/app_theme.dart';
+import '../widgets/attachments.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/save_status_banner.dart';
+import '../widgets/sheet_parts.dart';
 
 /// Vault Portability, v2 Argon2id/DEK Controls, GST Master Toggle,
 /// Simple vs Accountant Mode, Chart of Accounts, Period Lock & FY Close,
@@ -32,6 +39,12 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
   final _udyamCtrl = TextEditingController();
   final _upiCtrl = TextEditingController();
   final _termsCtrl = TextEditingController();
+  final _bankNameCtrl = TextEditingController();
+  final _bankAccountCtrl = TextEditingController();
+  final _bankIfscCtrl = TextEditingController();
+  String _logo = '';
+  String _signature = '';
+  bool _reminders = false;
 
   String? _stateCode;
   bool _loaded = false;
@@ -51,6 +64,11 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
     _udyamCtrl.text = p.udyamNo;
     _upiCtrl.text = p.upiId;
     _termsCtrl.text = p.termsAndNotes;
+    _bankNameCtrl.text = p.bankName;
+    _bankAccountCtrl.text = p.bankAccountNo;
+    _bankIfscCtrl.text = p.bankIfsc;
+    _logo = p.logoBase64;
+    _signature = p.signatureBase64;
     _stateCode = p.stateCode.isNotEmpty ? p.stateCode : null;
     _loaded = true;
   }
@@ -68,7 +86,102 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
     _udyamCtrl.dispose();
     _upiCtrl.dispose();
     _termsCtrl.dispose();
+    _bankNameCtrl.dispose();
+    _bankAccountCtrl.dispose();
+    _bankIfscCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _setReminders(LedgerController ctrl, bool on) => runWithFeedback(context, () async {
+        final file = ctrl.activeVaultRef!.id;
+        if (!on) {
+          await dueReminders.turnOff(file);
+        } else if (await dueReminders.turnOn(file)) {
+          await dueReminders.update(file, ctrl.getDueCounts(days: DueReminders.daysAhead));
+        } else {
+          throw const FormatException(
+            'Notifications are not allowed. You can allow them for SMRT Ledger in Settings.',
+          );
+        }
+        if (mounted) setState(() => _reminders = on);
+      });
+
+  Widget _peopleAndHabits(BuildContext context, LedgerController ctrl) {
+    final c = context.colors;
+    Widget row(IconData icon, String title, String subtitle, VoidCallback onTap) => ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: Icon(icon, size: 20, color: c.brand),
+          title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+          subtitle: Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
+          trailing: const Icon(LucideIcons.chevronRight, size: 16),
+          onTap: onTap,
+        );
+    void open(Widget sheet) =>
+        unawaited(showSmrtSheet<void>(context: context, builder: (_) => sheet));
+    final (people, branches) = (ctrl.profiles.length, ctrl.branches.length);
+
+    return SmrtSurface(
+      padding: const EdgeInsets.fromLTRB(18, 8, 18, 8),
+      child: Column(
+        children: [
+          row(
+            LucideIcons.users,
+            'People who use this file',
+            people == 1 ? 'Only you. Add staff with their own PIN.' : '$people people',
+            () => open(const ProfilesManagerSheet()),
+          ),
+          if (ctrl.canManageSettings)
+            row(
+              LucideIcons.store,
+              'Branches',
+              branches == 0 ? 'Not used' : '$branches in this file',
+              () => open(const BranchesManagerSheet()),
+            ),
+          row(
+            LucideIcons.repeat,
+            'Recurring entries and templates',
+            '${ctrl.recurringRules.length} recurring · ${ctrl.entryTemplates.length} templates',
+            () => open(const RecurringAndTemplatesSheet()),
+          ),
+          if (DueReminders.supported && ctrl.canViewBusinessTotals)
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              secondary: Icon(LucideIcons.bell, size: 20, color: c.brand),
+              value: _reminders,
+              activeTrackColor: c.brand,
+              onChanged: (v) => _setReminders(ctrl, v),
+              title: const Text(
+                'Tell me when payments are due',
+                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+              ),
+              subtitle: Text(
+                'At 10 in the morning, set on this device. No names or amounts are shown.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(LucideIcons.timer, size: 20, color: c.brand),
+            title: const Text(
+              'Lock when I leave the app',
+              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+            ),
+            trailing: DropdownButton<int>(
+              value: ctrl.autoLockMinutes,
+              underline: const SizedBox.shrink(),
+              items: [
+                for (final m in {1, 5, 15, 30, 60, 0, ctrl.autoLockMinutes})
+                  DropdownMenuItem(
+                    value: m,
+                    child: Text(m == 0 ? 'Never' : 'After $m min', style: const TextStyle(fontSize: 13)),
+                  ),
+              ],
+              onChanged: (m) => ctrl.setAutoLockMinutes(m ?? 15),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _saveProfile(LedgerController ctrl) async {
@@ -83,7 +196,7 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
       return;
     }
     setState(() => _savingProfile = true);
-    await runWithFeedback(context, success: 'Business profile saved & encrypted.', () {
+    await runWithFeedback(context, success: 'Business details saved.', () {
       return ctrl.updateBusinessProfile(
         ctrl.profile.copyWith(
           businessName: _nameCtrl.text.trim(),
@@ -98,6 +211,11 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
           udyamNo: _udyamCtrl.text.trim().toUpperCase(),
           upiId: _upiCtrl.text.trim(),
           termsAndNotes: _termsCtrl.text.trim(),
+          bankName: _bankNameCtrl.text.trim(),
+          bankAccountNo: _bankAccountCtrl.text.trim(),
+          bankIfsc: _bankIfscCtrl.text.trim(),
+          logoBase64: _logo,
+          signatureBase64: _signature,
         ),
       );
     });
@@ -376,7 +494,15 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
   Widget build(BuildContext context) {
     final ctrl = LedgerScope.of(context);
     final c = context.colors;
-    if (!_loaded) _syncFromController(ctrl);
+    if (!_loaded) {
+      _syncFromController(ctrl);
+      final file = ctrl.activeVaultRef?.id;
+      if (file != null) {
+        dueReminders.isOn(file).then((on) {
+          if (mounted && on) setState(() => _reminders = true);
+        });
+      }
+    }
 
     final vaultRef = ctrl.activeVaultRef;
     final meta = ctrl.vaultMeta;
@@ -421,10 +547,10 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Encrypted Vault & Settings',
+              Text('Your file and settings',
                   style: Theme.of(context).textTheme.headlineMedium),
               Text(
-                'Single source of truth .$kVaultFileExtension v2 portability, GST switch, Double-Entry COA, Period Locks & Recycle Bin',
+                'Everything is kept in this one encrypted file. Copy it to carry your books.',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               const SizedBox(height: 18),
@@ -463,17 +589,13 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                                 ),
                               ),
                               Text(
-                                '${DateHelpers.formatBytes(vaultRef?.sizeBytes ?? 0)} · Format v$kVaultFormatVersion · Argon2id (${ctrl.sessionKey?.kdfParams.memoryKiB ?? 32768} KiB, t=${ctrl.sessionKey?.kdfParams.iterations ?? 3}) + AES-256-GCM · Key ${ctrl.sessionKey?.keyFingerprint ?? ""}',
+                                [
+                                  DateHelpers.formatBytes(vaultRef?.sizeBytes ?? 0),
+                                  if (meta != null)
+                                    'saved ${DateHelpers.dateTime.format(meta.lastSavedAt.toLocal())}',
+                                ].join(' · '),
                                 style: Theme.of(context).textTheme.bodySmall,
                               ),
-                              if (meta != null)
-                                Text(
-                                  'Revision #${meta.revision} · Last saved on ${meta.lastSavedDevice} · ${DateHelpers.shortDate.format(meta.lastSavedAt.toLocal())}',
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .bodySmall
-                                      ?.copyWith(color: c.inkMuted),
-                                ),
                             ],
                           ),
                         ),
@@ -490,7 +612,7 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                           bg: c.surface,
                         ),
                         StatusTag(
-                          label: '${counts['entries'] ?? 0} Vouchers',
+                          label: '${counts['entries'] ?? 0} Entries',
                           fg: c.inkPrimary,
                           bg: c.surface,
                         ),
@@ -501,8 +623,8 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                         ),
                         StatusTag(
                           label: vaultRef?.canWriteOriginal == true
-                              ? 'Direct Write-Back Active'
-                              : 'Export Copy Mode',
+                              ? 'Saves into your file'
+                              : 'Export needed after changes',
                           fg: vaultRef?.canWriteOriginal == true
                               ? c.credit
                               : c.warning,
@@ -518,7 +640,7 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                         if (ctrl.canExport) FilledButton.icon(
                           onPressed: () => runWithFeedback(context, ctrl.exportEncryptedVaultCopy),
                           icon: const Icon(LucideIcons.share2, size: 16),
-                          label: const Text('Export / Carry .smrtledg'),
+                          label: const Text('Save or send a copy'),
                         ),
                         if (ctrl.isOwner) OutlinedButton.icon(
                           onPressed: () => showSmrtSheet(
@@ -533,7 +655,7 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                           onPressed: () =>
                               _regenerateRecoveryKeyFlow(context, ctrl),
                           icon: const Icon(LucideIcons.fileKey, size: 16),
-                          label: const Text('Regenerate Recovery Key'),
+                          label: const Text('New recovery key'),
                         ),
                         OutlinedButton.icon(
                           style: OutlinedButton.styleFrom(
@@ -543,13 +665,31 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                           ),
                           onPressed: () => lockWithCare(context),
                           icon: const Icon(LucideIcons.lock, size: 16),
-                          label: const Text('Lock & Switch Vault'),
+                          label: const Text('Lock'),
+                        ),
+                      ],
+                    ),
+                    MoreOptions(
+                      title: 'Technical details',
+                      children: [
+                        Text(
+                          'File format v$kVaultFormatVersion. AES-256-GCM encryption. The key comes '
+                          'from your password through Argon2id '
+                          '(${ctrl.sessionKey?.kdfParams.memoryKiB ?? 0} KiB, '
+                          '${ctrl.sessionKey?.kdfParams.iterations ?? 0} rounds). '
+                          'Key ${ctrl.sessionKey?.keyFingerprint ?? ''}.'
+                          '${meta == null ? '' : ' Revision ${meta.revision}, last saved on '
+                              '${meta.lastSavedDevice}.'}',
+                          style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],
                     ),
                   ],
                 ),
               ),
+              const SizedBox(height: 16),
+
+              _peopleAndHabits(context, ctrl),
               const SizedBox(height: 16),
 
               // 2. GST Master Switch + Simple / Accountant Mode
@@ -1032,6 +1172,50 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                       ],
                     ),
                     const SizedBox(height: 10),
+                    TextField(
+                      controller: _bankNameCtrl,
+                      decoration: const InputDecoration(labelText: 'Bank'),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _bankAccountCtrl,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(labelText: 'Account number'),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: TextField(
+                            controller: _bankIfscCtrl,
+                            textCapitalization: TextCapitalization.characters,
+                            decoration: const InputDecoration(labelText: 'IFSC'),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        PictureField(
+                          label: 'Logo',
+                          base64: _logo,
+                          asPng: true,
+                          onChanged: (v) => setState(() => _logo = v),
+                        ),
+                        const SizedBox(width: 16),
+                        PictureField(
+                          label: 'Signature',
+                          base64: _signature,
+                          asPng: true,
+                          width: 150,
+                          onChanged: (v) => setState(() => _signature = v),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
                     TextField(
                       controller: _termsCtrl,
                       maxLines: 2,

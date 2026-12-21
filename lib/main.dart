@@ -3,6 +3,7 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
+import 'core/device/due_reminders.dart';
 import 'core/state/ledger_controller.dart';
 import 'core/storage/vault_file_store.dart';
 import 'ui/screens/app_shell.dart';
@@ -84,7 +85,13 @@ class _SmrtLedgerAppState extends State<SmrtLedgerApp>
     final open = _isOpen;
     if (_wasOpen && !open) {
       _navigator.currentState?.popUntil((route) => route.isFirst);
+      // Pictures from the file must not stay in memory after it is locked.
+      PartyAvatar.forgetPhotos();
+      PaintingBinding.instance.imageCache
+        ..clear()
+        ..clearLiveImages();
     }
+    if (!_wasOpen && open) unawaited(_updateReminders());
     _wasOpen = open;
   }
 
@@ -103,6 +110,7 @@ class _SmrtLedgerAppState extends State<SmrtLedgerApp>
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
       unawaited(ctrl.saveNow());
+      unawaited(_updateReminders());
       _pausedAt ??= DateTime.now();
     } else if (state == AppLifecycleState.resumed && _pausedAt != null) {
       final elapsed = DateTime.now().difference(_pausedAt!).inMinutes;
@@ -112,6 +120,19 @@ class _SmrtLedgerAppState extends State<SmrtLedgerApp>
       } else {
         unawaited(ctrl.saveNow());
       }
+    }
+  }
+
+  /// Sets the notifications for payments that fall due, if the user turned them on.
+  Future<void> _updateReminders() async {
+    final ctrl = widget.controller;
+    final file = ctrl.activeVaultRef?.id;
+    if (file == null || !_isOpen || !ctrl.canViewBusinessTotals) return;
+    final counts = ctrl.getDueCounts(days: DueReminders.daysAhead);
+    try {
+      await dueReminders.update(file, counts);
+    } catch (e) {
+      debugPrint('Reminders were not updated: $e');
     }
   }
 

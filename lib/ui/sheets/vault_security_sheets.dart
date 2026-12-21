@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/constants/accounting_constants.dart';
 import '../../core/constants/indian_states.dart';
@@ -13,7 +13,10 @@ import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
 import '../../core/utils/indian_currency.dart';
 import '../theme/app_theme.dart';
+import '../widgets/attachments.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/sheet_parts.dart';
+import '../widgets/upi_qr_widget.dart';
 
 /// New Vault Wizard (§3.5, §4 Phase 2, §4 Phase 6):
 /// - No hardcoded default state (`_stateCode` starts empty unless auto-filled from GSTIN or chosen!)
@@ -45,6 +48,8 @@ class _CreateVaultSheetState extends State<CreateVaultSheet> {
   final _bankCtrl = TextEditingController(text: '0');
   final _passCtrl = TextEditingController();
   final _confirmCtrl = TextEditingController();
+  String _logo = '';
+  String _signature = '';
 
   String? _stateCode; // Intentionally unselected until user picks or enters GSTIN (§3.5)
   BusinessType _businessType = BusinessType.wholesale;
@@ -108,6 +113,8 @@ class _CreateVaultSheetState extends State<CreateVaultSheet> {
         bankName: _bankNameCtrl.text.trim(),
         bankAccountNo: _bankAcctCtrl.text.trim(),
         bankIfsc: _bankIfscCtrl.text.trim().toUpperCase(),
+        logoBase64: _logo,
+        signatureBase64: _signature,
         businessType: _businessType,
         gstEnabled: _gstEnabled,
         fyStartMonth: _fyStartMonth,
@@ -373,7 +380,79 @@ class _CreateVaultSheetState extends State<CreateVaultSheet> {
                 ),
               ],
             ),
-            const SizedBox(height: 16),
+            MoreOptions(
+              title: 'Address, bank details, logo and signature',
+              children: [
+                Text(
+                  'These appear on your bills. You can fill them in later under Vault.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: _addressCtrl,
+                  decoration: const InputDecoration(labelText: 'Address'),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        controller: _cityCtrl,
+                        textCapitalization: TextCapitalization.words,
+                        decoration: const InputDecoration(labelText: 'City'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextFormField(
+                        controller: _bankNameCtrl,
+                        decoration: const InputDecoration(labelText: 'Bank'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        controller: _bankAcctCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'Account number'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextFormField(
+                        controller: _bankIfscCtrl,
+                        textCapitalization: TextCapitalization.characters,
+                        decoration: const InputDecoration(labelText: 'IFSC'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    PictureField(
+                      label: 'Logo',
+                      base64: _logo,
+                      asPng: true,
+                      onChanged: (v) => setState(() => _logo = v),
+                    ),
+                    const SizedBox(width: 16),
+                    PictureField(
+                      label: 'Signature',
+                      base64: _signature,
+                      asPng: true,
+                      width: 150,
+                      onChanged: (v) => setState(() => _signature = v),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
 
             Text('MASTER VAULT PASSWORD',
                 style: Theme.of(context).textTheme.labelSmall),
@@ -1036,6 +1115,7 @@ class _PaymentAccountSheetState extends State<PaymentAccountSheet> {
   }
 }
 
+/// A payment reminder that the user sends from their own WhatsApp, SMS or email app.
 class PaymentReminderSheet extends StatefulWidget {
   final PartySummary partySummary;
   const PaymentReminderSheet({super.key, required this.partySummary});
@@ -1045,84 +1125,155 @@ class PaymentReminderSheet extends StatefulWidget {
 }
 
 class _PaymentReminderSheetState extends State<PaymentReminderSheet> {
-  ReminderLanguage _lang = ReminderLanguage.english;
+  ReminderLanguage _language = ReminderLanguage.english;
+  final _message = TextEditingController();
+  bool _written = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_written) _write();
+  }
+
+  @override
+  void dispose() {
+    _message.dispose();
+    super.dispose();
+  }
+
+  void _write() {
+    _written = true;
+    _message.text = ReminderService.buildReminderMessage(
+      business: LedgerScope.of(context).profile,
+      partySummary: widget.partySummary,
+      language: _language,
+    );
+  }
+
+  Future<void> _open(Uri uri, String app) => runWithFeedback(context, () async {
+        if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+          throw FormatException('$app could not be opened on this device. Use Copy instead.');
+        }
+      });
 
   @override
   Widget build(BuildContext context) {
     final ctrl = LedgerScope.of(context);
     final c = context.colors;
-    final message = ReminderService.buildReminderMessage(
+    final party = widget.partySummary.party;
+    final upi = ReminderService.buildUpiDeepLink(
       business: ctrl.profile,
       partySummary: widget.partySummary,
-      language: _lang,
     );
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(22, 18, 22, 24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('Payment Reminder',
-              style: Theme.of(context).textTheme.headlineSmall),
-          const SizedBox(height: 10),
-          SizedBox(
-            width: double.infinity,
-            child: SegmentedButton<ReminderLanguage>(
-              showSelectedIcon: false,
-              segments: ReminderLanguage.values
-                  .map((l) => ButtonSegment(value: l, label: Text(l.label)))
-                  .toList(),
-              selected: {_lang},
-              onSelectionChanged: (s) => setState(() => _lang = s.first),
-            ),
+    return SheetBody(
+      title: 'Send a reminder',
+      subtitle: party.name,
+      children: [
+        if (party.doNotRemind) ...[
+          const SheetNote(
+            'This party is marked "never remind".',
+            icon: LucideIcons.bellOff,
+            warning: true,
           ),
-          const SizedBox(height: 14),
-          SmrtSurface(
-            color: c.surfaceElevated,
-            padding: const EdgeInsets.all(14),
-            child: SelectableText(
-              message,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.45),
-            ),
+          const SizedBox(height: 12),
+        ],
+        SizedBox(
+          width: double.infinity,
+          child: SegmentedButton<ReminderLanguage>(
+            showSelectedIcon: false,
+            segments: [
+              for (final l in ReminderLanguage.values) ButtonSegment(value: l, label: Text(l.label)),
+            ],
+            selected: {_language},
+            onSelectionChanged: (s) => setState(() {
+              _language = s.first;
+              _write();
+            }),
           ),
-          const SizedBox(height: 16),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _message,
+          minLines: 5,
+          maxLines: 10,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.4),
+          decoration: const InputDecoration(labelText: 'Message'),
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            FilledButton.icon(
+              onPressed: () => _open(
+                ReminderService.buildWhatsAppUri(phone: party.phone, message: _message.text),
+                'WhatsApp',
+              ),
+              icon: const Icon(LucideIcons.messageCircle, size: 16),
+              label: const Text('WhatsApp'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => _open(
+                ReminderService.buildSmsUri(phone: party.phone, message: _message.text),
+                'SMS',
+              ),
+              icon: const Icon(LucideIcons.messageSquare, size: 16),
+              label: const Text('SMS'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => _open(
+                ReminderService.buildMailtoUri(
+                  email: party.email,
+                  subject: 'Payment reminder from ${ctrl.profile.businessName}',
+                  message: _message.text,
+                ),
+                'Email',
+              ),
+              icon: const Icon(LucideIcons.mail, size: 16),
+              label: const Text('Email'),
+            ),
+            if (ctrl.canExport)
+              OutlinedButton.icon(
+                onPressed: () => runWithFeedback(
+                  context,
+                  () => ctrl.exportPartyStatementPdf(party.id, message: _message.text),
+                ),
+                icon: const Icon(LucideIcons.fileText, size: 16),
+                label: const Text('With statement PDF'),
+              ),
+            OutlinedButton.icon(
+              onPressed: () => runWithFeedback(
+                context,
+                () => Clipboard.setData(ClipboardData(text: _message.text)),
+                success: 'Copied.',
+              ),
+              icon: const Icon(LucideIcons.copy, size: 16),
+              label: const Text('Copy'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        if (upi != null)
           Row(
             children: [
+              OfflineQrCodeWidget(data: upi, size: 150),
+              const SizedBox(width: 14),
               Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: () async {
-                    await Clipboard.setData(ClipboardData(text: message));
-                    if (context.mounted) {
-                      Navigator.of(context).pop();
-                      showSmrtSnack(context, 'Reminder copied to clipboard.');
-                    }
-                  },
-                  icon: const Icon(LucideIcons.copy, size: 16),
-                  label: const Text('Copy Text'),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: () async {
-                    await SharePlus.instance.share(
-                      ShareParams(
-                        text: message,
-                        subject:
-                            'Payment Reminder — ${ctrl.profile.businessName}',
-                      ),
-                    );
-                    if (context.mounted) Navigator.of(context).pop();
-                  },
-                  icon: const Icon(LucideIcons.send, size: 16),
-                  label: const Text('Share / WhatsApp'),
+                child: Text(
+                  'If they are with you, they can scan this with any UPI app. It fills in '
+                  '${ctrl.formatBalance(widget.partySummary.netBalance)} for ${ctrl.profile.upiId}.',
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),
             ],
+          )
+        else if (widget.partySummary.isReceivable)
+          Text(
+            'Add your UPI ID in the business profile to include a payment link and QR code.',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: c.inkMuted),
           ),
-        ],
-      ),
+      ],
     );
   }
 }

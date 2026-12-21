@@ -3,6 +3,9 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+/// One for the whole app.
+final dueReminders = DueReminders();
+
 /// A notification on the mornings when payments fall due. It is set on the phone itself.
 ///
 /// The phone stores notifications unencrypted and shows them on the lock screen, so they never hold

@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -240,13 +242,25 @@ class PartyAvatar extends StatelessWidget {
   final String initials;
   final String seed;
   final double size;
+  final String photoBase64;
 
   const PartyAvatar({
     super.key,
     required this.initials,
     required this.seed,
     this.size = 42,
+    this.photoBase64 = '',
   });
+
+  // Decoding for every frame of a long list would be slow and make the pictures flicker.
+  static final _photos = <String, Uint8List>{};
+
+  static void forgetPhotos() => _photos.clear();
+
+  static Uint8List _photo(String base64) {
+    if (_photos.length > 200) _photos.clear();
+    return _photos[base64] ??= base64Decode(base64);
+  }
 
   static const _palettes = [
     (Color(0xFF0F3D3E), Color(0xFFE3EFEF)),
@@ -262,6 +276,19 @@ class PartyAvatar extends StatelessWidget {
     final idx = seed.codeUnits.fold(0, (a, b) => a + b) % _palettes.length;
     final pair = _palettes[idx];
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    if (photoBase64.isNotEmpty) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(size * 0.28),
+        child: Image.memory(
+          _photo(photoBase64),
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+          excludeFromSemantics: true,
+        ),
+      );
+    }
     return Container(
       width: size,
       height: size,

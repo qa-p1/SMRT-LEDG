@@ -12,9 +12,11 @@ import '../sheets/entry_detail_sheet.dart';
 import '../sheets/invoice_builder_sheet.dart';
 import '../sheets/party_form_sheet.dart';
 import '../sheets/quick_entry_sheet.dart';
+import '../sheets/recurring_sheets.dart';
 import '../sheets/vault_security_sheets.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
+import 'collect_today_screen.dart';
 
 class OverviewScreen extends StatelessWidget {
   final void Function(int tabIndex) onSwitchTab;
@@ -125,6 +127,10 @@ class OverviewScreen extends StatelessWidget {
               const SizedBox(height: 18),
 
               ],
+              if (ctrl.canCreate && dueRecurringRules(ctrl).isNotEmpty) ...[
+                _buildRecurringDue(context, ctrl),
+                const SizedBox(height: 14),
+              ],
               if (ctrl.canCreate) ...[
                 _buildQuickActions(context, ctrl),
                 const SizedBox(height: 22),
@@ -233,6 +239,27 @@ class OverviewScreen extends StatelessWidget {
                       icon: LucideIcons.lock,
                     ),
                   ],
+                  if (ctrl.branches.isNotEmpty)
+                    PopupMenuButton<String>(
+                      tooltip: 'Choose a branch',
+                      initialValue: ctrl.activeBranchId ?? '',
+                      onSelected: (id) => ctrl.setActiveBranch(id.isEmpty ? null : id),
+                      itemBuilder: (_) => [
+                        const PopupMenuItem(value: '', child: Text('All branches')),
+                        for (final b in ctrl.branches)
+                          PopupMenuItem(value: b.id, child: Text(b.name)),
+                      ],
+                      child: StatusTag(
+                        icon: LucideIcons.store,
+                        label: ctrl.branches
+                                .where((b) => b.id == ctrl.activeBranchId)
+                                .firstOrNull
+                                ?.name ??
+                            'All branches',
+                        fg: c.brand,
+                        bg: c.brandSoft,
+                      ),
+                    ),
                   if (ctrl.gstEnabled && ctrl.profile.gstin.isNotEmpty) ...[
                     Text('·', style: TextStyle(color: c.inkMuted)),
                     Text(
@@ -271,6 +298,40 @@ class OverviewScreen extends StatelessWidget {
     );
   }
 
+  Widget _buildRecurringDue(BuildContext context, LedgerController ctrl) {
+    final c = context.colors;
+    final due = dueRecurringRules(ctrl);
+    return SmrtSurface(
+      color: c.brassSoft,
+      padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+      child: Row(
+        children: [
+          Icon(LucideIcons.repeat, size: 17, color: c.brass),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              due.length == 1 ? '"${due.single.title}" is due' : '${due.length} recurring entries are due',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+          ),
+          TextButton(
+            onPressed: () => showSmrtSheet<void>(
+              context: context,
+              builder: (_) => const RecurringAndTemplatesSheet(),
+            ),
+            child: const Text('Review'),
+          ),
+          FilledButton(
+            onPressed: () => postDueRecurring(context),
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildQuickActions(BuildContext context, LedgerController ctrl) {
     final c = context.colors;
     return SingleChildScrollView(
@@ -279,7 +340,7 @@ class OverviewScreen extends StatelessWidget {
         children: [
           _quickBtn(
             context,
-            label: 'You Gave (Dr)',
+            label: 'You gave',
             icon: LucideIcons.arrowUpRight,
             fg: c.debit,
             bg: c.debitSoft,
@@ -293,7 +354,7 @@ class OverviewScreen extends StatelessWidget {
           const SizedBox(width: 8),
           _quickBtn(
             context,
-            label: 'You Got (Cr)',
+            label: 'You got',
             icon: LucideIcons.arrowDownLeft,
             fg: c.credit,
             bg: c.creditSoft,
@@ -583,7 +644,11 @@ class OverviewScreen extends StatelessWidget {
         children: [
           SectionHeader(
             title: 'Payment Reminders (${overdue.length})',
-            subtitle: 'Overdue bills or parties near credit limit',
+            subtitle: 'Late payments and parties near their limit',
+            trailing: TextButton(
+              onPressed: () => CollectTodayScreen.open(context),
+              child: const Text('Collect today'),
+            ),
           ),
           const SizedBox(height: 10),
           if (overdue.isEmpty)
@@ -611,6 +676,7 @@ class OverviewScreen extends StatelessWidget {
                       initials: s.party.initials,
                       seed: s.party.id,
                       size: 36,
+                      photoBase64: s.party.photoBase64,
                     ),
                     const SizedBox(width: 10),
                     Expanded(

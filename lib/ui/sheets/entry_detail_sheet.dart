@@ -5,6 +5,7 @@ import '../../core/models/ledger_entry.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
 import '../theme/app_theme.dart';
+import '../widgets/attachments.dart';
 import '../widgets/common_widgets.dart';
 import 'quick_entry_sheet.dart';
 
@@ -172,6 +173,14 @@ class _EntryDetailSheetState extends State<EntryDetailSheet> {
             _infoRow(context, 'Account', entry.accountName!),
           if (entry.toAccountName != null && entry.toAccountName!.isNotEmpty)
             _infoRow(context, 'To Account', entry.toAccountName!),
+          if (entry.quantity != null && entry.unitRate != null)
+            _infoRow(
+              context,
+              'Quantity',
+              '${entry.quantity!.format()} ${entry.unit} × ${fmt(entry.unitRate!)}',
+            ),
+          for (final p in ctrl.getSplitPaymentParts(entry.id))
+            _infoRow(context, p.mode.label, fmt(p.amount)),
           _infoRow(context, 'Category', entry.category),
           if (entry.referenceNo.isNotEmpty)
             _infoRow(context, 'Reference / UTR', entry.referenceNo),
@@ -229,6 +238,8 @@ class _EntryDetailSheetState extends State<EntryDetailSheet> {
               ),
             ),
           ],
+
+          EntryAttachments(entryId: entry.id, canAdd: !entry.isCancelled),
 
           // Double-entry Journal Lines Inspection (§3.7)
           if (journalLines.isNotEmpty) ...[

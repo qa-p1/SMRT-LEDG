@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -80,6 +81,7 @@ class LedgerController extends ChangeNotifier {
   ThemeMode _themeMode = ThemeMode.light;
   int _autoLockMinutes = 15;
   bool _privacyMode = false;
+  bool _khataAsTable = false;
 
   List<VaultFileRef> _availableVaults = [];
   bool _isBusy = false;
@@ -202,6 +204,10 @@ class LedgerController extends ChangeNotifier {
   String formatBalance(Money v) =>
       canViewBalances ? formatMoney(v) : '${profile.currencySymbol} $_kMask';
   List<BranchRecord> get branches => _branches;
+
+  /// Archived ones too, for the screen where they are managed.
+  List<BranchRecord> get allBranches =>
+      _reader(const Access(settings: true))?.getBranches(includeArchived: true) ?? const [];
   String? get activeBranchId => _activeBranchId;
   List<EntryTemplate> get entryTemplates => _entryTemplates;
   List<RecurringKhataRule> get recurringRules => _recurringRules;
@@ -230,6 +236,7 @@ class LedgerController extends ChangeNotifier {
       _themeMode = ThemeMode.values[themeIndex];
     }
     _autoLockMinutes = prefs.getInt(_kAutoLockPrefKey) ?? 15;
+    _khataAsTable = prefs.getBool('smrt_khata_table') ?? false;
     await refreshAvailableVaults();
   }
 
@@ -238,6 +245,15 @@ class LedgerController extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_kThemePrefKey, mode.index);
+  }
+
+  /// Whether a party's khata is shown as a table instead of a timeline.
+  bool get khataAsTable => _khataAsTable;
+
+  Future<void> setKhataAsTable(bool value) async {
+    _khataAsTable = value;
+    notifyListeners();
+    await (await SharedPreferences.getInstance()).setBool('smrt_khata_table', value);
   }
 
   Future<void> setAutoLockMinutes(int minutes) async {
@@ -285,6 +301,8 @@ class LedgerController extends ChangeNotifier {
     String bankName = '',
     String bankAccountNo = '',
     String bankIfsc = '',
+    String logoBase64 = '',
+    String signatureBase64 = '',
     BusinessType businessType = BusinessType.wholesale,
     bool gstEnabled = true,
     int fyStartMonth = 4,
@@ -322,6 +340,14 @@ class LedgerController extends ChangeNotifier {
         openingCashBalance: openingCash,
         openingBankBalance: openingBank,
       );
+      if (logoBase64.isNotEmpty || signatureBase64.isNotEmpty) {
+        ledger.updateBusinessProfile(
+          ledger.getBusinessProfile().copyWith(
+                logoBase64: logoBase64,
+                signatureBase64: signatureBase64,
+              ),
+        );
+      }
 
       final sessionKey = await SmrtVaultCodec.createNewSessionKey(
         password: password,
@@ -1465,29 +1491,21 @@ class LedgerController extends ChangeNotifier {
       (db) => db.archiveBranch(branchId, archived: archived));
   }
 
-  Future<String> addEntryAttachment({
-    required String voucherId,
-    required String fileName,
-    required String mimeType,
-    required String attachmentType,
-    required String dataBase64,
-    required int sizeBytes,
-  }) async {
-    late String attId;
-    await _commitMutation(
-      (_) => Access(create: true, voucherId: voucherId),
-      (db) {
-      attId = db.addEntryAttachment(
-        voucherId: voucherId,
-        fileName: fileName,
-        mimeType: mimeType,
-        attachmentType: attachmentType,
-        dataBase64: dataBase64,
-        sizeBytes: sizeBytes,
+  Future<void> addEntryAttachments(String voucherId, List<NewAttachment> files) => _commitMutation(
+        (_) => Access(create: true, voucherId: voucherId),
+        (db) => db.runInTransaction(() {
+          for (final f in files) {
+            db.addEntryAttachment(
+              voucherId: voucherId,
+              fileName: f.fileName,
+              mimeType: f.mimeType,
+              attachmentType: f.type,
+              dataBase64: base64Encode(f.bytes),
+              sizeBytes: f.bytes.length,
+            );
+          }
+        }),
       );
-    });
-    return attId;
-  }
 
   /// The open database, if the profile in use may see this entry.
   LedgerDatabase? _readerFor(String voucherId) {
@@ -1503,6 +1521,21 @@ class LedgerController extends ChangeNotifier {
 
   List<EntryAttachment> getAttachmentsForVoucher(String voucherId) =>
       _readerFor(voucherId)?.getAttachmentsForVoucher(voucherId) ?? const [];
+
+  /// Saves or shares one attachment outside the encrypted file.
+  Future<String?> exportAttachment(EntryAttachment a) {
+    _reader(Access(export: true, voucherId: a.voucherId));
+    return _export(
+      fileName: a.fileName,
+      bytes: base64Decode(a.dataBase64),
+      mimeType: a.mimeType,
+      subject: a.fileName,
+    );
+  }
+
+  /// How an entry was paid when it was split over several accounts, or an empty list.
+  List<SplitPaymentPart> getSplitPaymentParts(String voucherId) =>
+      _readerFor(voucherId)?.getSplitPaymentParts(voucherId) ?? const [];
 
   Future<void> deleteEntryAttachment(String attachmentId) async {
     await _commitMutation(
@@ -2117,12 +2150,14 @@ class LedgerController extends ChangeNotifier {
     required Uint8List bytes,
     required String mimeType,
     required String subject,
+    String? text,
   }) async {
     final message = await VaultFileStore.exportOrShareBytes(
       fileName: fileName,
       bytes: bytes,
       mimeType: mimeType,
       subject: subject,
+      text: text,
     );
     if (message != null) {
       _ledgerDb?.recordAuditEvent(eventType: 'EXPORTED', summary: 'Exported $subject ($fileName)');
@@ -2131,7 +2166,8 @@ class LedgerController extends ChangeNotifier {
     return message;
   }
 
-  Future<String?> exportPartyStatementPdf(String partyId) async {
+  /// [message] goes with the PDF, for example a payment reminder.
+  Future<String?> exportPartyStatementPdf(String partyId, {String? message}) async {
     _reader(Access(export: true, balances: true, partyIds: [partyId]));
     final summary = getPartySummary(partyId);
     if (summary == null) throw StateError('Party not found');
@@ -2147,6 +2183,7 @@ class LedgerController extends ChangeNotifier {
       bytes: bytes,
       mimeType: 'application/pdf',
       subject: '${summary.party.name} — Party Ledger Statement',
+      text: message,
     );
   }
 

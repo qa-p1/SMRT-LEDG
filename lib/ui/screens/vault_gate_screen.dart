@@ -38,75 +38,6 @@ class _VaultGateScreenState extends State<VaultGateScreen> {
     }
   }
 
-  /// Checks `.smrtlock` before opening a file on disk (§3.4 single-writer warning).
-  /// Returns `null` if cancelled, `true` for read-only, `false` for read-write takeover.
-  Future<bool?> _checkSingleWriterLock(VaultFileRef ref) async {
-    final ctrl = LedgerScope.of(context);
-    final marker = await ctrl.checkLockMarker(ref);
-    if (marker == null || !mounted) return false;
-    if (marker.deviceName == VaultFileStore.currentDeviceName && !marker.isStale) {
-      return false;
-    }
-    return showDialog<bool>(
-      context: context,
-      builder: (dCtx) => AlertDialog(
-        title: Text(marker.isStale
-            ? 'Stale Lock Detected (>12h)'
-            : 'Vault Open on Another Device'),
-        content: Text(
-          'This file has an active lock marker from "${marker.deviceName}" since ${DateHelpers.dateTime.format(marker.openedAt.toLocal())}.\n\n'
-          '${marker.isStale ? "This lock is over 12 hours old and can be cleared safely." : "Opening read-write on two devices simultaneously may cause sync conflicts."}',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dCtx, null),
-            child: const Text('Cancel'),
-          ),
-          OutlinedButton(
-            onPressed: () => Navigator.pop(dCtx, true),
-            child: const Text('Open Read-Only'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dCtx, false),
-            child: Text(marker.isStale ? 'Clear Stale Lock' : 'Take Over'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _openLocalVault(VaultFileRef ref) async {
-    final readOnlyChoice = await _checkSingleWriterLock(ref);
-    if (readOnlyChoice == null || !mounted) return;
-
-    final ctrl = LedgerScope.of(context);
-    bool hasRecovery = true;
-    String? encLabel = ref.encryptionLabel;
-    try {
-      final bytes = await VaultFileStore.readVaultBytes(ref);
-      final h = SmrtVaultCodec.inspectHeader(bytes);
-      hasRecovery = h.hasRecoverySlot;
-      encLabel = h.encryptionLabel;
-    } catch (_) {}
-
-    if (!mounted) return;
-    await showSmrtSheet(
-      context: context,
-      maxDialogWidth: 460,
-      builder: (_) => UnlockVaultSheet(
-        vaultTitle: ref.displayName,
-        fileName: ref.fileName,
-        encryptionLabel: encLabel,
-        hasRecoverySlot: hasRecovery,
-        onUnlock: (secret) => ctrl.unlockVault(
-          ref,
-          secret,
-          openReadOnly: readOnlyChoice,
-        ),
-      ),
-    );
-  }
-
   Future<void> _pickExternalVault() => runWithFeedback(context, () async {
         final picked = await LedgerScope.of(context).pickExternalVaultFile();
         if (picked != null && mounted) await openPickedFile(context, picked);
@@ -547,7 +478,7 @@ class _VaultGateScreenState extends State<VaultGateScreen> {
             (v) => Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: SmrtSurface(
-                onTap: () => _openLocalVault(v),
+                onTap: () => openRecentFile(context, v),
                 padding: const EdgeInsets.all(14),
                 child: Row(
                   children: [
@@ -651,6 +582,76 @@ Future<void> openPickedFile(BuildContext context, PickedVaultFile picked) async 
       onUnlock: (secret) => ctrl.unlockPickedExternalVault(
         picked: picked,
         passwordOrRecoveryKey: secret,
+      ),
+    ),
+  );
+}
+
+/// Checks `.smrtlock` before opening a file on disk (§3.4 single-writer warning).
+/// Returns `null` if cancelled, `true` for read-only, `false` for read-write takeover.
+Future<bool?> _checkSingleWriterLock(BuildContext context, VaultFileRef ref) async {
+  final ctrl = LedgerScope.of(context);
+  final marker = await ctrl.checkLockMarker(ref);
+  if (marker == null || !context.mounted) return false;
+  if (marker.deviceName == VaultFileStore.currentDeviceName && !marker.isStale) {
+    return false;
+  }
+  return showDialog<bool>(
+    context: context,
+    builder: (dCtx) => AlertDialog(
+      title: Text(marker.isStale
+          ? 'Stale Lock Detected (>12h)'
+          : 'Vault Open on Another Device'),
+      content: Text(
+        'This file has an active lock marker from "${marker.deviceName}" since ${DateHelpers.dateTime.format(marker.openedAt.toLocal())}.\n\n'
+        '${marker.isStale ? "This lock is over 12 hours old and can be cleared safely." : "Opening read-write on two devices simultaneously may cause sync conflicts."}',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dCtx, null),
+          child: const Text('Cancel'),
+        ),
+        OutlinedButton(
+          onPressed: () => Navigator.pop(dCtx, true),
+          child: const Text('Open Read-Only'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(dCtx, false),
+          child: Text(marker.isStale ? 'Clear Stale Lock' : 'Take Over'),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Asks for the password of a file in the recent list, then opens it.
+Future<void> openRecentFile(BuildContext context, VaultFileRef ref) async {
+  final readOnlyChoice = await _checkSingleWriterLock(context, ref);
+  if (readOnlyChoice == null || !context.mounted) return;
+
+  final ctrl = LedgerScope.of(context);
+  bool hasRecovery = true;
+  String? encLabel = ref.encryptionLabel;
+  try {
+    final bytes = await VaultFileStore.readVaultBytes(ref);
+    final h = SmrtVaultCodec.inspectHeader(bytes);
+    hasRecovery = h.hasRecoverySlot;
+    encLabel = h.encryptionLabel;
+  } catch (_) {}
+
+  if (!context.mounted) return;
+  await showSmrtSheet(
+    context: context,
+    maxDialogWidth: 460,
+    builder: (_) => UnlockVaultSheet(
+      vaultTitle: ref.displayName,
+      fileName: ref.fileName,
+      encryptionLabel: encLabel,
+      hasRecoverySlot: hasRecovery,
+      onUnlock: (secret) => ctrl.unlockVault(
+        ref,
+        secret,
+        openReadOnly: readOnlyChoice,
       ),
     ),
   );

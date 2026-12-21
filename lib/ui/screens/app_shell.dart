@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../core/constants/accounting_constants.dart';
 import '../../core/state/ledger_controller.dart';
 import '../sheets/invoice_builder_sheet.dart';
+import '../sheets/profiles_and_branches_sheets.dart';
 import '../sheets/quick_entry_sheet.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
@@ -213,17 +214,23 @@ class _AppShellState extends State<AppShell> {
             const SmrtBrandMark(size: 30, borderRadius: 8),
             const SizedBox(width: 10),
             Expanded(
-              child: Column(
+              child: InkWell(
+                onTap: () => QuickVaultSwitcherSheet.show(context),
+                child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    ctrl.profile.businessName,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          ctrl.profile.businessName,
+                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      Icon(LucideIcons.chevronDown, size: 14, color: c.inkMuted),
+                    ],
                   ),
                   Text(
                     switch (ctrl.saveStatus) {
@@ -243,17 +250,11 @@ class _AppShellState extends State<AppShell> {
                     ),
                   ),
                 ],
-              ),
+              )),
             ),
           ],
         ),
         actions: [
-          GstModePill(
-            enabled: ctrl.gstEnabled,
-            onTap: ctrl.canManageSettings
-                ? () => _toggleGstWithFeedback(context, ctrl)
-                : null,
-          ),
           IconButton(
             tooltip: ctrl.privacyMode ? 'Show Amounts' : 'Privacy Mode',
             onPressed: ctrl.togglePrivacyMode,
@@ -475,6 +476,15 @@ class _AppShellState extends State<AppShell> {
                     label: const Text('Lock Vault'),
                   ),
                 ),
+                const SizedBox(height: 6),
+                SizedBox(
+                  width: double.infinity,
+                  child: TextButton.icon(
+                    onPressed: () => QuickVaultSwitcherSheet.show(context),
+                    icon: const Icon(LucideIcons.arrowLeftRight, size: 14),
+                    label: const Text('Switch business'),
+                  ),
+                ),
               ],
             ),
           ),
@@ -495,6 +505,12 @@ class _AppShellState extends State<AppShell> {
       padding: const EdgeInsets.symmetric(horizontal: 20),
       child: Row(
         children: [
+          if (showTitle)
+            IconButton(
+              tooltip: 'Switch business',
+              onPressed: () => QuickVaultSwitcherSheet.show(context),
+              icon: Icon(LucideIcons.arrowLeftRight, size: 17, color: c.inkSecondary),
+            ),
           Expanded(
             child: Row(
               children: [

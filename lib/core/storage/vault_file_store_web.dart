@@ -211,6 +211,7 @@ Future<String?> exportOrShareBytes({
   required Uint8List bytes,
   required String mimeType,
   String? subject,
+  String? text,
   bool preferSaveDialog = false,
 }) async {
   await FilePicker.saveFile(
