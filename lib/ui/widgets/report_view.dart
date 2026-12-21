@@ -149,11 +149,14 @@ class _ReportTableViewState extends State<ReportTableView> {
 
 /// From one day to another. The usual choices are one tap away.
 enum ReportPeriod {
+  today('Today'),
+  yesterday('Yesterday'),
   month('This month'),
   lastMonth('Last month'),
   quarter('Last 3 months'),
   year('This financial year'),
   lastYear('Last financial year'),
+  all('Since the start'),
   custom('Other dates…');
 
   final String label;
@@ -161,7 +164,14 @@ enum ReportPeriod {
 
   DateTimeRange range(DateTime now, int fyStartMonth) {
     final fyStart = DateTime(now.month >= fyStartMonth ? now.year : now.year - 1, fyStartMonth);
+    final today = DateTime(now.year, now.month, now.day);
     return switch (this) {
+      ReportPeriod.today => DateTimeRange(start: today, end: today),
+      yesterday => DateTimeRange(
+          start: DateTime(now.year, now.month, now.day - 1),
+          end: DateTime(now.year, now.month, now.day - 1),
+        ),
+      all => DateTimeRange(start: DateTime(2000), end: today),
       month => DateTimeRange(start: DateTime(now.year, now.month), end: DateTime(now.year, now.month + 1, 0)),
       lastMonth => DateTimeRange(start: DateTime(now.year, now.month - 1), end: DateTime(now.year, now.month, 0)),
       quarter => DateTimeRange(start: DateTime(now.year, now.month - 2), end: DateTime(now.year, now.month + 1, 0)),

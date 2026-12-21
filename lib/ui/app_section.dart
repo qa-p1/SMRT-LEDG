@@ -9,6 +9,7 @@ enum AppSection {
   counter('Counter', LucideIcons.store),
   items('Items', LucideIcons.package),
   cashbook('Cashbook', LucideIcons.wallet),
+  books('Accounts', LucideIcons.bookOpenCheck),
   reports('Reports', LucideIcons.chartColumn),
   tax('GST returns', LucideIcons.landmark),
   settings('Settings', LucideIcons.settings),

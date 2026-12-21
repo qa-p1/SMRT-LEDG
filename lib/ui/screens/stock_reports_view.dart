@@ -6,7 +6,6 @@ import '../../core/models/money.dart';
 import '../../core/models/report_table.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
-import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/page_frame.dart';
 import '../widgets/report_view.dart';
@@ -144,16 +143,17 @@ ReportTable stockLedger(LedgerController ctrl, Item item) {
   );
 }
 
-/// The stock part of the reports.
-class StockReportsView extends StatefulWidget {
-  const StockReportsView({super.key});
+/// One of the stock reports.
+class StockReportPage extends StatefulWidget {
+  final StockReport report;
+  const StockReportPage(this.report, {super.key});
 
   @override
-  State<StockReportsView> createState() => _StockReportsViewState();
+  State<StockReportPage> createState() => _StockReportPageState();
 }
 
-class _StockReportsViewState extends State<StockReportsView> {
-  StockReport _report = StockReport.summary;
+class _StockReportPageState extends State<StockReportPage> {
+  late final StockReport _report = widget.report;
   ReportPeriod _period = ReportPeriod.year;
   DateTimeRange? _range;
   String? _godown;
@@ -166,26 +166,9 @@ class _StockReportsViewState extends State<StockReportsView> {
     final hidden = _report.costs && !ctrl.canSeeCosts;
     final table = hidden ? null : stockReport(ctrl, _report, range, godownId: many ? _godown : null);
 
-    return ListView(
-      padding: EdgeInsets.all(context.isMobile ? 16 : 24),
+    return PageFrame(
+      title: _report.label,
       children: [
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              for (final r in StockReport.values)
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: ChoiceChip(
-                    label: Text(r.label),
-                    selected: r == _report,
-                    onSelected: (_) => setState(() => _report = r),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 10),
         Row(
           children: [
             Expanded(

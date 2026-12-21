@@ -12,6 +12,7 @@ import '../../core/services/bill_pdf.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
 import '../sheets/entry_detail_sheet.dart';
+import '../sheets/marks_sheet.dart';
 import '../sheets/payment_sheet.dart';
 import '../sheets/recurring_bill_sheet.dart';
 import '../theme/app_theme.dart';
@@ -208,6 +209,7 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
     final canChange = ctrl.canEdit && !bill.isCancelled && !locked;
     final history = ctrl.getEntityVersions('invoice', bill.id);
     final ut = bill.isUnionTerritory;
+    final marks = bill.ledgerEntryId == null ? null : ctrl.getEntryById(bill.ledgerEntryId!);
 
     return PageFrame(
       title: bill.isDraft ? 'Draft' : bill.invoiceNo,
@@ -247,6 +249,11 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
                   child: const Text('Repeat every week or month'),
                 ),
             ],
+            if (ctrl.canEdit && !bill.isDraft && !bill.isCancelled && marks != null)
+              PopupMenuItem(
+                value: () => showSmrtSheet<bool>(context: context, builder: (_) => MarksSheet(marks)),
+                child: const Text('Cost centre and tags'),
+              ),
             if (ctrl.canDelete && !bill.isDraft && !bill.isCancelled && !locked)
               PopupMenuItem(value: () => _cancel(ctrl, bill), child: const Text('Cancel it')),
             if (ctrl.canDelete && !locked)
@@ -368,7 +375,8 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
             ],
           ),
         ),
-        if (facts.isNotEmpty || bill.shippingAddress.isNotEmpty || bill.notes.isNotEmpty || bill.irn.isNotEmpty) ...[
+        if (facts.isNotEmpty || bill.shippingAddress.isNotEmpty || bill.notes.isNotEmpty || bill.irn.isNotEmpty ||
+            (marks != null && (marks.costCentreId != null || marks.tags.isNotEmpty))) ...[
           const SizedBox(height: 12),
           SmrtSurface(
             padding: const EdgeInsets.all(16),
@@ -379,6 +387,9 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
                   if (bill.shippingAddress.isNotEmpty) ('Deliver to', bill.shippingAddress),
                   if (bill.irn.isNotEmpty) ('IRN', bill.irn),
                   if (bill.notes.isNotEmpty) ('Note', bill.notes),
+                  if (ctrl.costCentres.where((x) => x.id == marks?.costCentreId).firstOrNull case final centre?)
+                    ('Cost centre', centre.name),
+                  if ((marks?.tags ?? '').isNotEmpty) ('Tags', marks!.tags),
                 ])
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 3),

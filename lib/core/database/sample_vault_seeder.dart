@@ -2,10 +2,12 @@ import 'package:uuid/uuid.dart';
 
 import '../constants/accounting_constants.dart';
 import '../models/invoice.dart';
+import '../models/books.dart';
 import '../models/item.dart';
 import '../models/money.dart';
 import '../models/stock.dart';
 import 'ledger_database.dart';
+import '../services/schedules.dart';
 
 /// Populates a realistic Indian wholesale & trading business demo ledger using
 /// strict integer paise, double-entry journals, GST/B2B/B2C invoices, and overdue alerts.
@@ -432,6 +434,42 @@ class SampleVaultSeeder {
     );
 
     _addItems(ledger, now);
+    _addBooks(ledger, now, cashAcct, bankAcct);
+  }
+
+  /// An asset, a loan, a yearly cost and a cost centre, to see what the accounts part does.
+  static void _addBooks(LedgerDatabase ledger, DateTime now, String cash, String bank) {
+    DateTime ago(int months, [int day = 5]) => DateTime(now.year, now.month - months, day);
+    ledger.saveAsset(
+      FixedAsset(
+        name: 'Tata Ace MH12 AB 1234', kind: 'Vehicles', boughtOn: ago(14), usedFrom: ago(14), cost: const Money.rupees(480000),
+        rate: const RateBps(1500), halfYearRule: true, openingWrittenOff: const Money.rupees(36000),
+        openingOn: DateTime(now.month >= 4 ? now.year : now.year - 1, 4, 0), place: 'Pune shop', //
+      ),
+      source: AssetSource.opening,
+    );
+    final loan = ledger.addLoan(
+      Loan(
+        name: 'HDFC van loan', moneyAccountId: bank, principal: const Money.rupees(300000), rate: const RateBps(950), months: 36,
+        emi: Schedules.emi(const Money.rupees(300000), const RateBps(950), 36, LoanMethod.reducing), startedOn: ago(2, 1),
+        firstDue: ago(1), //
+      ),
+      isOpening: true,
+    );
+    final first = Schedules.plan(ledger.getLoans().single).first;
+    ledger.payLoan(loan, date: ago(1), principal: first.principal, interest: first.interest, moneyAccountId: bank);
+    ledger.addSpreadCost(
+      SpreadCost(
+        name: 'Shop insurance', kind: SpreadKind.prepaid, category: 'Professional & CA Fees', total: const Money.rupees(12000),
+        firstMonth: ago(1, 1), months: 12, //
+      ),
+      paidOn: ago(1), moneyAccountId: bank, //
+    );
+    final shop = ledger.saveCostCentre(name: 'Pune shop');
+    ledger.saveCostCentre(name: 'Site work');
+    for (final e in ledger.getEntries().where((e) => e.voucherType == VoucherType.cashOut && e.madeFor == null)) {
+      ledger.setEntryMarks(e.id, costCentreId: shop, tags: e.tags);
+    }
   }
 
   /// The goods on the bills above, with stock, and a few more to try the counter with.

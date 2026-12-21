@@ -17,6 +17,14 @@ enum ReportSource {
   final String about;
   const ReportSource(this.label, this.about);
 
+  /// What a plain list of it shows, when nothing else was chosen.
+  List<ReportField> get usualColumns => ReportPresets._pick(switch (this) {
+        sales || purchases => 'day number type party total unpaid',
+        itemsSold || itemsBought => 'day number party item quantity unit rate total',
+        entries => 'day number type party category note amount',
+        accounts => 'day number account party note debit credit',
+      });
+
   bool get isBills => this == sales || this == purchases;
   bool get isItems => this == itemsSold || this == itemsBought;
 
@@ -91,6 +99,10 @@ enum ReportField {
   final bool byTime;
   final double flex;
   const ReportField(this.label, this.kind, this.on, {this.isSum = false, this.byTime = false, this.flex = 1});
+
+  /// Means nothing to a business without GST.
+  bool get isGst =>
+      const {gstin, hsn, gstRate, taxable, cgst, sgst, igst, cess, tax}.contains(this);
 
   bool get canGroup => !isSum && this != rate && this != note && this != reference;
   bool get isAmount => kind != ColumnKind.text && kind != ColumnKind.date;
@@ -205,6 +217,12 @@ class ReportSpec {
         period: period ?? this.period,
       );
 
+  /// The same for a business without GST, or null when nothing is left of it.
+  ReportSpec? get withoutGst {
+    if (groupBy.any((f) => f.isGst)) return null;
+    return copyWith(columns: [for (final f in columns) if (!f.isGst) f]);
+  }
+
   String toJson() => jsonEncode({
         'source': source.name,
         'columns': [for (final f in columns) f.name],
@@ -226,7 +244,7 @@ class ReportSpec {
       id: id,
       title: title,
       source: source,
-      columns: columns.isEmpty ? source.fields.take(4).toList() : columns,
+      columns: columns.isEmpty ? source.usualColumns : columns,
       groupBy: fields('groupBy'),
       filters: [
         for (final f in (m['filters'] as List? ?? const []).cast<Map<String, Object?>>())
@@ -266,6 +284,8 @@ abstract final class ReportPresets {
     _spec('Sales by month', ReportSource.sales, '$_sum unpaid', group: 'month'),
     _spec('Sales by staff', ReportSource.sales, _sum, group: 'staff', sort: ReportField.total, desc: true),
     _spec('Sales by area', ReportSource.sales, '$_sum unpaid', group: 'area', sort: ReportField.total, desc: true),
+    _spec('Sales by HSN', ReportSource.itemsSold, 'quantity unit $_sum', group: 'hsn gstRate'),
+    _spec('Sales by GST rate', ReportSource.itemsSold, _sum, group: 'gstRate'),
     _spec('Sales by item category', ReportSource.itemsSold, _sum, group: 'itemCategory', sort: ReportField.total, desc: true),
     _spec('Unpaid bills', ReportSource.sales, 'day number party due total paid unpaid', filters: const [ReportFilter(ReportField.unpaid, FilterRule.atLeast, '0.01')]),
     _spec('Discounts on bills', ReportSource.sales, 'day number party staff discount total', filters: const [ReportFilter(ReportField.discount, FilterRule.atLeast, '0.01')]),

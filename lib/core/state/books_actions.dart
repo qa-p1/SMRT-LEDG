@@ -71,7 +71,7 @@ extension BooksActions on LedgerController {
   /// The names to choose from for an expense or an income: the person's own first.
   List<String> categoryNames({required bool isIncome}) => [
         for (final c in categories()) if (c.isIncome == isIncome) c.fullName,
-        if (!isIncome) ...kExpenseCategories,
+        ...kExpenseCategories,
       ];
 
   Future<String> saveCategory(EntryCategory c) => _commitMutation(LedgerController._settings, (db) => db.saveCategory(c));

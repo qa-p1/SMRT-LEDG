@@ -47,6 +47,8 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
   DateTime? _openingDate;
 
   late PartyType _partyType;
+  late String _msmeKind = widget.existing?.msmeKind ?? '';
+  late bool _msmeAgreement = widget.existing?.msmeAgreement ?? false;
   String? _stateCode;
   late bool _openingIsReceivable;
   late bool _doNotRemind;
@@ -156,7 +158,9 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
         gstin: _gstinCtrl.text.trim().toUpperCase(),
         pan: _panCtrl.text.trim().toUpperCase(),
         udyamNo: _udyamCtrl.text.trim().toUpperCase(),
-        isMsme: _udyamCtrl.text.trim().isNotEmpty,
+        isMsme: _msmeKind.isNotEmpty || _udyamCtrl.text.trim().isNotEmpty,
+        msmeKind: _msmeKind,
+        msmeAgreement: _msmeAgreement,
         // Null keeps the stored amount, which this profile may not be allowed to see.
         openingBalance: _hidesOpening(ctrl) ? null : signedOpen,
         openingBalanceDate: _hidesOpening(ctrl) ? null : _openingDate,
@@ -446,9 +450,36 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
                 TextFormField(
                   controller: _udyamCtrl,
                   textCapitalization: TextCapitalization.characters,
+                  onChanged: (_) => setState(() {}),
                   decoration: const InputDecoration(labelText: 'Udyam (MSME) no.'),
                 ),
               ),
+              if (_partyType != PartyType.customer) ...[
+                DropdownButtonFormField<String>(
+                  initialValue: _msmeKind,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Registered as (MSME)'),
+                  items: const [
+                    DropdownMenuItem(value: '', child: Text('Not registered, or not known')),
+                    DropdownMenuItem(value: 'micro', child: Text('Micro enterprise')),
+                    DropdownMenuItem(value: 'small', child: Text('Small enterprise')),
+                    DropdownMenuItem(value: 'medium', child: Text('Medium enterprise')),
+                    DropdownMenuItem(value: 'trader', child: Text('Trader')),
+                  ],
+                  onChanged: (v) => setState(() => _msmeKind = v ?? ''),
+                ),
+                if (_msmeKind == 'micro' || _msmeKind == 'small' || (_msmeKind.isEmpty && _udyamCtrl.text.trim().isNotEmpty))
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    value: _msmeAgreement,
+                    onChanged: (v) => setState(() => _msmeAgreement = v ?? false),
+                    title: const Text('Payment days are agreed in writing'),
+                    subtitle: Text(_msmeAgreement
+                        ? 'Bills are to be paid by the agreed day, at most 45 days.'
+                        : 'Without that, bills are to be paid within 15 days.'),
+                  ),
+              ],
             ],
           ),
           MoreOptions(

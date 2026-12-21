@@ -1,17 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../core/models/money.dart';
-import '../../core/models/report_models.dart';
+import '../../core/models/report_spec.dart';
 import '../../core/state/ledger_controller.dart';
-import '../../core/utils/date_helpers.dart';
-import '../sheets/entry_detail_sheet.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/page_frame.dart';
+import 'report_builder_screen.dart';
+import 'report_page.dart';
+import 'statement_page.dart';
 import 'stock_reports_view.dart';
 
-/// Complete Indian Accounting & GST Reports Suite derived strictly from integer double-entry journal lines:
-/// Daybook · Aging & Outstanding (0–30 / 31–60 / 61–90 / 90+) · Profit & Loss · Trial Balance · Balance Sheet · GST Summary.
+/// Every report of the app, and the person's own.
 class ReportsScreen extends StatefulWidget {
   final VoidCallback onOpenTax;
   const ReportsScreen({super.key, required this.onOpenTax});
@@ -21,11 +21,11 @@ class ReportsScreen extends StatefulWidget {
 }
 
 class _ReportsScreenState extends State<ReportsScreen> {
-  final _daybookSearchCtrl = TextEditingController();
+  final _search = TextEditingController();
 
   @override
   void dispose() {
-    _daybookSearchCtrl.dispose();
+    _search.dispose();
     super.dispose();
   }
 
@@ -33,1056 +33,164 @@ class _ReportsScreenState extends State<ReportsScreen> {
   Widget build(BuildContext context) {
     final ctrl = LedgerScope.of(context);
     final c = context.colors;
+    final all = ctrl.canViewBusinessTotals;
+    final profit = ctrl.canSeeProfitReports;
+    final query = _search.text.trim().toLowerCase();
 
-    final fmt = ctrl.formatMoney;
-    final bal = ctrl.formatBalance;
-    final profitReports = ctrl.canViewProfit && ctrl.canViewBusinessTotals;
+    void statement(BookStatement s) => openPage<void>(context, StatementPage(s), maxWidth: 1080);
+    void report(ReportSpec s) => openReport(context, s);
 
-    final tabs = 5 + (ctrl.gstEnabled ? 1 : 0) + (ctrl.usesItems ? 1 : 0);
-
-    return DefaultTabController(
-      key: ValueKey(tabs),
-      length: tabs,
-      child: Column(
-      children: [
-        Container(
-          color: c.surface,
-          padding: EdgeInsets.fromLTRB(
-            context.isMobile ? 14 : 24,
-            12,
-            context.isMobile ? 14 : 24,
-            0,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text('Reports',
-                        style: Theme.of(context).textTheme.headlineMedium),
-                  ),
-                  if (ctrl.canExport) PopupMenuButton<String>(
-                    tooltip: 'Export Reports',
-                    onSelected: (key) async {
-                      await runWithFeedback(
-                        context,
-                        switch (key) {
-                          'out_pdf' => ctrl.exportOutstandingPdf,
-                          'daybook_csv' => ctrl.exportDaybookCsv,
-                          'parties_csv' => ctrl.exportPartiesCsv,
-                          _ => ctrl.exportGstSummaryCsv,
-                        },
-                      );
-                    },
-                    itemBuilder: (_) => [
-                      if (ctrl.canViewBalances) const PopupMenuItem(
-                        value: 'out_pdf',
-                        child: Text('Export Outstanding Report (PDF)'),
-                      ),
-                      const PopupMenuItem(
-                        value: 'daybook_csv',
-                        child: Text('Export Daybook Register (CSV)'),
-                      ),
-                      if (ctrl.canViewBalances) const PopupMenuItem(
-                        value: 'parties_csv',
-                        child: Text('Export All Parties (CSV)'),
-                      ),
-                      if (ctrl.gstEnabled && ctrl.canViewBusinessTotals)
-                        const PopupMenuItem(
-                          value: 'gst_csv',
-                          child: Text('Export GST GSTR-1/ITC (CSV)'),
-                        ),
-                    ],
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: c.brandSoft,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(LucideIcons.download, size: 15, color: c.brand),
-                          const SizedBox(width: 6),
-                          Text(
-                            'Export',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: c.brand,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              TabBar(
-                isScrollable: true,
-                tabAlignment: TabAlignment.start,
-                labelColor: c.brand,
-                unselectedLabelColor: c.inkSecondary,
-                indicatorColor: c.brand,
-                dividerColor: c.border,
-                tabs: [
-                  const Tab(text: 'Daybook'),
-                  const Tab(text: 'Aging & Outstanding'),
-                  const Tab(text: 'Profit & Loss'),
-                  const Tab(text: 'Trial Balance'),
-                  const Tab(text: 'Balance Sheet'),
-                  if (ctrl.usesItems) const Tab(text: 'Stock'),
-                  if (ctrl.gstEnabled) const Tab(text: 'GST Summary'),
-                ],
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: TabBarView(
-            children: [
-              _buildDaybookTab(context, ctrl, fmt),
-              if (ctrl.canViewBalances)
-                _buildAgingTab(context, ctrl, bal)
-              else
-                const RestrictedView(what: 'Outstanding balances are'),
-              if (profitReports) ...[
-                _buildProfitLossTab(context, ctrl, bal),
-                _buildTrialBalanceTab(context, ctrl, bal),
-                _buildBalanceSheetTab(context, ctrl, bal),
-              ] else ...const [
-                RestrictedView(what: 'Profit and loss is'),
-                RestrictedView(what: 'The trial balance is'),
-                RestrictedView(what: 'The balance sheet is'),
-              ],
-              if (ctrl.usesItems) const StockReportsView(),
-              if (ctrl.gstEnabled)
-                ctrl.canViewBusinessTotals
-                    ? _buildGstSummaryTab(context, ctrl, bal)
-                    : const RestrictedView(what: 'The GST summary is'),
-            ],
-          ),
-        ),
-      ],
-      ),
-    );
-  }
-
-  // ---------------------------------------------------------------------------
-  // 1. Daybook Register
-  // ---------------------------------------------------------------------------
-
-  Widget _buildDaybookTab(
-    BuildContext context,
-    LedgerController ctrl,
-    String Function(Money) fmt,
-  ) {
-    final c = context.colors;
-    final entries = ctrl.queryEntries(searchQuery: _daybookSearchCtrl.text);
-    final totalDr = entries.fold(Money.zero, (s, e) => s + e.debitAmount);
-    final totalCr = entries.fold(Money.zero, (s, e) => s + e.creditAmount);
-
-    return SingleChildScrollView(
-      padding: EdgeInsets.all(context.isMobile ? 16 : 24),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1100),
-          child: Column(
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _daybookSearchCtrl,
-                      onChanged: (_) => setState(() {}),
-                      decoration: const InputDecoration(
-                        hintText:
-                            'Filter by voucher no, party, category, notes...',
-                        prefixIcon: Icon(LucideIcons.search, size: 17),
-                        isDense: true,
-                      ),
-                    ),
-                  ),
-                  if (ctrl.canExport) const SizedBox(width: 10),
-                  if (ctrl.canExport) OutlinedButton.icon(
-                    onPressed: () => runWithFeedback(context, ctrl.exportDaybookCsv),
-                    icon: const Icon(LucideIcons.sheet, size: 15),
-                    label: const Text('CSV'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: MetricCard(
-                      label: 'Entries',
-                      value: '${entries.length}',
-                      icon: LucideIcons.listChecks,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: MetricCard(
-                      label: 'Debits',
-                      value: ctrl.formatBalance(totalDr),
-                      icon: LucideIcons.arrowUpRight,
-                      accentColor: c.debit,
-                      accentSoft: c.debitSoft,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: MetricCard(
-                      label: 'Credits',
-                      value: ctrl.formatBalance(totalCr),
-                      icon: LucideIcons.arrowDownLeft,
-                      accentColor: c.credit,
-                      accentSoft: c.creditSoft,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              if (entries.isEmpty)
-                const EmptyStateView(
-                  icon: LucideIcons.bookOpen,
-                  title: 'No vouchers found',
-                  description:
-                      'Adjust your search filter or post a new ledger entry.',
-                )
-              else
-                SmrtSurface(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: ListView.separated(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    itemCount: entries.length,
-                    separatorBuilder: (_, _) => const Divider(height: 1),
-                    itemBuilder: (context, idx) {
-                      final e = entries[idx];
-                      final isDr = e.isDebit;
-                      return ListTile(
-                        onTap: () => openEntry(context, e),
-                        title: Text(
-                          '${e.voucherNo} · ${e.partyName ?? e.category}',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w600,
-                            fontSize: 13.5,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        subtitle: Text(
-                          '${DateHelpers.shortDate.format(e.entryDate)} · ${e.voucherType.label} · ${e.paymentMode.label}'
-                          '${e.narration.isNotEmpty ? " · ${e.narration}" : ""}',
-                          style: Theme.of(context).textTheme.bodySmall,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        trailing: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            Text(
-                              fmt(e.amount),
-                              style: SmrtTheme.numeric(
-                                size: 14,
-                                color: isDr ? c.debit : c.credit,
-                              ),
-                            ),
-                            Text(
-                              isDr ? 'Dr' : 'Cr',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: isDr ? c.debit : c.credit,
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ---------------------------------------------------------------------------
-  // 2. Outstanding & Aging Buckets (0–30 / 31–60 / 61–90 / 90+)
-  // ---------------------------------------------------------------------------
-
-  Widget _buildAgingTab(
-    BuildContext context,
-    LedgerController ctrl,
-    String Function(Money) fmt,
-  ) {
-    final c = context.colors;
-    final rec = ctrl.getAgingReport(receivables: true);
-    final pay = ctrl.getAgingReport(receivables: false);
-
-    return SingleChildScrollView(
-      padding: EdgeInsets.all(context.isMobile ? 16 : 24),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1140),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SectionHeader(
-                title: 'Receivables Aging (To Collect)',
-                subtitle: '${rec.length} parties owe you',
-                trailing: !ctrl.canExport ? null : OutlinedButton.icon(
-                  onPressed: () => runWithFeedback(context, ctrl.exportOutstandingPdf),
-                  icon: const Icon(LucideIcons.fileDown, size: 15),
-                  label: const Text('Export PDF'),
-                ),
-              ),
-              const SizedBox(height: 10),
-              _agingTableCard(context, rec, c.credit, fmt),
-              const SizedBox(height: 22),
-              SectionHeader(
-                title: 'Payables Aging (To Give)',
-                subtitle: 'You owe ${pay.length} parties',
-              ),
-              const SizedBox(height: 10),
-              _agingTableCard(context, pay, c.debit, fmt),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _agingTableCard(
-    BuildContext context,
-    List<AgingRow> rows,
-    Color accent,
-    String Function(Money) fmt,
-  ) {
-    final c = context.colors;
-    if (rows.isEmpty) {
-      return SmrtSurface(
-        padding: const EdgeInsets.all(20),
-        child: Text(
-          'No outstanding balances in this category.',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-      );
-    }
-
-    return SmrtSurface(
-      padding: const EdgeInsets.all(12),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: DataTable(
-          headingRowHeight: 38,
-          dataRowMinHeight: 42,
-          dataRowMaxHeight: 52,
-          columnSpacing: 20,
-          columns: const [
-            DataColumn(label: Text('Party')),
-            DataColumn(label: Text('Current'), numeric: true),
-            DataColumn(label: Text('1–30d'), numeric: true),
-            DataColumn(label: Text('31–60d'), numeric: true),
-            DataColumn(label: Text('61–90d'), numeric: true),
-            DataColumn(label: Text('90+d'), numeric: true),
-            DataColumn(label: Text('Total'), numeric: true),
+    final own = ctrl.savedReports;
+    List<(String, VoidCallback)> presets(List<ReportSpec> list) => [
+          for (final s in list)
+            if (ctrl.gstEnabled ? s : s.withoutGst case final spec?) (spec.title, () => report(spec)),
+        ];
+    final groups = <(String, IconData, List<(String, VoidCallback)>)>[
+      if (own.isNotEmpty)
+        ('My reports', LucideIcons.star, [for (final s in own) (s.title, () => report(s))]),
+      (
+        'Books',
+        LucideIcons.bookOpen,
+        [
+          ('Day book', () => all ? report(ReportPresets.dayBook) : statement(BookStatement.ownDayBook)),
+          if (all) ...[
+            ('Cash book and bank book', () => statement(BookStatement.moneyBook)),
+            if (profit) ('Ledger of one account', () => statement(BookStatement.ledger)),
           ],
-          rows: rows.map((r) {
-            return DataRow(
-              cells: [
-                DataCell(
-                  Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        r.partySummary.party.name,
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                      if (r.maxOverdueDays > 0)
-                        Text(
-                          '${r.maxOverdueDays}d overdue',
-                          style: TextStyle(fontSize: 11, color: c.warning),
-                        ),
-                    ],
-                  ),
-                ),
-                DataCell(Text(fmt(r.currentAmount),
-                    style:
-                        SmrtTheme.numeric(size: 13, weight: FontWeight.w500))),
-                DataCell(Text(fmt(r.days1To30),
-                    style:
-                        SmrtTheme.numeric(size: 13, weight: FontWeight.w500))),
-                DataCell(Text(fmt(r.days31To60),
-                    style: SmrtTheme.numeric(
-                      size: 13,
-                      weight: FontWeight.w500,
-                      color: r.days31To60.isPositive ? c.warning : c.inkMuted,
-                    ))),
-                DataCell(Text(fmt(r.days61To90),
-                    style: SmrtTheme.numeric(
-                      size: 13,
-                      weight: FontWeight.w600,
-                      color: r.days61To90.isPositive ? c.warning : c.inkMuted,
-                    ))),
-                DataCell(Text(fmt(r.days90Plus),
-                    style: SmrtTheme.numeric(
-                      size: 13,
-                      weight: FontWeight.w600,
-                      color: r.days90Plus.isPositive ? c.debit : c.inkMuted,
-                    ))),
-                DataCell(Text(
-                  fmt(r.partySummary.netBalance.abs()),
-                  style: SmrtTheme.numeric(size: 13.5, color: accent),
-                )),
-              ],
-            );
-          }).toList(),
-        ),
-      ),
-    );
-  }
-
-  // ---------------------------------------------------------------------------
-  // 3. Profit & Loss Statement
-  // ---------------------------------------------------------------------------
-
-  Widget _buildProfitLossTab(
-    BuildContext context,
-    LedgerController ctrl,
-    String Function(Money) fmt,
-  ) {
-    final c = context.colors;
-    final pnl = ctrl.getProfitAndLoss();
-    final isProfit = pnl.netProfit.paise >= 0;
-
-    return SingleChildScrollView(
-      padding: EdgeInsets.all(context.isMobile ? 16 : 24),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 960),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SmrtSurface(
-                color: isProfit ? c.creditSoft : c.debitSoft,
-                padding: const EdgeInsets.all(20),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          isProfit ? 'NET PROFIT' : 'NET LOSS',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            color: isProfit ? c.credit : c.debit,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          fmt(pnl.netProfit.abs()),
-                          style: SmrtTheme.numeric(
-                            size: 28,
-                            color: isProfit ? c.credit : c.debit,
-                          ),
-                        ),
-                      ],
-                    ),
-                    StatusTag(
-                      label: 'Margin ${pnl.netMarginBps.format()}',
-                      fg: isProfit ? c.credit : c.debit,
-                      bg: c.surface,
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-              SmrtSurface(
-                padding: const EdgeInsets.all(18),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('INCOME',
-                        style: Theme.of(context).textTheme.labelSmall),
-                    const SizedBox(height: 8),
-                    _pnlLine('Sales (Net of GST)', fmt(pnl.totalSales), c.credit),
-                    _pnlLine('Direct Cash & Other Income', fmt(pnl.otherIncome),
-                        c.credit),
-                    const Divider(height: 20),
-                    _pnlLine('Total Income', fmt(pnl.totalIncome), c.inkPrimary,
-                        bold: true),
-                    const SizedBox(height: 20),
-                    Text('EXPENSES & COST OF GOODS',
-                        style: Theme.of(context).textTheme.labelSmall),
-                    const SizedBox(height: 8),
-                    if (!pnl.openingStock.isZero)
-                      _pnlLine('Stock at the start', fmt(pnl.openingStock), c.debit),
-                    _pnlLine('Purchases (Net of GST)', fmt(pnl.totalPurchases),
-                        c.debit),
-                    if (!pnl.closingStock.isZero)
-                      _pnlLine('Less stock that is left', fmt(-pnl.closingStock), c.credit),
-                    _pnlLine('Operating & Cash Expenses',
-                        fmt(pnl.operatingExpenses), c.debit),
-                    const Divider(height: 20),
-                    _pnlLine('Total Expenses', fmt(pnl.totalExpenses),
-                        c.inkPrimary,
-                        bold: true),
-                  ],
-                ),
-              ),
-              if (pnl.expenseByCategory.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                SmrtSurface(
-                  padding: const EdgeInsets.all(18),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('EXPENSE BREAKDOWN BY CATEGORY',
-                          style: Theme.of(context).textTheme.labelSmall),
-                      const SizedBox(height: 10),
-                      ...pnl.expenseByCategory.entries.map(
-                        (e) => _pnlLine(e.key, fmt(e.value), c.inkSecondary),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _pnlLine(String label, String value, Color valueColor,
-      {bool bold = false}) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
-                fontSize: bold ? 14.5 : 13.5,
-              ),
-            ),
-          ),
-          Text(
-            value,
-            style: SmrtTheme.numeric(
-              size: bold ? 15 : 14,
-              weight: bold ? FontWeight.w700 : FontWeight.w600,
-              color: valueColor,
-            ),
-          ),
+          if (profit) ...[
+            ('Profit and loss', () => statement(BookStatement.profit)),
+            ('Balance sheet', () => statement(BookStatement.balanceSheet)),
+            ('Trial balance', () => statement(BookStatement.trial)),
+          ],
+          if (all) ('Cash flow', () => statement(BookStatement.cashFlow)),
+          if (all) ('Cancelled and deleted', () => statement(BookStatement.undone)),
         ],
       ),
-    );
-  }
+      (
+        'Parties',
+        LucideIcons.users,
+        [
+          if (ctrl.canViewBalances) ('Statement of one party', () => statement(BookStatement.party)),
+          if (ctrl.canViewBalances) ('All balances', () => statement(BookStatement.balances)),
+          if (all) ('To collect, by age', () => statement(BookStatement.toCollect)),
+          if (all) ('To pay, by age', () => statement(BookStatement.toPay)),
+        ],
+      ),
+      if (all) ('Sales', LucideIcons.receiptText, presets(ReportPresets.sales)),
+      if (all)
+        ('Purchases', LucideIcons.shoppingBag, presets(ReportPresets.purchases)),
+      if (profit) ('Expenses', LucideIcons.wallet, presets(ReportPresets.expenses)),
+      if (ctrl.usesItems)
+        (
+          'Stock',
+          LucideIcons.package,
+          [
+            for (final r in StockReport.values)
+              if (!r.costs || ctrl.canSeeCosts)
+                (r.label, () => openPage<void>(context, StockReportPage(r), maxWidth: 1080)),
+          ],
+        ),
+      if (ctrl.gstEnabled && all) ('Tax', LucideIcons.landmark, [('GST returns, TDS and TCS', widget.onOpenTax)]),
+    ];
+    final shown = [
+      for (final (title, icon, rows) in groups)
+        if ([for (final r in rows) if (query.isEmpty || r.$1.toLowerCase().contains(query) || title.toLowerCase().contains(query)) r]
+            case final left when left.isNotEmpty)
+          (title, icon, left),
+    ];
 
-  // ---------------------------------------------------------------------------
-  // 4. Trial Balance (Derived strictly from `journal_lines`)
-  // ---------------------------------------------------------------------------
-
-  Widget _buildTrialBalanceTab(
-    BuildContext context,
-    LedgerController ctrl,
-    String Function(Money) fmt,
-  ) {
-    final c = context.colors;
-    final tb = ctrl.getTrialBalance();
-
-    return SingleChildScrollView(
-      padding: EdgeInsets.all(context.isMobile ? 16 : 24),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 960),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text('Trial Balance (Double-Entry)',
-                      style: Theme.of(context).textTheme.titleMedium),
-                  StatusTag(
-                    label: tb.isBalanced
-                        ? 'Books Balanced ✓ (Exact Paisa)'
-                        : 'Out of Balance',
-                    fg: tb.isBalanced ? c.credit : c.debit,
-                    bg: tb.isBalanced ? c.creditSoft : c.debitSoft,
-                  ),
-                ],
+    return ListView(
+      padding: EdgeInsets.fromLTRB(context.isMobile ? 16 : 28, context.isMobile ? 12 : 24, context.isMobile ? 16 : 28, 60),
+      children: [
+        Row(
+          children: [
+            Expanded(child: Text('Reports', style: Theme.of(context).textTheme.headlineMedium)),
+            if (all)
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final made = await openPage<ReportSpec>(context, const ReportBuilderScreen());
+                  if (made != null && context.mounted) openReport(context, made);
+                },
+                icon: const Icon(LucideIcons.plus, size: 15),
+                label: const Text('New report'),
               ),
-              const SizedBox(height: 12),
-              SmrtSurface(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  children: [
-                    Row(
+          ],
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _search,
+          onChanged: (_) => setState(() {}),
+          decoration: const InputDecoration(
+            hintText: 'Find a report',
+            prefixIcon: Icon(LucideIcons.search, size: 17),
+            isDense: true,
+          ),
+        ),
+        const SizedBox(height: 14),
+        if (shown.isEmpty)
+          const EmptyStateView(
+            icon: LucideIcons.chartColumn,
+            title: 'No report with that name',
+            description: 'Try another word, or put your own report together with "New report".',
+          )
+        else
+          LayoutBuilder(
+            builder: (context, box) {
+              final columns = box.maxWidth >= 1000 ? 3 : (box.maxWidth >= 640 ? 2 : 1);
+              final width = (box.maxWidth - 14 * (columns - 1)) / columns;
+              // Each card goes to the column with the least in it, so that there are no holes.
+              final lists = List.generate(columns, (_) => <Widget>[]);
+              final heights = List.filled(columns, 0);
+              for (final (title, icon, rows) in shown) {
+                final at = heights.indexOf(heights.reduce((a, b) => a < b ? a : b));
+                heights[at] += rows.length + 2;
+                lists[at].add(Padding(
+                  padding: const EdgeInsets.only(bottom: 14),
+                  child: SmrtSurface(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Expanded(
-                          flex: 5,
-                          child: Text('Account Head',
-                              style: TextStyle(
-                                  fontWeight: FontWeight.w700, fontSize: 12.5)),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
+                          child: Row(
+                            children: [
+                              Icon(icon, size: 17, color: c.brand),
+                              const SizedBox(width: 9),
+                              Text(title, style: Theme.of(context).textTheme.titleMedium),
+                            ],
+                          ),
                         ),
-                        Expanded(
-                          flex: 3,
-                          child: Text('Debit (Dr)',
-                              textAlign: TextAlign.right,
-                              style: TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 12.5,
-                                  color: c.debit)),
-                        ),
-                        Expanded(
-                          flex: 3,
-                          child: Text('Credit (Cr)',
-                              textAlign: TextAlign.right,
-                              style: TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 12.5,
-                                  color: c.credit)),
-                        ),
-                      ],
-                    ),
-                    const Divider(height: 16),
-                    ...tb.rows.map(
-                      (r) => Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 7),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              flex: 5,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                        for (final (name, open) in rows)
+                          InkWell(
+                            onTap: open,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                              child: Row(
                                 children: [
-                                  Text(
-                                    r.accountCode.isNotEmpty
-                                        ? '${r.accountCode} · ${r.accountName}'
-                                        : r.accountName,
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.w600),
-                                  ),
-                                  Text(
-                                    r.groupName,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodySmall
-                                        ?.copyWith(fontSize: 11),
-                                  ),
+                                  Expanded(child: Text(name)),
+                                  Icon(LucideIcons.chevronRight, size: 15, color: c.inkMuted),
                                 ],
                               ),
                             ),
-                            Expanded(
-                              flex: 3,
-                              child: Text(
-                                r.debit.isPositive ? fmt(r.debit) : '-',
-                                textAlign: TextAlign.right,
-                                style: SmrtTheme.numeric(
-                                  size: 13.5,
-                                  weight: FontWeight.w600,
-                                  color: r.debit.isPositive
-                                      ? c.inkPrimary
-                                      : c.inkMuted,
-                                ),
-                              ),
-                            ),
-                            Expanded(
-                              flex: 3,
-                              child: Text(
-                                r.credit.isPositive ? fmt(r.credit) : '-',
-                                textAlign: TextAlign.right,
-                                style: SmrtTheme.numeric(
-                                  size: 13.5,
-                                  weight: FontWeight.w600,
-                                  color: r.credit.isPositive
-                                      ? c.inkPrimary
-                                      : c.inkMuted,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const Divider(height: 20),
-                    Row(
-                      children: [
-                        const Expanded(
-                          flex: 5,
-                          child: Text('GRAND TOTAL',
-                              style: TextStyle(fontWeight: FontWeight.w800)),
-                        ),
-                        Expanded(
-                          flex: 3,
-                          child: Text(
-                            fmt(tb.totalDebit),
-                            textAlign: TextAlign.right,
-                            style: SmrtTheme.numeric(size: 15, color: c.brand),
                           ),
-                        ),
-                        Expanded(
-                          flex: 3,
-                          child: Text(
-                            fmt(tb.totalCredit),
-                            textAlign: TextAlign.right,
-                            style: SmrtTheme.numeric(size: 15, color: c.brand),
-                          ),
-                        ),
                       ],
                     ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ---------------------------------------------------------------------------
-  // 5. Balance Sheet (Assets = Liabilities + Equity + Net P&L)
-  // ---------------------------------------------------------------------------
-
-  Widget _buildBalanceSheetTab(
-    BuildContext context,
-    LedgerController ctrl,
-    String Function(Money) fmt,
-  ) {
-    final c = context.colors;
-    final bs = ctrl.getBalanceSheet();
-
-    return SingleChildScrollView(
-      padding: EdgeInsets.all(context.isMobile ? 16 : 24),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1020),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  ),
+                ));
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Balance Sheet (Assets = Liabilities + Equity)',
-                      style: Theme.of(context).textTheme.titleMedium),
-                  StatusTag(
-                    label: bs.isBalanced ? 'Tallied ✓' : 'Imbalance Detected',
-                    fg: bs.isBalanced ? c.credit : c.debit,
-                    bg: bs.isBalanced ? c.creditSoft : c.debitSoft,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final wide = constraints.maxWidth >= 720;
-                  final assetsCard = SmrtSurface(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('ASSETS',
-                            style: Theme.of(context).textTheme.labelSmall),
-                        const SizedBox(height: 8),
-                        if (bs.assets.isEmpty)
-                          Text('No asset balances yet.',
-                              style: Theme.of(context).textTheme.bodySmall)
-                        else
-                          ...bs.assets.map((row) => _pnlLine(
-                              '${row.name} (${row.subGroup})',
-                              fmt(row.amount),
-                              c.inkPrimary)),
-                        const Divider(height: 20),
-                        _pnlLine('Total Assets', fmt(bs.totalAssets), c.brand,
-                            bold: true),
-                      ],
-                    ),
-                  );
-
-                  final liabEqCard = SmrtSurface(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('LIABILITIES & CAPITAL / EQUITY',
-                            style: Theme.of(context).textTheme.labelSmall),
-                        const SizedBox(height: 8),
-                        ...bs.liabilities.map((row) => _pnlLine(
-                            '${row.name} (${row.subGroup})',
-                            fmt(row.amount),
-                            c.debit)),
-                        ...bs.equity.map((row) => _pnlLine(
-                            '${row.name} (${row.subGroup})',
-                            fmt(row.amount),
-                            c.inkPrimary)),
-                        _pnlLine(
-                          bs.netProfitOrLoss.paise >= 0
-                              ? 'Current Period Net Profit'
-                              : 'Current Period Net Loss',
-                          fmt(bs.netProfitOrLoss),
-                          bs.netProfitOrLoss.paise >= 0 ? c.credit : c.debit,
-                        ),
-                        const Divider(height: 20),
-                        _pnlLine(
-                          'Total Liabilities & Equity',
-                          fmt(bs.totalLiabilitiesAndEquity),
-                          c.brand,
-                          bold: true,
-                        ),
-                      ],
-                    ),
-                  );
-
-                  if (wide) {
-                    return Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(child: assetsCard),
-                        const SizedBox(width: 14),
-                        Expanded(child: liabEqCard),
-                      ],
-                    );
-                  }
-                  return Column(
-                    children: [
-                      assetsCard,
-                      const SizedBox(height: 14),
-                      liabEqCard,
-                    ],
-                  );
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ---------------------------------------------------------------------------
-  // 6. GST Summary (GSTR-1 Outward, GSTR-2 ITC, Rate Slabs, HSN Summary)
-  // ---------------------------------------------------------------------------
-
-  Widget _buildGstSummaryTab(
-    BuildContext context,
-    LedgerController ctrl,
-    String Function(Money) fmt,
-  ) {
-    final c = context.colors;
-    final gst = ctrl.getGstSummary();
-
-    return SingleChildScrollView(
-      padding: EdgeInsets.all(context.isMobile ? 16 : 24),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1100),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Align(
-                alignment: Alignment.centerRight,
-                child: OutlinedButton.icon(
-                  onPressed: widget.onOpenTax,
-                  icon: const Icon(LucideIcons.landmark, size: 15),
-                  label: const Text('GST returns'),
-                ),
-              ),
-              const SizedBox(height: 12),
-
-              // Top GST Liability KPI Row
-              Row(
-                children: [
-                  Expanded(
-                    child: MetricCard(
-                      label: 'Output GST (GSTR-1)',
-                      value: fmt(gst.totalOutputTax),
-                      subtitle:
-                          '${gst.outwardInvoiceCount} ${gst.outwardInvoiceCount == 1 ? "sale" : "sales"} · Taxable ${fmt(gst.outwardTaxable)}',
-                      icon: LucideIcons.arrowUpRight,
-                      accentColor: c.debit,
-                      accentSoft: c.debitSoft,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: MetricCard(
-                      label: 'Input Tax Credit (ITC)',
-                      value: fmt(gst.totalInputTax),
-                      subtitle:
-                          '${gst.inwardInvoiceCount} ${gst.inwardInvoiceCount == 1 ? "purchase" : "purchases"} · Taxable ${fmt(gst.inwardTaxable)}',
-                      icon: LucideIcons.arrowDownLeft,
-                      accentColor: c.credit,
-                      accentSoft: c.creditSoft,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: MetricCard(
-                      label: gst.netGstPayable.paise >= 0
-                          ? 'Net GST Payable'
-                          : 'ITC Carry Forward',
-                      value: fmt(gst.netGstPayable.abs()),
-                      subtitle:
-                          'B2B: ${fmt(gst.b2bTaxable)} · B2C: ${fmt(gst.b2cTaxable)}',
-                      icon: LucideIcons.landmark,
-                      accentColor: gst.netGstPayable.paise >= 0
-                          ? c.warning
-                          : c.credit,
-                      accentSoft: gst.netGstPayable.paise >= 0
-                          ? c.warningSoft
-                          : c.creditSoft,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-
-              // Tax Component Breakup (CGST / SGST / IGST / Cess)
-              SmrtSurface(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SectionHeader(
-                      title: 'Tax Head Summary (CGST · SGST/UTGST · IGST · Cess)',
-                      trailing: !ctrl.canExport ? null : OutlinedButton.icon(
-                        onPressed: () => runWithFeedback(context, ctrl.exportGstSummaryCsv),
-                        icon: const Icon(LucideIcons.sheet, size: 15),
-                        label: const Text('Export CSV'),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: DataTable(
-                        headingRowHeight: 38,
-                        columns: const [
-                          DataColumn(label: Text('Particulars')),
-                          DataColumn(label: Text('Taxable'), numeric: true),
-                          DataColumn(label: Text('CGST'), numeric: true),
-                          DataColumn(label: Text('SGST/UTGST'), numeric: true),
-                          DataColumn(label: Text('IGST'), numeric: true),
-                          DataColumn(label: Text('Cess'), numeric: true),
-                          DataColumn(label: Text('Total Tax'), numeric: true),
-                        ],
-                        rows: [
-                          DataRow(cells: [
-                            const DataCell(Text('Outward Sales (GSTR-1)',
-                                style: TextStyle(fontWeight: FontWeight.w600))),
-                            DataCell(Text(fmt(gst.outwardTaxable),
-                                style: SmrtTheme.numeric(size: 13))),
-                            DataCell(Text(fmt(gst.outwardCgst),
-                                style: SmrtTheme.numeric(size: 13))),
-                            DataCell(Text(fmt(gst.outwardSgst),
-                                style: SmrtTheme.numeric(size: 13))),
-                            DataCell(Text(fmt(gst.outwardIgst),
-                                style: SmrtTheme.numeric(size: 13))),
-                            DataCell(Text(fmt(gst.outwardCess),
-                                style: SmrtTheme.numeric(size: 13))),
-                            DataCell(Text(fmt(gst.totalOutputTax),
-                                style: SmrtTheme.numeric(
-                                    size: 13.5, color: c.debit))),
-                          ]),
-                          DataRow(cells: [
-                            const DataCell(Text('Inward Purchases (ITC)',
-                                style: TextStyle(fontWeight: FontWeight.w600))),
-                            DataCell(Text(fmt(gst.inwardTaxable),
-                                style: SmrtTheme.numeric(size: 13))),
-                            DataCell(Text(fmt(gst.inwardCgst),
-                                style: SmrtTheme.numeric(size: 13))),
-                            DataCell(Text(fmt(gst.inwardSgst),
-                                style: SmrtTheme.numeric(size: 13))),
-                            DataCell(Text(fmt(gst.inwardIgst),
-                                style: SmrtTheme.numeric(size: 13))),
-                            DataCell(Text(fmt(gst.inwardCess),
-                                style: SmrtTheme.numeric(size: 13))),
-                            DataCell(Text(fmt(gst.totalInputTax),
-                                style: SmrtTheme.numeric(
-                                    size: 13.5, color: c.credit))),
-                          ]),
-                        ],
-                      ),
-                    ),
+                  for (var i = 0; i < columns; i++) ...[
+                    if (i > 0) const SizedBox(width: 14),
+                    SizedBox(width: width, child: Column(children: lists[i])),
                   ],
-                ),
-              ),
-
-              if (gst.hsnRows.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                SmrtSurface(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const SectionHeader(
-                        title: 'HSN / SAC Outward Summary',
-                        subtitle: 'Ready for GSTR-1 Table 12 filing',
-                      ),
-                      const SizedBox(height: 10),
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: DataTable(
-                          headingRowHeight: 36,
-                          columns: const [
-                            DataColumn(label: Text('HSN / SAC')),
-                            DataColumn(label: Text('Qty'), numeric: true),
-                            DataColumn(label: Text('Taxable'), numeric: true),
-                            DataColumn(label: Text('CGST'), numeric: true),
-                            DataColumn(label: Text('SGST'), numeric: true),
-                            DataColumn(label: Text('IGST'), numeric: true),
-                            DataColumn(label: Text('Total Tax'), numeric: true),
-                          ],
-                          rows: gst.hsnRows
-                              .map(
-                                (h) => DataRow(cells: [
-                                  DataCell(Text(h.hsnSac,
-                                      style: SmrtTheme.mono(size: 12))),
-                                  DataCell(
-                                      Text('${h.quantity.format()} ${h.unit}')),
-                                  DataCell(Text(fmt(h.taxableValue),
-                                      style: SmrtTheme.numeric(size: 13))),
-                                  DataCell(Text(fmt(h.cgst),
-                                      style: SmrtTheme.numeric(size: 13))),
-                                  DataCell(Text(fmt(h.sgst),
-                                      style: SmrtTheme.numeric(size: 13))),
-                                  DataCell(Text(fmt(h.igst),
-                                      style: SmrtTheme.numeric(size: 13))),
-                                  DataCell(Text(fmt(h.totalTax),
-                                      style: SmrtTheme.numeric(
-                                          size: 13, color: c.brand))),
-                                ]),
-                              )
-                              .toList(),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ],
+                ],
+              );
+            },
           ),
-        ),
-      ),
+      ],
     );
   }
 }

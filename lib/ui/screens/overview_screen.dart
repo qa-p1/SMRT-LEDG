@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/constants/accounting_constants.dart';
+import '../../core/models/forecast.dart';
 import '../../core/models/ledger_entry.dart';
 import '../../core/models/money.dart';
 import '../../core/models/party.dart';
@@ -17,9 +18,15 @@ import '../app_section.dart';
 import '../sheets/recurring_bill_sheet.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/page_frame.dart';
+import 'approvals_screen.dart';
 import 'bill_editor_screen.dart';
+import 'books_screen.dart';
 import 'collect_today_screen.dart';
 import 'items_screen.dart';
+import 'loans_screen.dart';
+import 'month_end_screen.dart';
+import 'statement_page.dart';
 
 class OverviewScreen extends StatelessWidget {
   final ValueChanged<AppSection> onOpen;
@@ -127,8 +134,14 @@ class OverviewScreen extends StatelessWidget {
                   );
                 },
               ),
+              const SizedBox(height: 12),
+              _buildToday(context, stats, bal),
               const SizedBox(height: 18),
 
+              ],
+              if (ctrl.alerts.isNotEmpty) ...[
+                _AlertsCard(onOpen: onOpen),
+                const SizedBox(height: 14),
               ],
               if (ctrl.canCreate && dueRecurringRules(ctrl).isNotEmpty) ...[
                 _buildRecurringDue(context, ctrl),
@@ -146,7 +159,7 @@ class OverviewScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 14),
               ],
-              if (itemsRunningLow(ctrl) case final low when low.isNotEmpty) ...[
+              if (itemsRunningLow(ctrl) case final low when low.isNotEmpty && ctrl.alerts.isEmpty) ...[
                 _dueBanner(
                   context,
                   low.length == 1 ? '${low.single.item.name} is running low' : '${low.length} items are running low',
@@ -172,6 +185,8 @@ class OverviewScreen extends StatelessWidget {
                       child: Column(
                         children: [
                           _buildCashflowCard(context, ctrl, stats, bal),
+                          const SizedBox(height: 16),
+                          const _ForecastCard(),
                           const SizedBox(height: 16),
                           _buildRecentActivityCard(context, ctrl, fmt),
                         ],
@@ -204,6 +219,8 @@ class OverviewScreen extends StatelessWidget {
                   _buildOverdueRemindersCard(context, stats.overdueParties, fmt),
                   const SizedBox(height: 14),
                 ],
+                const _ForecastCard(),
+                const SizedBox(height: 14),
                 _buildCashflowCard(context, ctrl, stats, bal),
                 const SizedBox(height: 14),
                 _buildAccountsSnapshot(context, ctrl, bal),
@@ -213,6 +230,23 @@ class OverviewScreen extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildToday(BuildContext context, DashboardStats stats, String Function(Money) fmt) {
+    final c = context.colors;
+    return SmrtSurface(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Row(
+        children: [
+          for (final (label, value, color) in [
+            ("Today's sales", stats.todaySales, c.brand),
+            ('Money in today', stats.todayCollections, c.credit),
+            ("Today's expenses", stats.todayExpenses, c.debit),
+          ])
+            Expanded(child: _miniStat(context, label, fmt(value), color)),
+        ],
       ),
     );
   }
@@ -591,8 +625,8 @@ class OverviewScreen extends StatelessWidget {
           SectionHeader(
             title: 'Monthly GST Summary',
             trailing: TextButton(
-              onPressed: () => onOpen(AppSection.reports),
-              child: const Text('GSTR View'),
+              onPressed: () => onOpen(AppSection.tax),
+              child: const Text('GST returns'),
             ),
           ),
           const SizedBox(height: 10),
@@ -960,6 +994,162 @@ class OverviewScreen extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// What needs a look today, each with a way to it.
+class _AlertsCard extends StatelessWidget {
+  final ValueChanged<AppSection> onOpen;
+  const _AlertsCard({required this.onOpen});
+
+  void _open(BuildContext context, BookAlert a) {
+    void page(Widget w) => openPage<void>(context, w, maxWidth: 1000);
+    switch (a.kind) {
+      case 'overdue':
+        CollectTodayScreen.open(context);
+      case 'to_pay':
+        page(const StatementPage(BookStatement.toPay));
+      case 'approval':
+        page(const ApprovalsScreen());
+      case 'msme':
+        openMsmeBills(context);
+      case 'loan':
+        page(const LoansScreen());
+      case 'month_end':
+        page(const MonthEndScreen());
+      case 'gst':
+        onOpen(AppSection.tax);
+      case 'low_stock':
+        onOpen(AppSection.items);
+      case 'overdraft':
+        onOpen(AppSection.cashbook);
+      default:
+        onOpen(AppSection.parties);
+    }
+  }
+
+  static const _icons = {
+    'overdue': LucideIcons.clockAlert,
+    'to_pay': LucideIcons.clockAlert,
+    'approval': LucideIcons.badgeCheck,
+    'msme': LucideIcons.truck,
+    'loan': LucideIcons.handCoins,
+    'month_end': LucideIcons.calendarClock,
+    'gst': LucideIcons.landmark,
+    'low_stock': LucideIcons.package,
+    'overdraft': LucideIcons.triangleAlert,
+    'credit_limit': LucideIcons.gauge,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final ctrl = LedgerScope.of(context);
+    final c = context.colors;
+    final alerts = [...ctrl.alerts]..sort((a, b) => (b.isUrgent ? 1 : 0).compareTo(a.isUrgent ? 1 : 0));
+    return SmrtSurface(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+            child: Text('Needs a look', style: Theme.of(context).textTheme.titleMedium),
+          ),
+          for (final a in alerts)
+            InkWell(
+              onTap: () => _open(context, a),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                child: Row(
+                  children: [
+                    Icon(_icons[a.kind] ?? LucideIcons.info, size: 17, color: a.isUrgent ? c.debit : c.brass),
+                    const SizedBox(width: 11),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            ctrl.privacyMode ? a.title.replaceAll(RegExp(r'[₹\d][\d,.]*\d'), '••••') : a.title,
+                            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+                          ),
+                          if (a.about.isNotEmpty)
+                            Text(
+                              ctrl.privacyMode ? a.about.replaceAll(RegExp(r'[₹\d][\d,.]*\d'), '••••') : a.about,
+                              style: Theme.of(context).textTheme.bodySmall,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                        ],
+                      ),
+                    ),
+                    Icon(LucideIcons.chevronRight, size: 15, color: c.inkMuted),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Cash and bank over the next four weeks if everything is paid on its day.
+class _ForecastCard extends StatelessWidget {
+  const _ForecastCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final ctrl = LedgerScope.of(context);
+    final c = context.colors;
+    final steps = ctrl.forecast;
+    if (steps.isEmpty) return const SizedBox.shrink();
+    final short = steps.where((s) => s.left.isNegative).firstOrNull;
+    Widget cell(String t, {Color? color, bool bold = false}) => Expanded(
+          flex: 3,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: Text(t, style: SmrtTheme.numeric(size: 13, color: color, weight: bold ? FontWeight.w700 : FontWeight.w500)),
+          ),
+        );
+    Widget head(String t) => Expanded(
+          flex: 3,
+          child: Text(t, textAlign: TextAlign.right, style: Theme.of(context).textTheme.bodySmall),
+        );
+    const gap = SizedBox(width: 8);
+    return SmrtSurface(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SectionHeader(
+            title: 'Money in the next 4 weeks',
+            subtitle: short == null
+                ? 'If bills, loans and regular costs are paid on their day'
+                : 'It may run short by ${DateHelpers.compactDate.format(short.until)}',
+          ),
+          const SizedBox(height: 12),
+          Row(children: [const Expanded(flex: 4, child: SizedBox()), head('In'), gap, head('Out'), gap, head('Left')]),
+          for (final s in steps)
+            Padding(
+              padding: const EdgeInsets.only(top: 9),
+              child: Row(
+                children: [
+                  Expanded(
+                    flex: 4,
+                    child: Text(s.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+                  ),
+                  cell(ctrl.formatBalance(s.moneyIn), color: s.moneyIn.isZero ? c.inkMuted : c.credit),
+                  gap,
+                  cell(ctrl.formatBalance(s.moneyOut), color: s.moneyOut.isZero ? c.inkMuted : c.debit),
+                  gap,
+                  cell(ctrl.formatBalance(s.left), color: s.left.isNegative ? c.debit : c.inkPrimary, bold: true),
+                ],
+              ),
+            ),
+        ],
       ),
     );
   }

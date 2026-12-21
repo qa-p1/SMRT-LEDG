@@ -12,8 +12,10 @@ import '../../core/state/ledger_controller.dart';
 import '../theme/app_theme.dart';
 import '../widgets/attachments.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/form_fields.dart';
 import '../widgets/party_picker.dart';
 import '../widgets/sheet_parts.dart';
+import 'marks_sheet.dart';
 
 /// Adds or edits one entry: You Gave, You Got, cash in and out, transfers and notes.
 class QuickEntrySheet extends StatefulWidget {
@@ -57,12 +59,14 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
   final _ref = TextEditingController();
   final _note = TextEditingController();
   final _editReason = TextEditingController();
+  final _tags = TextEditingController();
 
   late VoucherType _type;
   String? _partyId;
   String? _accountId;
   String? _toAccountId;
   String? _branchId;
+  String? _centreId;
   PaymentMode _mode = PaymentMode.cash;
 
   /// Null until the user chooses; then the usual meaning for this kind of party is used.
@@ -112,6 +116,8 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
       _goodsChosen = e.paymentMode == PaymentMode.credit;
       if (e.paymentMode != PaymentMode.credit) _mode = e.paymentMode;
       _category = e.category;
+      _centreId = e.costCentreId;
+      _tags.text = e.tags;
       _due = e.dueDate;
       _ref.text = e.referenceNo;
       final (qty, rate) = (e.quantity, e.unitRate);
@@ -144,7 +150,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
 
   @override
   void dispose() {
-    for (final t in [_amount, _qty, _unit, _rate, _ref, _note, _editReason]) {
+    for (final t in [_amount, _qty, _unit, _rate, _ref, _note, _editReason, _tags]) {
       t.dispose();
     }
     for (final p in _parts) {
@@ -315,8 +321,22 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
           // Empty, not null: null would keep the old parts of an entry that is no longer split.
           splitParts: _isKhata ? parts : null,
           reason: _editReason.text.trim().isEmpty ? 'Edited entry' : _editReason.text.trim(),
+          marks: (costCentreId: _centreId, tags: _tags.text),
         );
         return 'Changes saved. The old version is kept in the history.';
+      }
+      if (ctrl.mustAsk(_type, total!)) {
+        await ctrl.askForExpense(
+          amount: total,
+          day: _date,
+          category: _category,
+          narration: _note.text.trim(),
+          mode: mode,
+          accountId: account,
+          referenceNo: _ref.text.trim(),
+          attachments: _files,
+        );
+        return 'Asked. It is booked once somebody says yes.';
       }
       final String id;
       if (split) {
@@ -330,12 +350,13 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
           category: _category,
           narration: _note.text.trim(),
           idempotencyKey: _idempotencyKey,
+          marks: (costCentreId: _centreId, tags: _tags.text),
         );
       } else {
         final state = _party(ctrl)?.stateCode ?? '';
         id = await ctrl.addLedgerEntry(
           voucherType: _type,
-          amount: total!,
+          amount: total,
           entryDate: _date,
           dueDate: _due,
           partyId: _needsParty ? _partyId : null,
@@ -356,10 +377,11 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
           category: _category,
           narration: _note.text.trim(),
           idempotencyKey: _idempotencyKey,
+          marks: (costCentreId: _centreId, tags: _tags.text),
         );
       }
       if (_files.isNotEmpty) await ctrl.addEntryAttachments(id, _files);
-      return '${_label(_type)}: ${ctrl.formatMoney(total!)} saved.';
+      return '${_label(_type)}: ${ctrl.formatMoney(total)} saved.';
     });
     if (!mounted) return;
     setState(() => _saving = false);
@@ -506,6 +528,12 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
                 decoration: const InputDecoration(labelText: 'Bill, UTR or cheque number'),
               ),
               if (!_isCash) ...[_gap, _categoryField()],
+              if (ctrl.costCentres.isNotEmpty) ...[
+                _gap,
+                CostCentreField(value: _centreId, onChanged: (v) => setState(() => _centreId = v)),
+              ],
+              _gap,
+              TagsField(_tags, onChanged: () => setState(() {})),
               if (_isEdit) ...[
                 _gap,
                 TextFormField(
@@ -531,7 +559,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
             child: FilledButton(
               style: FilledButton.styleFrom(backgroundColor: accent),
               onPressed: _saving ? null : () => _submit(ctrl),
-              child: Text(_saving ? 'Saving…' : 'Save'),
+              child: Text(_saving ? 'Saving…' : (!_isEdit && ctrl.mustAsk(_type, total) ? 'Ask for a yes' : 'Save')),
             ),
           ),
         ],
@@ -846,16 +874,10 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
     );
   }
 
-  Widget _categoryField() => DropdownButtonFormField<String>(
-        key: ValueKey(_category),
-        initialValue: _category,
-        isExpanded: true,
-        decoration: const InputDecoration(labelText: 'Category'),
-        items: [
-          for (final cat in {_category, 'General', ...kExpenseCategories})
-            DropdownMenuItem(value: cat, child: Text(cat, overflow: TextOverflow.ellipsis)),
-        ],
-        onChanged: (v) => setState(() => _category = v ?? 'General'),
+  Widget _categoryField() => CategoryField(
+        value: _category,
+        isIncome: _type == VoucherType.cashIn,
+        onChanged: (v) => setState(() => _category = v),
       );
 
   Widget _gstBox(SmrtColors c, Money total) {

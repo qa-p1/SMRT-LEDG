@@ -9,6 +9,9 @@ import '../screens/bill_detail_screen.dart';
 import '../theme/app_theme.dart';
 import '../widgets/attachments.dart';
 import '../widgets/common_widgets.dart';
+import '../screens/journal_screen.dart';
+import '../widgets/page_frame.dart';
+import 'marks_sheet.dart';
 import 'quick_entry_sheet.dart';
 
 /// Opens what an entry stands for: the bill itself, or the details of the entry.
@@ -199,6 +202,9 @@ class _EntryDetailSheetState extends State<EntryDetailSheet> {
           _infoRow(context, 'Category', entry.category),
           if (entry.referenceNo.isNotEmpty)
             _infoRow(context, 'Reference / UTR', entry.referenceNo),
+          if (ctrl.costCentres.where((x) => x.id == entry.costCentreId).firstOrNull case final centre?)
+            _infoRow(context, 'Cost centre', centre.name),
+          if (entry.tags.isNotEmpty) _infoRow(context, 'Tags', entry.tags),
 
           if (entry.gstApplied) ...[
             const Divider(height: 20),
@@ -345,9 +351,15 @@ class _EntryDetailSheetState extends State<EntryDetailSheet> {
                   !const {VoucherType.discount, VoucherType.tds, VoucherType.chequeReturn, VoucherType.opening}
                       .contains(entry.voucherType) &&
                   !entry.isCancelled &&
+                  entry.madeFor == null &&
                   ctrl.canEdit)
                 OutlinedButton.icon(
                   onPressed: () async {
+                    if (entry.hasOwnLines) {
+                      final done = await openPage<bool>(context, JournalEditorScreen(existing: entry));
+                      if (done == true && context.mounted) Navigator.of(context).pop();
+                      return;
+                    }
                     Navigator.of(context).pop();
                     await showSmrtSheet(
                       context: context,
@@ -356,6 +368,15 @@ class _EntryDetailSheetState extends State<EntryDetailSheet> {
                   },
                   icon: const Icon(LucideIcons.pencil, size: 15),
                   label: const Text('Edit'),
+                ),
+              if (!entry.isCancelled && ctrl.canEdit)
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final done = await showSmrtSheet<bool>(context: context, builder: (_) => MarksSheet(entry));
+                    if (done == true && context.mounted) Navigator.of(context).pop();
+                  },
+                  icon: const Icon(LucideIcons.tag, size: 15),
+                  label: const Text('Tags'),
                 ),
               if (ctrl.canDelete) OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(

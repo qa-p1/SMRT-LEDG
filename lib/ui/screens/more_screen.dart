@@ -8,6 +8,7 @@ import '../sheets/recurring_sheets.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/page_frame.dart';
+import 'approvals_screen.dart';
 import 'bill_settings_screen.dart';
 import 'cheques_screen.dart';
 import 'collect_today_screen.dart';
@@ -49,7 +50,10 @@ class MoreScreen extends StatelessWidget {
               () => onOpen(AppSection.items)),
         ]),
         group([
-          row(LucideIcons.chartColumn, 'Reports', 'Daybook, who owes what, profit, balance sheet',
+          if (ctrl.canUseBooks)
+            row(LucideIcons.bookOpenCheck, 'Accounts', 'Bank statements, assets, loans, month end, journal',
+                () => onOpen(AppSection.books)),
+          row(LucideIcons.chartColumn, 'Reports', 'Day book, sales, who owes what, profit, your own',
               () => onOpen(AppSection.reports)),
           if (showsTax(ctrl))
             row(LucideIcons.landmark, ctrl.gstEnabled ? 'GST returns' : 'TDS and TCS',
@@ -67,6 +71,11 @@ class MoreScreen extends StatelessWidget {
           row(LucideIcons.calendarSync, 'Recurring entries and templates', 'Daily milk, monthly expenses',
               () => sheet(const RecurringAndTemplatesSheet())),
         ]),
+        if (!ctrl.canUseBooks && (ctrl.canApprove || ctrl.pendingExpenses(onlyWaiting: false).isNotEmpty))
+          group([
+            row(LucideIcons.badgeCheck, 'Approvals', 'Expenses that wait for a yes',
+                () => openPage<void>(context, const ApprovalsScreen())),
+          ]),
         group([
           if (ctrl.canManageSettings)
             row(LucideIcons.printer, 'Bills and GST', 'Paper, numbers, rates, extra fields',

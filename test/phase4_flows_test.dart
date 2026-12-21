@@ -443,7 +443,6 @@ void main() {
     await tapAndWait(tester, saveButton('Save the sale'), () => sales().length == 1);
     await tapText(tester, 'Next customer');
     await open(tester, 'Reports');
-    await tap(tester, find.widgetWithText(Tab, 'Stock'));
     await tapText(tester, 'Profit by item');
     expect(find.text('₹15.00'), findsWidgets);
     expect(find.text('37.5%'), findsWidgets);
@@ -451,6 +450,7 @@ void main() {
     expect(find.text('Save or send as Excel'), findsOneWidget);
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
+    await tap(tester, find.byTooltip('Close').last);
     await tapText(tester, 'What it is worth');
     expect(find.text('₹475.00'), findsWidgets);
     final ledger = stockLedger(ctrl, named('Soap'));

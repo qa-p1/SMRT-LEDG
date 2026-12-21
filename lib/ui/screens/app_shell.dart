@@ -22,6 +22,7 @@ import 'gst_screen.dart';
 import 'item_form_screen.dart';
 import 'items_screen.dart';
 import 'more_screen.dart';
+import 'books_screen.dart';
 import 'overview_screen.dart';
 import 'parties_screen.dart';
 import 'party_detail_screen.dart';
@@ -55,7 +56,8 @@ class _AppShellState extends State<AppShell> {
         for (final s in AppSection.values)
           if (s != AppSection.more &&
               (s != AppSection.tax || showsTax(ctrl)) &&
-              (s != AppSection.counter || ctrl.canCreate))
+              (s != AppSection.counter || ctrl.canCreate) &&
+              (s != AppSection.books || ctrl.canUseBooks))
             s,
       ];
 
@@ -82,6 +84,7 @@ class _AppShellState extends State<AppShell> {
         AppSection.counter => CounterScreen(cart: _cart),
         AppSection.items => const ItemsScreen(),
         AppSection.cashbook => const CashbookScreen(),
+        AppSection.books => const BooksScreen(),
         AppSection.reports => ReportsScreen(onOpenTax: () => _open(AppSection.tax)),
         AppSection.tax => const GstScreen(),
         AppSection.settings => const VaultSettingsScreen(),
@@ -146,6 +149,7 @@ class _AppShellState extends State<AppShell> {
     final isTablet = width >= 720 && width < 1080;
     if (_section == AppSection.tax && !showsTax(ctrl)) _section = AppSection.overview;
     if (_section == AppSection.counter && !ctrl.canCreate) _section = AppSection.overview;
+    if (_section == AppSection.books && !ctrl.canUseBooks) _section = AppSection.overview;
     if (width >= 720 && _section == AppSection.more) _section = AppSection.overview;
     final atTheSide = _sectionsAtTheSide(ctrl);
 
@@ -177,6 +181,7 @@ class _AppShellState extends State<AppShell> {
         body: Row(
           children: [
             NavigationRail(
+              scrollable: true,
               backgroundColor: c.surface,
               indicatorColor: c.brandSoft,
               selectedIconTheme: IconThemeData(color: c.brand),

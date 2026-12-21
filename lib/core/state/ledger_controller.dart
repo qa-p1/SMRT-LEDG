@@ -24,6 +24,7 @@ import '../models/books.dart';
 import '../models/business_profile.dart';
 import '../models/counter.dart';
 import '../models/invoice.dart';
+import '../models/forecast.dart';
 import '../models/item.dart';
 import '../models/ledger_entry.dart';
 import '../models/money.dart';
@@ -31,6 +32,7 @@ import '../models/party.dart';
 import '../models/payment_account.dart';
 import '../models/payments.dart';
 import '../models/report_models.dart';
+import '../models/report_spec.dart';
 import '../models/report_table.dart';
 import '../models/stock.dart';
 import '../models/vault_entities.dart';
@@ -49,6 +51,7 @@ import '../utils/date_helpers.dart';
 
 part 'billing_actions.dart';
 part 'books_actions.dart';
+part 'report_actions.dart';
 part 'stock_actions.dart';
 
 const String _kThemePrefKey = 'smrt_theme_mode_v1';
@@ -144,6 +147,8 @@ class LedgerController extends ChangeNotifier {
   List<LedgerAccount> _chartOfAccounts = [];
   List<PartySummary> _parties = [];
   List<ItemStock>? _itemsCache;
+  List<ForecastStep>? _forecastCache;
+  List<BookAlert>? _alertsCache;
   List<PartySummary> _archivedParties = [];
   List<PaymentAccount> _accounts = [];
   List<LedgerEntry> _recentEntries = [];
@@ -1086,6 +1091,8 @@ class LedgerController extends ChangeNotifier {
 
   void _reloadSnapshots() {
     _itemsCache = null;
+    _forecastCache = null;
+    _alertsCache = null;
     final db = _ledgerDb;
     if (db == null) return;
     _profile = db.getBusinessProfile();
@@ -1561,6 +1568,9 @@ class LedgerController extends ChangeNotifier {
     }
   }
 
+  /// Null when there is none, or the profile in use may not see it.
+  LedgerEntry? getEntryById(String id) => _readerFor(id)?.getEntryById(id);
+
   List<EntryAttachment> getAttachmentsForVoucher(String voucherId) =>
       _readerFor(voucherId)?.getAttachmentsForVoucher(voucherId) ?? const [];
 
@@ -1708,6 +1718,7 @@ class LedgerController extends ChangeNotifier {
     String category = 'Split Settlement',
     String narration = '',
     String? idempotencyKey,
+    ({String? costCentreId, String tags})? marks,
   }) async {
     late String vid;
     await _commitMutation(
@@ -1729,6 +1740,7 @@ class LedgerController extends ChangeNotifier {
         narration: narration,
         idempotencyKey: idempotencyKey,
       );
+      if (marks != null) db.setEntryMarks(vid, costCentreId: marks.costCentreId, tags: marks.tags);
     });
     return vid;
   }
@@ -1887,6 +1899,7 @@ class LedgerController extends ChangeNotifier {
     String? idempotencyKey,
     bool bypassCreditLimitBlock = false,
     List<({String accountId, String? partyId, Money debit, Money credit, String narration})>? customJournalLines,
+    ({String? costCentreId, String tags})? marks,
   }) async {
     late String entryId;
     await _commitMutation(
@@ -1923,6 +1936,7 @@ class LedgerController extends ChangeNotifier {
         bypassCreditLimitBlock: bypassCreditLimitBlock,
         customJournalLines: customJournalLines,
       );
+      if (marks != null) db.setEntryMarks(entryId, costCentreId: marks.costCentreId, tags: marks.tags);
     });
     return entryId;
   }
@@ -1947,6 +1961,7 @@ class LedgerController extends ChangeNotifier {
     Money? unitRate,
     List<SplitPaymentPart>? splitParts,
     String reason = 'Edited entry',
+    ({String? costCentreId, String tags})? marks,
   }) async {
     await _commitMutation(
       (_) => Access(edit: true, voucherId: id),
@@ -1974,6 +1989,7 @@ class LedgerController extends ChangeNotifier {
         splitParts: splitParts,
         reason: reason,
       );
+      if (marks != null) db.setEntryMarks(id, costCentreId: marks.costCentreId, tags: marks.tags);
     });
   }
 

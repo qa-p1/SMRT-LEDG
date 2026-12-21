@@ -194,3 +194,50 @@ class MoreOptions extends StatelessWidget {
         ),
       );
 }
+
+/// Asks for one line of text. Null when it was cancelled.
+Future<String?> askForText(
+  BuildContext context, {
+  required String title,
+  required String label,
+  String start = '',
+  String action = 'Save',
+}) =>
+    showDialog<String>(
+      context: context,
+      builder: (_) => _TextDialog(title: title, label: label, start: start, action: action),
+    );
+
+class _TextDialog extends StatefulWidget {
+  final String title, label, start, action;
+  const _TextDialog({required this.title, required this.label, required this.start, required this.action});
+
+  @override
+  State<_TextDialog> createState() => _TextDialogState();
+}
+
+class _TextDialogState extends State<_TextDialog> {
+  late final _text = TextEditingController(text: widget.start);
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: Text(widget.title),
+        content: TextField(
+          controller: _text,
+          autofocus: true,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: InputDecoration(labelText: widget.label),
+          onSubmitted: (v) => Navigator.pop(context, v.trim()),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, _text.text.trim()), child: Text(widget.action)),
+        ],
+      );
+}

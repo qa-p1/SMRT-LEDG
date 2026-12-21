@@ -14,6 +14,7 @@ import '../sheets/recurring_sheets.dart';
 import '../sheets/vault_security_sheets.dart';
 import '../theme/app_theme.dart';
 import '../widgets/page_frame.dart';
+import 'accounts_setup_screen.dart';
 import 'bill_settings_screen.dart';
 import '../widgets/attachments.dart';
 import '../widgets/common_widgets.dart';
@@ -52,7 +53,6 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
   String? _stateCode;
   bool _loaded = false;
   bool _savingProfile = false;
-  bool _showCoa = false;
 
   void _syncFromController(LedgerController ctrl) {
     final p = ctrl.profile;
@@ -288,92 +288,6 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
             isError: true);
       }
     }
-  }
-
-  Future<void> _showAddAccountDialog(
-    BuildContext context,
-    LedgerController ctrl,
-  ) async {
-    final codeCtrl = TextEditingController();
-    final nameCtrl = TextEditingController();
-    final subGroupCtrl = TextEditingController();
-    var selectedGroup = AccountGroup.expenses;
-
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (dCtx) => StatefulBuilder(
-        builder: (dCtx, setDlg) => AlertDialog(
-          title: const Text('Add Chart of Accounts Head'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: codeCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Account Code *',
-                  hintText: 'e.g. 5120',
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: nameCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Account Name *',
-                  hintText: 'e.g. Warehouse Packaging Expense',
-                ),
-              ),
-              const SizedBox(height: 10),
-              DropdownButtonFormField<AccountGroup>(
-                initialValue: selectedGroup,
-                decoration: const InputDecoration(labelText: 'Account Group'),
-                items: AccountGroup.values
-                    .map((g) => DropdownMenuItem(value: g, child: Text(g.label)))
-                    .toList(),
-                onChanged: (v) =>
-                    setDlg(() => selectedGroup = v ?? AccountGroup.expenses),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: subGroupCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Sub-Group (Optional)',
-                  hintText: 'e.g. Indirect Expenses',
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dCtx, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dCtx, true),
-              child: const Text('Add Account'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (saved == true &&
-        codeCtrl.text.trim().isNotEmpty &&
-        nameCtrl.text.trim().isNotEmpty &&
-        context.mounted) {
-      final name = nameCtrl.text.trim();
-      await runWithFeedback(
-        context,
-        () => ctrl.saveLedgerAccount(
-          code: codeCtrl.text.trim(),
-          name: name,
-          group: selectedGroup,
-          subGroup: subGroupCtrl.text.trim(),
-        ),
-        success: 'Added account $name.',
-      );
-    }
-    codeCtrl.dispose();
-    nameCtrl.dispose();
-    subGroupCtrl.dispose();
   }
 
   Future<void> _lockPeriodDialog(
@@ -879,66 +793,20 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
               const SizedBox(height: 16),
 
               // 4. Chart of Accounts (§3.7)
-              SmrtSurface(
-                padding: const EdgeInsets.all(18),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SectionHeader(
-                      title: 'Chart of Accounts (${coa.length} Heads)',
-                      subtitle:
-                          'Indian double-entry ledger template — every voucher posts balanced Dr = Cr journal lines',
-                      trailing: Wrap(
-                        spacing: 8,
-                        children: [
-                          if (ctrl.canEdit) OutlinedButton.icon(
-                            onPressed: () => _showAddAccountDialog(context, ctrl),
-                            icon: const Icon(LucideIcons.plus, size: 15),
-                            label: const Text('Add Head'),
-                          ),
-                          TextButton(
-                            onPressed: () =>
-                                setState(() => _showCoa = !_showCoa),
-                            child: Text(_showCoa ? 'Hide' : 'Inspect'),
-                          ),
-                        ],
-                      ),
+              if (ctrl.canUseBooks) ...[
+                SmrtSurface(
+                  padding: const EdgeInsets.all(18),
+                  child: SectionHeader(
+                    title: 'Accounts (${coa.length})',
+                    subtitle: 'The chart of accounts behind every entry, and partners',
+                    trailing: OutlinedButton(
+                      onPressed: () => openPage<void>(context, const ChartOfAccountsScreen(), maxWidth: 1000),
+                      child: const Text('Open'),
                     ),
-                    if (_showCoa) ...[
-                      const SizedBox(height: 10),
-                      ...coa.map(
-                        (a) => Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
-                          child: Row(
-                            children: [
-                              SizedBox(
-                                width: 58,
-                                child: Text(a.code,
-                                    style: SmrtTheme.mono(
-                                        size: 11.5, color: c.brand)),
-                              ),
-                              Expanded(
-                                child: Text(
-                                  a.name,
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 13),
-                                ),
-                              ),
-                              StatusTag(
-                                label: a.group.label,
-                                fg: c.inkSecondary,
-                                bg: c.surfaceSubtle,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
+                  ),
                 ),
-              ),
-              const SizedBox(height: 16),
+                const SizedBox(height: 16),
+              ],
 
               // 5. Recycle Bin (§3.2 Non-destructive soft delete)
               SmrtSurface(
