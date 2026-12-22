@@ -17,6 +17,30 @@ import Vision
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     files.attach(to: engineBridge.applicationRegistrar.messenger())
     PhoneTools.shared.attach(to: engineBridge.applicationRegistrar.messenger())
+    LaunchTasks.shared.attach(to: engineBridge.applicationRegistrar.messenger())
+  }
+}
+
+/// What was tapped in the menu of the app icon, until the app asks for it.
+final class LaunchTasks {
+  static let shared = LaunchTasks()
+
+  private var channel: FlutterMethodChannel?
+  private var task: String?
+
+  func attach(to messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "com.smrtledger/launch", binaryMessenger: messenger)
+    self.channel = channel
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "takeTask" else { return result(FlutterMethodNotImplemented) }
+      result(self?.task)
+      self?.task = nil
+    }
+  }
+
+  func choose(_ name: String) {
+    task = name
+    channel?.invokeMethod("taskChosen", arguments: nil)
   }
 }
 
@@ -274,7 +298,14 @@ final class PortableFiles: NSObject, UIDocumentPickerDelegate {
       case "takeOpenedFile":
         guard let url = self.openedFile else { return result(nil) }
         self.openedFile = nil
-        self.run(result) { try self.describe(url) }
+        self.run(result) {
+          let file = try self.describe(url)
+          // The phone copies a shared photo or PDF into the app. Its place is in the encrypted file only.
+          if url.pathExtension.lowercased() != "smrtledg", url.pathComponents.contains("Inbox") {
+            try? FileManager.default.removeItem(at: url)
+          }
+          return file
+        }
       case "readFile":
         guard let handle = args?["handle"] as? String else { return result(Self.badCall) }
         self.run(result) {

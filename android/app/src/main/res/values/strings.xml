@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="task_gave">You gave</string>
+    <string name="task_got">You got</string>
+    <string name="task_expense">Expense</string>
+    <string name="task_bill">New bill</string>
+    <string name="widget_about">Add an entry with one tap. Shows no amounts.</string>
+</resources>

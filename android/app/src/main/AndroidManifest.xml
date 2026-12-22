@@ -46,7 +46,21 @@
                 <data android:scheme="content" android:mimeType="application/octet-stream"/>
                 <data android:scheme="content" android:mimeType="application/x-smrt-ledger"/>
             </intent-filter>
+            <!-- A photo or PDF of a bill, shared from another app to be added to an entry. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="image/*"/>
+                <data android:mimeType="application/pdf"/>
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts"/>
         </activity>
+        <receiver android:name=".QuickWidget" android:exported="false" android:label="SMRT Ledger">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/quick_widget"/>
+        </receiver>
         <!-- Payment-due reminders. They are set on the phone itself and need no internet. -->
         <receiver
             android:exported="false"

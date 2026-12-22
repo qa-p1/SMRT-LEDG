@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:js_interop';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -7,9 +8,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../constants/accounting_constants.dart';
 import '../crypto/smrt_vault_codec.dart';
 import 'vault_file_store.dart';
+import 'web_files.dart';
 
 const String _webVaultIndexKey = 'smrt_web_vault_index_v2';
+
+/// Where files were kept before, in local storage.
 const String _webVaultDataPrefix = 'smrt_web_vault_blob_';
+
+String _fileKey(String id) => 'file:$id';
+String _handleKey(String id) => 'handle:$id';
+String _unsavedKey(String id) => 'unsaved:$id';
 
 String currentDeviceName() => 'Web Browser';
 
@@ -69,7 +77,6 @@ Future<VaultFileRef> createVaultFile({
   required Uint8List encryptedBytes,
   bool isSampleDemo = false,
 }) async {
-  final prefs = await SharedPreferences.getInstance();
   final safeBase = _sanitizeFileName(baseName);
   final id = '${safeBase}_${DateTime.now().millisecondsSinceEpoch}';
   final fileName = '$safeBase.$kVaultFileExtension';
@@ -78,7 +85,8 @@ Future<VaultFileRef> createVaultFile({
     encLabel = SmrtVaultCodec.inspectHeader(encryptedBytes).encryptionLabel;
   } catch (_) {}
 
-  await prefs.setString('$_webVaultDataPrefix$id', base64Encode(encryptedBytes));
+  await BrowserStore.put(_fileKey(id), encryptedBytes.toJS);
+  await BrowserStore.keep();
   final ref = VaultFileRef(
     id: id,
     fileName: fileName,
@@ -97,12 +105,34 @@ Future<VaultFileRef> createVaultFile({
 }
 
 Future<Uint8List> readVaultBytes(VaultFileRef ref) async {
+  if (await _onComputer(ref) case final file?) return _readFrom(file, ref);
+  if (await BrowserStore.bytes(_fileKey(ref.id)) case final bytes?) return bytes;
   final prefs = await SharedPreferences.getInstance();
   final b64 = prefs.getString('$_webVaultDataPrefix${ref.id}');
-  if (b64 == null) {
-    throw VaultMissingException(ref.fileName);
+  if (b64 == null) throw VaultMissingException(ref.fileName);
+  final bytes = base64Decode(b64);
+  await BrowserStore.put(_fileKey(ref.id), bytes.toJS);
+  await prefs.remove('$_webVaultDataPrefix${ref.id}');
+  return bytes;
+}
+
+/// The file on the computer that [ref] stands for, or null when it is kept in the browser.
+Future<ComputerFile?> _onComputer(VaultFileRef ref) async {
+  if (!ref.isInFileProvider) return null;
+  final handle = await BrowserStore.get(_handleKey(ref.id));
+  if (handle == null) throw VaultMissingException(ref.fileName);
+  final file = ComputerFile.of(handle);
+  if (await file.mayChange()) return file;
+  throw StateError('The browser may not use "${ref.fileName}" any more. Open it again and allow it.');
+}
+
+Future<Uint8List> _readFrom(ComputerFile file, VaultFileRef ref) async {
+  try {
+    return await file.read();
+  } catch (e) {
+    if ('$e'.contains('NotFoundError')) throw VaultMissingException(ref.fileName);
+    rethrow;
   }
-  return Uint8List.fromList(base64Decode(b64));
 }
 
 Future<VaultFileRef> writeVaultBytes(
@@ -118,19 +148,22 @@ Future<VaultFileRef> writeVaultBytes(
       if (await fileDigest(await readVaultBytes(ref)) != expectedDigest) {
         throw VaultConflictException(
           VaultConflictKind.changed,
-          '"${ref.fileName}" was changed in another tab since you opened it.',
+          ref.isInFileProvider
+              ? '"${ref.fileName}" was changed on this computer or by another device since you opened it.'
+              : '"${ref.fileName}" was changed in another tab since you opened it.',
         );
       }
     } on VaultMissingException catch (e) {
       throw VaultConflictException(VaultConflictKind.missing, '$e');
     }
   }
-  final prefs = await SharedPreferences.getInstance();
-  final stored = await prefs.setString(
-    '$_webVaultDataPrefix${ref.id}',
-    base64Encode(encryptedBytes),
-  );
-  if (!stored) throw StateError('The browser has no space left for this file.');
+  final file = await _onComputer(ref);
+  if (file != null) {
+    await file.write(encryptedBytes);
+  } else {
+    await BrowserStore.put(_fileKey(ref.id), encryptedBytes.toJS);
+  }
+  await dropUnsavedCopy(ref);
   final updated = ref.copyWith(
     displayName: updatedDisplayName ?? ref.displayName,
     sizeBytes: encryptedBytes.length,
@@ -141,14 +174,63 @@ Future<VaultFileRef> writeVaultBytes(
   return updated;
 }
 
-// A browser has no second place to keep changes if its own storage refuses them.
-Future<bool> keepUnsavedCopy(VaultFileRef ref, UnsavedCopy copy) async => false;
-Future<UnsavedCopy?> readUnsavedCopy(VaultFileRef ref) async => null;
-Future<void> dropUnsavedCopy(VaultFileRef ref) async {}
+/// Changes that could not go to a file on the computer stay in the browser, encrypted.
+Future<bool> keepUnsavedCopy(VaultFileRef ref, UnsavedCopy copy) async {
+  try {
+    // The digest first: 64 letters.
+    final both = Uint8List(64 + copy.bytes.length)
+      ..setAll(0, ascii.encode(copy.baseDigest.padRight(64)))
+      ..setAll(64, copy.bytes);
+    await BrowserStore.put(_unsavedKey(ref.id), both.toJS);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+Future<UnsavedCopy?> readUnsavedCopy(VaultFileRef ref) async {
+  final both = await BrowserStore.bytes(_unsavedKey(ref.id));
+  if (both == null) return null;
+  return UnsavedCopy(bytes: both.sublist(64), baseDigest: ascii.decode(both.sublist(0, 64)).trim());
+}
+
+Future<void> dropUnsavedCopy(VaultFileRef ref) => BrowserStore.remove(_unsavedKey(ref.id));
 Future<void> clearSharedFiles() async {}
 Future<void> discardPickedCopy(String? path) async {}
-Future<PickedVaultFile?> takeOpenedFile() async => null;
-void onFileOpened(void Function() handler) {}
+
+/// Files on the computer that were chosen, until one is opened and its permission is kept.
+final Map<String, ComputerFile> _chosen = {};
+ComputerFile? _opened;
+
+Future<PickedVaultFile> _picked(ComputerFile file) async {
+  // The same file again must not become a second one in the list.
+  String? known;
+  for (final m in await _loadIndex()) {
+    if (m['platformHandle'] == null) continue;
+    final handle = await BrowserStore.get(_handleKey(m['id'] as String));
+    if (handle != null && await ComputerFile.of(handle).isSame(file)) known = m['id'] as String;
+  }
+  final id = known ?? 'computer_${DateTime.now().millisecondsSinceEpoch}';
+  _chosen[id] = file;
+  return PickedVaultFile(
+    fileName: file.handle.name,
+    bytes: await file.read(),
+    platformHandle: id,
+    stableId: id,
+    canWriteOriginal: true,
+  );
+}
+
+Future<PickedVaultFile?> takeOpenedFile() async {
+  final file = _opened;
+  _opened = null;
+  return file == null ? null : _picked(file);
+}
+
+void onFileOpened(void Function() handler) => ComputerFile.onOpened((file) {
+      _opened = file;
+      handler();
+    });
 String describeFileError(Object e) => '$e';
 
 Future<String> saveV1Backup(VaultFileRef ref, Uint8List originalV1Bytes) async {
@@ -167,10 +249,20 @@ Future<void> removeLockMarker(VaultFileRef ref) async {}
 Future<void> deleteLocalVault(VaultFileRef ref) async {
   final prefs = await SharedPreferences.getInstance();
   await prefs.remove('$_webVaultDataPrefix${ref.id}');
+  for (final key in [_fileKey(ref.id), _handleKey(ref.id), _unsavedKey(ref.id)]) {
+    await BrowserStore.remove(key);
+  }
   await forgetRecentVault(ref.id);
 }
 
 Future<PickedVaultFile?> pickExternalVaultFile() async {
+  if (ComputerFile.isSupported) {
+    final file = await ComputerFile.pick();
+    if (file == null) return null;
+    // Right after the tap on the file, since a browser does not let the page ask later.
+    await file.mayChange();
+    return _picked(file);
+  }
   final picked = await FilePicker.pickFile(
     dialogTitle: 'Open a SMRT Ledger file (.$kVaultFileExtension)',
     type: FileType.any,
@@ -188,6 +280,23 @@ Future<VaultFileRef> registerOrImportExternalVault({
   required PickedVaultFile picked,
   required String displayName,
 }) async {
+  final chosen = _chosen.remove(picked.platformHandle);
+  if (chosen != null && await chosen.mayChange()) {
+    await BrowserStore.put(_handleKey(picked.stableId!), chosen.handle);
+    final ref = VaultFileRef(
+      id: picked.stableId!,
+      fileName: picked.fileName,
+      displayName: displayName,
+      locationHint: 'Your file on this computer',
+      sizeBytes: picked.bytes.length,
+      lastModified: DateTime.now(),
+      encryptionLabel: SmrtVaultCodec.inspectHeader(picked.bytes).encryptionLabel,
+      isExternalOriginal: true,
+      platformHandle: picked.platformHandle,
+    );
+    await rememberRecentVault(ref);
+    return ref;
+  }
   final base = picked.fileName.replaceAll(
     RegExp(r'\.smrtledg$', caseSensitive: false),
     '',

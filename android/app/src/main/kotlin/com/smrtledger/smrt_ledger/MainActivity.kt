@@ -31,11 +31,18 @@ import javax.crypto.spec.SecretKeySpec
  * Access Framework. Nothing is copied into the app.
  */
 class MainActivity : FlutterActivity() {
+    companion object {
+        const val TASK = "com.smrtledger.task."
+    }
+
     private val pickRequestCode = 9412
     private val contactRequestCode = 9413
     private var channel: MethodChannel? = null
     private var pendingPick: MethodChannel.Result? = null
     private var openedFile: Uri? = null
+
+    private var launch: MethodChannel? = null
+    private var task: String? = null
 
     private var phoneTools: MethodChannel? = null
     private var pendingContact: MethodChannel.Result? = null
@@ -57,11 +64,22 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(intent)
         noteOpenedFile(intent)
         if (openedFile != null) channel?.invokeMethod("fileOpened", null)
+        if (task != null) launch?.invokeMethod("taskChosen", null)
     }
 
-    /** A file was tapped in a file manager. */
+    /** A file was tapped in a file manager or shared from another app, or a shortcut was tapped. */
     private fun noteOpenedFile(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_VIEW) openedFile = intent.data
+        val action = intent?.action ?: return
+        when {
+            action == Intent.ACTION_VIEW -> openedFile = intent.data
+            action == Intent.ACTION_SEND -> {
+                @Suppress("DEPRECATION")
+                val shared = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+                // Only what another app offers, never a path into this app's own files.
+                if (shared?.scheme == "content") openedFile = shared
+            }
+            action.startsWith(TASK) -> task = action.removePrefix(TASK)
+        }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -91,6 +109,16 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 else -> result.notImplemented()
+            }
+        }
+        launch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.smrtledger/launch").apply {
+            setMethodCallHandler { call, result ->
+                if (call.method == "takeTask") {
+                    result.success(task)
+                    task = null
+                } else {
+                    result.notImplemented()
+                }
             }
         }
         val tools = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.smrtledger/phone_tools")

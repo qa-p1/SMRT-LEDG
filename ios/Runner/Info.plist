@@ -20,6 +20,19 @@
 				<string>com.smrtledger.vault</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Photo or PDF of a bill</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.image</string>
+				<string>com.adobe.pdf</string>
+			</array>
+		</dict>
 	</array>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
@@ -72,6 +85,41 @@
 			</array>
 		</dict>
 	</dict>
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>gave</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>You gave</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>arrow.up.right</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>got</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>You got</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>arrow.down.left</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>expense</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Expense</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>wallet.pass</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>bill</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>New bill</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>doc.badge.plus</string>
+		</dict>
+	</array>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UIFileSharingEnabled</key>

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:uuid/uuid.dart';
@@ -30,6 +32,9 @@ class QuickEntrySheet extends StatefulWidget {
   final bool lockParty;
   final LedgerEntry? existing;
 
+  /// Photos and documents that the entry starts with.
+  final List<NewAttachment> files;
+
   const QuickEntrySheet({
     super.key,
     this.initialType = VoucherType.youGave,
@@ -38,6 +43,7 @@ class QuickEntrySheet extends StatefulWidget {
     this.prefillNarration,
     this.lockParty = false,
     this.existing,
+    this.files = const [],
   });
 
   @override
@@ -83,7 +89,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
   bool _gst = false;
   int _gstRateBps = 1800;
   bool _taxInclusive = false;
-  final List<NewAttachment> _files = [];
+  late final List<NewAttachment> _files = [...widget.files];
   BillText? _found;
   bool _started = false;
   bool _saving = false;
@@ -111,6 +117,10 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
     _type = e?.voucherType ?? widget.initialType;
     _partyId = e?.partyId ?? widget.preselectedPartyId;
     _date = e?.entryDate ?? DateTime.now();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final photo = _files.where((f) => f.type == 'photo').firstOrNull;
+      if (photo != null && mounted) unawaited(_readBill(LedgerScope.of(context), photo));
+    });
     final amount = e?.amount ?? widget.prefillAmount;
     if (amount != null && amount.isPositive) _amount.text = amount.toInputString();
     _note.text = e?.narration ?? widget.prefillNarration ?? '';

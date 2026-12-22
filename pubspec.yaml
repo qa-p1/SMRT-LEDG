@@ -35,6 +35,7 @@ dependencies:
   image: ^4.13.1
   printing: ^6.0.0
   mobile_scanner: ^7.5.1
+  web: ^1.1.1
 
 dev_dependencies:
   flutter_test:

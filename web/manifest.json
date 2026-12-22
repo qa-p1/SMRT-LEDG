@@ -8,6 +8,16 @@
     "description": "Encrypted single-file SQLite accounting & Indian business party khata.",
     "orientation": "any",
     "prefer_related_applications": false,
+    "file_handlers": [
+        {
+            "action": ".",
+            "accept": {
+                "application/x-smrt-ledger": [".smrtledg"],
+                "image/*": [".jpg", ".jpeg", ".png", ".webp"],
+                "application/pdf": [".pdf"]
+            }
+        }
+    ],
     "icons": [
         {
             "src": "icons/Icon-192.png",

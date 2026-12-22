@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="task_gave">आपने दिए</string>
+    <string name="task_got">आपको मिले</string>
+    <string name="task_expense">खर्च</string>
+    <string name="task_bill">नया बिल</string>
+    <string name="widget_about">एक टैप में एंट्री जोड़ें। रकम नहीं दिखती।</string>
+</resources>

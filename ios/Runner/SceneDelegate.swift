@@ -9,11 +9,21 @@ class SceneDelegate: FlutterSceneDelegate {
   ) {
     super.scene(scene, willConnectTo: session, options: connectionOptions)
     openFile(connectionOptions.urlContexts)
+    if let item = connectionOptions.shortcutItem { LaunchTasks.shared.choose(item.type) }
   }
 
   override func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
     super.scene(scene, openURLContexts: URLContexts)
     openFile(URLContexts)
+  }
+
+  override func windowScene(
+    _ windowScene: UIWindowScene,
+    performActionFor shortcutItem: UIApplicationShortcutItem,
+    completionHandler: @escaping (Bool) -> Void
+  ) {
+    LaunchTasks.shared.choose(shortcutItem.type)
+    completionHandler(true)
   }
 
   /// The phone keeps a picture of the app for its list of open apps. It must not show any figures.

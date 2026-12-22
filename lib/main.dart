@@ -4,13 +4,19 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'core/constants/accounting_constants.dart';
 import 'core/device/due_reminders.dart';
+import 'core/device/launch_tasks.dart';
 import 'core/state/ledger_controller.dart';
 import 'core/storage/vault_file_store.dart';
 import 'ui/screens/app_shell.dart';
+import 'ui/screens/bill_editor_screen.dart';
 import 'ui/screens/profile_gate_screen.dart';
 import 'ui/screens/vault_gate_screen.dart';
+import 'ui/sheets/quick_entry_sheet.dart';
+import 'ui/sheets/shared_file_sheet.dart';
 import 'ui/theme/app_theme.dart';
+import 'ui/widgets/attachments.dart';
 import 'ui/widgets/common_widgets.dart';
 import 'ui/widgets/save_status_banner.dart';
 
@@ -51,16 +57,50 @@ class _SmrtLedgerAppState extends State<SmrtLedgerApp>
     HardwareKeyboard.instance.addHandler(_onKey);
     _used();
     VaultFileStore.onFileOpened(_openTappedFile);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _openTappedFile());
+    LaunchTasks.onChosen(_takeTask);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _openTappedFile();
+      _takeTask();
+    });
   }
 
-  /// Opens a file that was tapped in Files or a file manager.
+  /// What waits for a file to be open: something shared from another app, or a tap on the home screen.
+  void Function(BuildContext context)? _waiting;
+
+  Future<void> _takeTask() async {
+    final task = await LaunchTasks.take();
+    if (task == null) return;
+    void entry(BuildContext context, VoucherType type) =>
+        showSmrtSheet<void>(context: context, builder: (_) => QuickEntrySheet(initialType: type));
+    _waiting = switch (task) {
+      LaunchTask.gave => (c) => entry(c, VoucherType.youGave),
+      LaunchTask.got => (c) => entry(c, VoucherType.youGot),
+      LaunchTask.expense => (c) => entry(c, VoucherType.cashOut),
+      LaunchTask.bill => openBillEditor,
+    };
+    _showWaiting();
+  }
+
+  void _showWaiting() {
+    final context = _navigator.currentContext, what = _waiting;
+    if (context == null || what == null || !_isOpen) return;
+    _waiting = null;
+    widget.controller.canCreate ? what(context) : showSmrtSnack(context, 'This profile may not add entries.', isError: true);
+  }
+
+  /// Opens a file that was tapped in Files or a file manager, or shared to this app.
   Future<void> _openTappedFile() async {
     final context = _navigator.currentContext;
     if (context == null) return;
     await runWithFeedback(context, () async {
       final file = await VaultFileStore.takeOpenedFile();
       if (file == null || !context.mounted) return;
+      if (await attachmentOf(file.fileName, file.bytes) case final shared?) {
+        _waiting = (c) => showSmrtSheet<void>(context: c, builder: (_) => SharedFileSheet(shared));
+        if (!_isOpen && context.mounted) showSmrtSnack(context, 'Open your file to add what you shared.');
+        return _showWaiting();
+      }
+      if (!context.mounted) return;
       if (widget.controller.isUnlocked) {
         final go = await showDialog<bool>(
           context: context,
@@ -120,7 +160,10 @@ class _SmrtLedgerAppState extends State<SmrtLedgerApp>
         ..clear()
         ..clearLiveImages();
     }
-    if (!_wasOpen && open) unawaited(_updateReminders());
+    if (!_wasOpen && open) {
+      unawaited(_updateReminders());
+      WidgetsBinding.instance.addPostFrameCallback((_) => _showWaiting());
+    }
     _wasOpen = open;
   }
 

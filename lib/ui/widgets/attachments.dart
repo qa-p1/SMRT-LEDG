@@ -48,6 +48,34 @@ Future<Uint8List?> choosePhoto(BuildContext context) async {
   return source == null ? null : Photos.pick(source);
 }
 
+/// A photo or a PDF from another app, ready to be added. Null when it is something else, such as a
+/// ledger file. It goes by what is in the file, since names are often wrong.
+Future<NewAttachment?> attachmentOf(String fileName, Uint8List bytes) async {
+  bool has(String text, [int at = 0]) =>
+      bytes.length >= at + text.length && String.fromCharCodes(bytes, at, at + text.length) == text;
+  if (has('%PDF')) {
+    _checkSize(bytes);
+    return NewAttachment(fileName: fileName, mimeType: 'application/pdf', type: 'document', bytes: bytes);
+  }
+  final isPhoto = has('\xff\xd8\xff') || has('PNG', 1) || has('WEBP', 8) ||
+      has('ftyphei', 4) || has('ftypmif1', 4) || has('ftyphevc', 4);
+  if (!isPhoto) return null;
+  return NewAttachment(
+    fileName: 'Bill ${AddAttachmentButtons._stamp()}.jpg',
+    mimeType: 'image/jpeg',
+    type: 'photo',
+    bytes: await Photos.asJpeg(bytes),
+  );
+}
+
+void _checkSize(Uint8List pdf) {
+  if (pdf.length <= _maxDocument) return;
+  throw const FormatException(
+    'That PDF is larger than 5 MB. Your whole ledger is one file, so large documents would '
+    'make every save slow.',
+  );
+}
+
 class _Choices extends StatelessWidget {
   final String title;
   final List<(IconData, String, VoidCallback)> choices;
@@ -94,12 +122,7 @@ class AddAttachmentButtons extends StatelessWidget {
         if (file == null) return;
         final bytes = await file.readAsBytes();
         await VaultFileStore.discardPickedCopy(file.path);
-        if (bytes.length > _maxDocument) {
-          throw const FormatException(
-            'That PDF is larger than 5 MB. Your whole ledger is one file, so large documents would '
-            'make every save slow.',
-          );
-        }
+        _checkSize(bytes);
         await onAdded(NewAttachment(
           fileName: file.name,
           mimeType: 'application/pdf',

@@ -108,7 +108,8 @@ Future<void> pumpUntil(WidgetTester tester, bool Function() done) async {
   // A test that ends while the app still saves would never finish: its clock stands still then.
   for (var i = 0; i < 300 && !(done() && LedgerController.runningSaves == 0); i++) {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-    await tester.pump();
+    // The test's own clock only goes on here, and a sheet needs it to close.
+    await tester.pump(const Duration(milliseconds: 20));
   }
   await tester.pump(const Duration(milliseconds: 400));
   await tester.pump(const Duration(milliseconds: 400));
