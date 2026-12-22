@@ -44,10 +44,12 @@ import '../services/label_pdf.dart';
 import '../services/pdf_export_service.dart';
 import '../services/report_export.dart';
 import '../services/vcf_contact_parser.dart';
+import '../storage/backup_store.dart';
 import '../storage/sqlite_engine.dart';
 import '../storage/vault_file_store.dart';
 import '../utils/date_helpers.dart';
 
+part 'backup_actions.dart';
 part 'billing_actions.dart';
 part 'books_actions.dart';
 part 'report_actions.dart';
@@ -130,6 +132,12 @@ class LedgerController extends ChangeNotifier {
   bool _forceNextSave = false;
   String? _saveError;
   bool _unsavedCopyKept = false;
+
+  // Backups
+  BackupRules _backupRules = const BackupRules();
+  String? _backupProblem;
+  DateTime? _backedUpOn;
+  DateTime? _lastCopyTaken;
 
   // Pending v1→v2 upgrade context (when user opens a legacy v0.1 file)
   Uint8List? _pendingLegacyV1Bytes;
@@ -263,6 +271,7 @@ class LedgerController extends ChangeNotifier {
     }
     _autoLockMinutes = prefs.getInt(_kAutoLockPrefKey) ?? 15;
     _khataAsTable = prefs.getBool('smrt_khata_table') ?? false;
+    _readBackupRules(prefs);
     await refreshAvailableVaults();
   }
 
@@ -293,6 +302,9 @@ class LedgerController extends ChangeNotifier {
     _privacyMode = !_privacyMode;
     notifyListeners();
   }
+
+  /// For the parts of this class in other files.
+  void _changed() => notifyListeners();
 
   Future<void> refreshAvailableVaults() async {
     _availableVaults = await VaultFileStore.listLocalVaults();
@@ -747,6 +759,7 @@ class LedgerController extends ChangeNotifier {
 
     if (!readOnly) await _writeLockMarker(ref);
     _reloadSnapshots();
+    await _noteBackupKey();
   }
 
   Future<void> _writeLockMarker(VaultFileRef ref) => VaultFileStore.writeLockMarker(
@@ -925,7 +938,7 @@ class LedgerController extends ChangeNotifier {
     );
     final ref = _activeVaultRef;
     if (msg != null && ref != null) {
-      _ledgerDb!.recordAuditEvent(eventType: 'EXPORTED', summary: 'Exported an encrypted copy');
+      await _copyTaken('Exported an encrypted copy');
       // Where the user's own file cannot be written, saving this note would make the copy they
       // just took look out of date. It goes along with the next change instead.
       if (ref.canWriteOriginal) await _save();
@@ -1013,6 +1026,7 @@ class LedgerController extends ChangeNotifier {
       _saveStatus = VaultSaveStatus.saving;
       notifyListeners();
 
+      await _dailyBackup();
       Uint8List? encrypted;
       try {
         final VaultEncryptedMetadata meta;
@@ -1025,6 +1039,7 @@ class LedgerController extends ChangeNotifier {
           forceOverwrite: force,
         );
         _knownDigest = vaultDigest(encrypted);
+        await _backupAfterSave(encrypted, meta.revision);
         _markSaved(meta);
       } catch (e) {
         _dirty = true;

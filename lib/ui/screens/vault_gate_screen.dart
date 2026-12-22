@@ -9,6 +9,8 @@ import '../../core/utils/date_helpers.dart';
 import '../sheets/vault_security_sheets.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/page_frame.dart';
+import 'backups_screen.dart';
 
 /// Encrypted Vault Welcome & Lock Screen (§3.3, §3.4).
 class VaultGateScreen extends StatefulWidget {
@@ -71,7 +73,7 @@ class _VaultGateScreenState extends State<VaultGateScreen> {
         content: Text(
           ref.isExternalOriginal
               ? 'Remove "${ref.fileName}" from this list? The file itself stays where it is.'
-              : 'Permanently delete "${ref.fileName}" from this device? Make sure you have exported a backup if you still need it.',
+              : 'Permanently delete "${ref.fileName}" from this device? Backups this device has made of it stay until you delete them under Backups.',
         ),
         actions: [
           TextButton(
@@ -448,7 +450,11 @@ class _VaultGateScreenState extends State<VaultGateScreen> {
           title: 'Recent files (${vaults.length})',
           subtitle: vaults.isEmpty
               ? 'Start a business or open a .smrtledg file'
-              : 'Names stored locally on this device only — never in v2 file headers',
+              : 'Their names are known only to this device',
+          trailing: TextButton(
+            onPressed: () => openPage<void>(context, const BackupsScreen()),
+            child: const Text('Backups'),
+          ),
         ),
         const SizedBox(height: 10),
 

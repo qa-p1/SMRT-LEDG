@@ -20,6 +20,7 @@ import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/page_frame.dart';
 import 'approvals_screen.dart';
+import 'backups_screen.dart';
 import 'bill_editor_screen.dart';
 import 'books_screen.dart';
 import 'collect_today_screen.dart';
@@ -1009,6 +1010,8 @@ class _AlertsCard extends StatelessWidget {
     switch (a.kind) {
       case 'overdue':
         CollectTodayScreen.open(context);
+      case 'backup':
+        page(const BackupsScreen());
       case 'to_pay':
         page(const StatementPage(BookStatement.toPay));
       case 'approval':
@@ -1033,6 +1036,7 @@ class _AlertsCard extends StatelessWidget {
   static const _icons = {
     'overdue': LucideIcons.clockAlert,
     'to_pay': LucideIcons.clockAlert,
+    'backup': LucideIcons.hardDriveDownload,
     'approval': LucideIcons.badgeCheck,
     'msme': LucideIcons.truck,
     'loan': LucideIcons.handCoins,

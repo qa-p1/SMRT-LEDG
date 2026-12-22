@@ -24,6 +24,7 @@ import 'package:smrt_ledger/ui/screens/accounts_setup_screen.dart';
 import 'package:smrt_ledger/ui/screens/app_shell.dart';
 import 'package:smrt_ledger/ui/screens/approvals_screen.dart';
 import 'package:smrt_ledger/ui/screens/assets_screen.dart';
+import 'package:smrt_ledger/ui/screens/backups_screen.dart';
 import 'package:smrt_ledger/ui/screens/bank_screen.dart';
 import 'package:smrt_ledger/ui/screens/journal_screen.dart';
 import 'package:smrt_ledger/ui/screens/loans_screen.dart';
@@ -255,6 +256,7 @@ void main() {
           amount: const Money.rupees(8250), day: DateTime.now(), category: 'Repairs & Maintenance', mode: PaymentMode.cash,
           accountId: ctrl.accounts.first.id, narration: 'New belt and bearings for the machine', //
         );
+        await ctrl.backUpNow();
         await ctrl.saveBranch(name: 'Main shop', isDefault: true);
         await ctrl.changeOwnPin(newPin: '4321');
         await ctrl.saveLocalProfile(name: 'Ravi', role: ProfileRole.staff, pin: '1111');
@@ -399,6 +401,7 @@ void main() {
         'Price lists': const PriceListsScreen(),
         'Price list': PriceListEditor(existing: ctrl.priceLists.first),
         'Import': const ItemImportScreen(),
+        'Backups': const BackupsScreen(),
         'Bank statements': const BankScreen(),
         'Approvals': const ApprovalsScreen(),
         'Chart of accounts': const ChartOfAccountsScreen(),

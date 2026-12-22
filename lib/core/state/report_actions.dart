@@ -44,6 +44,12 @@ extension ReportActions on LedgerController {
 
   /// What needs a look today. Somebody who may not see the whole business gets none.
   List<BookAlert> get alerts => _alertsCache ??= [
+        if (isOwner && needsCopyElsewhere)
+          BookAlert(
+            'backup',
+            'Your books are only on this device',
+            _lastCopyTaken == null ? 'Save a copy somewhere else' : 'The last copy elsewhere is from ${DateHelpers.compactDate.format(_lastCopyTaken!)}',
+          ),
         for (final a in canViewBusinessTotals ? _reader(_totals)?.getAlerts() ?? const <BookAlert>[] : const <BookAlert>[])
           if (switch (a.kind) {
             'approval' => canApprove,

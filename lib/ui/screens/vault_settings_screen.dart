@@ -15,6 +15,7 @@ import '../sheets/vault_security_sheets.dart';
 import '../theme/app_theme.dart';
 import '../widgets/page_frame.dart';
 import 'accounts_setup_screen.dart';
+import 'backups_screen.dart';
 import 'bill_settings_screen.dart';
 import '../widgets/attachments.dart';
 import '../widgets/common_widgets.dart';
@@ -572,6 +573,12 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                           icon: const Icon(LucideIcons.share2, size: 16),
                           label: const Text('Save or send a copy'),
                         ),
+                        if (ctrl.isOwner)
+                          OutlinedButton.icon(
+                            onPressed: () => openPage<void>(context, const BackupsScreen()),
+                            icon: const Icon(LucideIcons.history, size: 16),
+                            label: const Text('Backups'),
+                          ),
                         if (vaultRef != null && VaultFileStore.canShowInFolder(vaultRef))
                           OutlinedButton.icon(
                             onPressed: () => runWithFeedback(
