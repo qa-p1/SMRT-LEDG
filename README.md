@@ -44,7 +44,7 @@ Choose "Try a sample business" on the first page to look around. Its password is
 ## Builds
 
 - `ci.yml` checks the code and runs all tests on Linux and Windows for every push.
-- `preview-builds.yml` builds for all six systems and keeps the results as workflow artifacts. It never publishes.
+- `preview-builds.yml` builds for all six systems and keeps the iPhone and Android apps as workflow artifacts. It never publishes.
 - `release.yml` makes a release from a version tag.
 
 The iPhone build is an unsigned `.ipa`. Install it with a sideloading tool such as AltStore or Sideloadly, or sign it yourself in Xcode.
