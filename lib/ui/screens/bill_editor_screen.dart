@@ -389,6 +389,7 @@ class _BillEditorScreenState extends State<BillEditorScreen> {
       title: _title,
       subtitle: source == null ? null : 'From ${source.invoiceNo}',
       hasUnsavedTyping: _changed && !_saving,
+      onSave: _saving ? null : () => _save(ctrl),
       actions: [
         if (_isNew && !widget.justReturn)
           TextButton(

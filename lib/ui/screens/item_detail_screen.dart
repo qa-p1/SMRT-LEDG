@@ -8,6 +8,7 @@ import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/favourite_button.dart';
 import '../widgets/item_widgets.dart';
 import '../widgets/page_frame.dart';
 import '../widgets/report_view.dart';
@@ -18,7 +19,10 @@ import 'labels_screen.dart';
 import 'stock_paper_screen.dart';
 import 'stock_reports_view.dart';
 
-Future<void> openItem(BuildContext context, String id) => openPage<void>(context, ItemDetailScreen(itemId: id));
+Future<void> openItem(BuildContext context, String id) {
+  LedgerScope.of(context).noteOpenedRecord('item:$id');
+  return openPage<void>(context, ItemDetailScreen(itemId: id));
+}
 
 /// One item: its price, what is there and where, and everything that came in and went out.
 class ItemDetailScreen extends StatefulWidget {
@@ -76,6 +80,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         if (item.isArchived) 'Archived',
       ].join(' · '),
       actions: [
+        FavouriteButton('item:${item.id}'),
         if (ctrl.canEdit && !item.isArchived)
           IconButton(
             tooltip: 'Change',

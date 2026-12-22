@@ -26,6 +26,9 @@ import 'package:smrt_ledger/ui/screens/approvals_screen.dart';
 import 'package:smrt_ledger/ui/screens/assets_screen.dart';
 import 'package:smrt_ledger/ui/screens/backups_screen.dart';
 import 'package:smrt_ledger/ui/screens/bank_screen.dart';
+import 'package:smrt_ledger/ui/commands.dart';
+import 'package:smrt_ledger/ui/screens/fast_entry_screen.dart';
+import 'package:smrt_ledger/ui/screens/find_screen.dart';
 import 'package:smrt_ledger/ui/screens/health_screen.dart';
 import 'package:smrt_ledger/ui/screens/import_screen.dart';
 import 'package:smrt_ledger/ui/screens/transfer_screen.dart';
@@ -328,6 +331,8 @@ void main() {
           type: VoucherType.purchaseBill, withGst: true, day: DateTime.now(),
           suggestedRate: const RateBps(1800), onSave: (_) {}, //
         ),
+        'Search': SizedBox(height: 560, child: FindScreen(onOpen: (_) {}, onOpenParty: (_) {})),
+        'Shortcuts': ShortcutsSheet(ctrl),
         'Quick entry': const QuickEntrySheet(),
         'Item': BillLineSheet(
           type: VoucherType.saleInvoice, withGst: true, day: DateTime.now(), suggestedRate: const RateBps(1800), onSave: (_) {}, //
@@ -406,6 +411,7 @@ void main() {
         'Import': const ItemImportScreen(),
         'Backups': const BackupsScreen(),
         'Health check': const HealthScreen(),
+        'Many entries': const FastEntryScreen(),
         'Import and export': const TransferScreen(),
         'Import a list': ImportScreen(ImportInput.read(ChosenFile(
           'Khatabook customers and a very long file name of the kind phones make (12).csv',

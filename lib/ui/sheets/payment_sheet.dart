@@ -11,6 +11,7 @@ import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/page_frame.dart';
 import '../widgets/party_picker.dart';
+import '../widgets/keys.dart';
 import '../widgets/sheet_parts.dart';
 
 /// Money received from a party or paid to one, for one bill, several, or on account.
@@ -151,7 +152,9 @@ class _PaymentSheetState extends State<PaymentSheet> {
     final early = _earlyDiscount(unpaid);
     void redraw(String _) => setState(() {});
 
-    return SheetBody(
+    return SaveKeys(
+      onSave: _saving ? null : () => _save(ctrl, unpaid),
+      child: SheetBody(
       title: _received ? 'Money received' : 'Money paid',
       subtitle: widget.bill == null
           ? null
@@ -368,6 +371,7 @@ class _PaymentSheetState extends State<PaymentSheet> {
           ),
         ),
       ],
+    ),
     );
   }
 

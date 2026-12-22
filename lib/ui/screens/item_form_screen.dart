@@ -306,6 +306,7 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
     return PageFrame(
       title: isNew ? 'New item' : 'Change ${widget.existing!.name}',
       hasUnsavedTyping: _changed && !_saving,
+      onSave: _saving ? null : () => _save(ctrl),
       bottom: FilledButton(
         onPressed: _saving ? null : () => _save(ctrl),
         child: Text(_saving ? 'Saving…' : 'Save'),

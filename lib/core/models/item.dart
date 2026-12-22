@@ -60,6 +60,14 @@ class Item {
   final bool isArchived;
   final int version;
 
+  /// Whether [text] is in the name or a code of this item.
+  bool matches(String text) {
+    final q = text.trim().toLowerCase();
+    return q.isEmpty ||
+        [name, sku, barcode, category, hsn].any((t) => t.toLowerCase().contains(q)) ||
+        otherUnits.any((u) => u.barcode.contains(q));
+  }
+
   const Item({
     this.id = '',
     required this.name,

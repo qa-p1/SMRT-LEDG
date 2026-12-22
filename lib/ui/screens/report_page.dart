@@ -6,8 +6,10 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../core/models/report_spec.dart';
 import '../../core/models/report_table.dart';
 import '../../core/state/ledger_controller.dart';
+import '../report_menu.dart';
 import '../sheets/entry_detail_sheet.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/favourite_button.dart';
 import '../widgets/page_frame.dart';
 import '../widgets/report_view.dart';
 import '../widgets/sheet_parts.dart';
@@ -88,6 +90,7 @@ class _ReportPageState extends State<ReportPage> {
     return PageFrame(
       title: _spec.title,
       actions: [
+        FavouriteButton(reportFavouriteKey(_spec)),
         PopupMenuButton<String>(
           tooltip: 'Change this report',
           onSelected: (v) async {

@@ -15,7 +15,7 @@ import 'collect_today_screen.dart';
 import 'party_detail_screen.dart';
 import 'transfer_screen.dart';
 
-enum _PartyFilter { all, customers, suppliers, receivable, payable, overdue, settled, archived }
+enum _PartyFilter { all, favourites, customers, suppliers, receivable, payable, overdue, settled, archived }
 enum _PartySort { recent, highestReceivable, highestPayable, nameAsc }
 
 class PartiesScreen extends StatefulWidget {
@@ -53,12 +53,14 @@ class _PartiesScreenState extends State<PartiesScreen> {
     super.dispose();
   }
 
-  List<PartySummary> _applyFilters(List<PartySummary> source) {
+  List<PartySummary> _applyFilters(List<PartySummary> source, List<String> stars) {
     var list = source.where((s) {
       if (!partyMatches(s, _searchCtrl.text)) return false;
       switch (_filter) {
         case _PartyFilter.all:
           return true;
+        case _PartyFilter.favourites:
+          return stars.contains('party:${s.party.id}');
         case _PartyFilter.customers:
           return s.party.partyType == PartyType.customer ||
               s.party.partyType == PartyType.both;
@@ -102,9 +104,11 @@ class _PartiesScreenState extends State<PartiesScreen> {
     final c = context.colors;
     // The last archived party was brought back: there is nothing left to show under that filter.
     if (_filter == _PartyFilter.archived && ctrl.archivedParties.isEmpty) _filter = _PartyFilter.all;
+    final hasStars = ctrl.favourites.any((k) => k.startsWith('party:'));
+    if (_filter == _PartyFilter.favourites && !hasStars) _filter = _PartyFilter.all;
     final archived = _filter == _PartyFilter.archived;
     final source = archived ? ctrl.archivedParties : ctrl.parties;
-    final filtered = _applyFilters(source);
+    final filtered = _applyFilters(source, ctrl.favourites);
     final isSplit = MediaQuery.sizeOf(context).width >= 860;
 
     final totalRec = ctrl.parties
@@ -307,6 +311,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
                 child: Row(
                   children: [
                     _filterChip('All (${ctrl.parties.length})', _PartyFilter.all),
+                    if (hasStars) _filterChip('Favourites', _PartyFilter.favourites),
                     _filterChip('Customers', _PartyFilter.customers),
                     _filterChip('Suppliers', _PartyFilter.suppliers),
                     if (showBalances) ...[
@@ -428,6 +433,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
       child: InkWell(
         borderRadius: BorderRadius.circular(13),
         onTap: () {
+          LedgerScope.of(context).noteOpenedRecord('party:${p.id}');
           if (isSplit) {
             setState(() => _selectedPartyId = p.id);
           } else {

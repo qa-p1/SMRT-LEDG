@@ -6,6 +6,7 @@ import '../../core/models/report_table.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/favourite_button.dart';
 import '../widgets/page_frame.dart';
 import '../widgets/party_picker.dart';
 import '../widgets/report_view.dart';
@@ -173,7 +174,7 @@ class _StatementPageState extends State<StatementPage> {
 
     return PageFrame(
       title: table != null && !waits ? table.title : kind.title,
-      actions: [if (table != null) ReportExportButton(table)],
+      actions: [FavouriteButton('report:${kind.name}'), if (table != null) ReportExportButton(table)],
       children: [
         if (!kind.isNow) FieldRow(minWidth: 200, children: [
           if (kind == BookStatement.party)

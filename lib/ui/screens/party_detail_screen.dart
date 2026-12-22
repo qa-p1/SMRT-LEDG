@@ -16,6 +16,7 @@ import '../sheets/payment_sheet.dart';
 import '../widgets/bill_widgets.dart';
 import 'bill_editor_screen.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/favourite_button.dart';
 import '../widgets/khata_views.dart';
 import '../widgets/sheet_parts.dart';
 
@@ -179,6 +180,7 @@ class PartyDetailScreen extends StatelessWidget {
     final canSettle = ctrl.canCreate && ctrl.canViewBalances && !summary.isSettled;
     final canCharge = ctrl.canCreate && ctrl.canViewBalances && summary.isReceivable;
     return [
+      FavouriteButton('party:$partyId'),
       if (ctrl.canExport && ctrl.canViewBalances) IconButton(
         tooltip: 'Statement PDF',
         onPressed: () =>

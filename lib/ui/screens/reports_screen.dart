@@ -3,13 +3,12 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models/report_spec.dart';
 import '../../core/state/ledger_controller.dart';
+import '../report_menu.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/page_frame.dart';
 import 'report_builder_screen.dart';
 import 'report_page.dart';
-import 'statement_page.dart';
-import 'stock_reports_view.dart';
 
 /// Every report of the app, and the person's own.
 class ReportsScreen extends StatefulWidget {
@@ -34,67 +33,12 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final ctrl = LedgerScope.of(context);
     final c = context.colors;
     final all = ctrl.canViewBusinessTotals;
-    final profit = ctrl.canSeeProfitReports;
     final query = _search.text.trim().toLowerCase();
 
-    void statement(BookStatement s) => openPage<void>(context, StatementPage(s), maxWidth: 1080);
-    void report(ReportSpec s) => openReport(context, s);
-
-    final own = ctrl.savedReports;
-    List<(String, VoidCallback)> presets(List<ReportSpec> list) => [
-          for (final s in list)
-            if (ctrl.gstEnabled ? s : s.withoutGst case final spec?) (spec.title, () => report(spec)),
-        ];
-    final groups = <(String, IconData, List<(String, VoidCallback)>)>[
-      if (own.isNotEmpty)
-        ('My reports', LucideIcons.star, [for (final s in own) (s.title, () => report(s))]),
-      (
-        'Books',
-        LucideIcons.bookOpen,
-        [
-          ('Day book', () => all ? report(ReportPresets.dayBook) : statement(BookStatement.ownDayBook)),
-          if (all) ...[
-            ('Cash book and bank book', () => statement(BookStatement.moneyBook)),
-            if (profit) ('Ledger of one account', () => statement(BookStatement.ledger)),
-          ],
-          if (profit) ...[
-            ('Profit and loss', () => statement(BookStatement.profit)),
-            ('Balance sheet', () => statement(BookStatement.balanceSheet)),
-            ('Trial balance', () => statement(BookStatement.trial)),
-          ],
-          if (all) ('Cash flow', () => statement(BookStatement.cashFlow)),
-          if (all) ('Cancelled and deleted', () => statement(BookStatement.undone)),
-        ],
-      ),
-      (
-        'Parties',
-        LucideIcons.users,
-        [
-          if (ctrl.canViewBalances) ('Statement of one party', () => statement(BookStatement.party)),
-          if (ctrl.canViewBalances) ('All balances', () => statement(BookStatement.balances)),
-          if (all) ('To collect, by age', () => statement(BookStatement.toCollect)),
-          if (all) ('To pay, by age', () => statement(BookStatement.toPay)),
-        ],
-      ),
-      if (all) ('Sales', LucideIcons.receiptText, presets(ReportPresets.sales)),
-      if (all)
-        ('Purchases', LucideIcons.shoppingBag, presets(ReportPresets.purchases)),
-      if (profit) ('Expenses', LucideIcons.wallet, presets(ReportPresets.expenses)),
-      if (ctrl.usesItems)
-        (
-          'Stock',
-          LucideIcons.package,
-          [
-            for (final r in StockReport.values)
-              if (!r.costs || ctrl.canSeeCosts)
-                (r.label, () => openPage<void>(context, StockReportPage(r), maxWidth: 1080)),
-          ],
-        ),
-      if (ctrl.gstEnabled && all) ('Tax', LucideIcons.landmark, [('GST returns, TDS and TCS', widget.onOpenTax)]),
-    ];
+    final groups = reportMenu(ctrl, onOpenTax: widget.onOpenTax);
     final shown = [
       for (final (title, icon, rows) in groups)
-        if ([for (final r in rows) if (query.isEmpty || r.$1.toLowerCase().contains(query) || title.toLowerCase().contains(query)) r]
+        if ([for (final r in rows) if (query.isEmpty || r.title.toLowerCase().contains(query) || title.toLowerCase().contains(query)) r]
             case final left when left.isNotEmpty)
           (title, icon, left),
     ];
@@ -161,14 +105,14 @@ class _ReportsScreenState extends State<ReportsScreen> {
                             ],
                           ),
                         ),
-                        for (final (name, open) in rows)
+                        for (final r in rows)
                           InkWell(
-                            onTap: open,
+                            onTap: () => r.open(context),
                             child: Padding(
                               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                               child: Row(
                                 children: [
-                                  Expanded(child: Text(name)),
+                                  Expanded(child: Text(r.title)),
                                   Icon(LucideIcons.chevronRight, size: 15, color: c.inkMuted),
                                 ],
                               ),

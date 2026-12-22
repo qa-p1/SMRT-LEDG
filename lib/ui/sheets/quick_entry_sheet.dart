@@ -17,6 +17,7 @@ import '../widgets/attachments.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/form_fields.dart';
 import '../widgets/party_picker.dart';
+import '../widgets/keys.dart';
 import '../widgets/sheet_parts.dart';
 import 'marks_sheet.dart';
 
@@ -419,7 +420,9 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
     final total = _total ?? Money.zero;
     final usesAccount = _isTransfer || _isCash || (_isKhata && !goods);
 
-    return Form(
+    return SaveKeys(
+      onSave: _saving ? null : () => _submit(ctrl),
+      child: Form(
       key: _formKey,
       child: SheetBody(
         title: _isEdit ? 'Edit ${_old!.voucherNo}' : _label(_type),
@@ -571,6 +574,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
           ),
         ],
       ),
+    ),
     );
   }
 

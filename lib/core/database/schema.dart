@@ -358,8 +358,6 @@ class LedgerSchema {
         created_at TEXT NOT NULL
       );
     ''');
-    ensureColumn(db, 'vouchers', 'staff_id', 'TEXT');
-    db.execute('CREATE INDEX IF NOT EXISTS idx_vouchers_staff ON vouchers(staff_id) WHERE staff_id IS NOT NULL;');
     for (final code in const ['2620', '2621', '5112']) {
       db.execute("UPDATE accounts SET code = code || 'U' WHERE code = ? AND is_system = 0;", [code]);
     }

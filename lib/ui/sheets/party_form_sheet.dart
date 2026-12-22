@@ -8,6 +8,7 @@ import '../../core/models/party.dart';
 import '../../core/state/ledger_controller.dart';
 import '../widgets/attachments.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/keys.dart';
 import '../widgets/sheet_parts.dart';
 
 class PartyFormSheet extends StatefulWidget {
@@ -220,7 +221,9 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
     const gap = SizedBox(height: 12);
     const money = TextInputType.numberWithOptions(decimal: true);
 
-    return Form(
+    return SaveKeys(
+      onSave: _saving ? null : _save,
+      child: Form(
       key: _formKey,
       child: SheetBody(
         title: widget.existing == null ? 'Add a party' : 'Edit ${widget.existing!.name}',
@@ -543,6 +546,7 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
           ),
         ],
       ),
+    ),
     );
   }
 }

@@ -33,6 +33,7 @@ import '../models/item.dart';
 import '../models/ledger_entry.dart';
 import '../models/money.dart';
 import '../models/party.dart';
+import '../models/payroll.dart';
 import '../models/payment_account.dart';
 import '../models/payments.dart';
 import '../models/report_models.dart';
@@ -61,6 +62,8 @@ part 'books_actions.dart';
 part 'device_opening.dart';
 part 'import_actions.dart';
 part 'report_actions.dart';
+part 'search_actions.dart';
+part 'staff_actions.dart';
 part 'stock_actions.dart';
 
 const String _kThemePrefKey = 'smrt_theme_mode_v1';
@@ -162,6 +165,8 @@ class LedgerController extends ChangeNotifier {
   List<LedgerAccount> _chartOfAccounts = [];
   List<PartySummary> _parties = [];
   List<ItemStock>? _itemsCache;
+  List<String>? _favouritesCache;
+  final List<String> _recents = [];
   List<ForecastStep>? _forecastCache;
   List<BookAlert>? _alertsCache;
   List<PartySummary> _archivedParties = [];
@@ -1132,6 +1137,7 @@ class LedgerController extends ChangeNotifier {
 
   void _reloadSnapshots() {
     _itemsCache = null;
+    _favouritesCache = null;
     _forecastCache = null;
     _alertsCache = null;
     final db = _ledgerDb;
@@ -1173,6 +1179,8 @@ class LedgerController extends ChangeNotifier {
   }
 
   void _clearBookSnapshots() {
+    _favouritesCache = null;
+    _recents.clear();
     _branches = [];
     _activeBranchId = null;
     _entryTemplates = [];

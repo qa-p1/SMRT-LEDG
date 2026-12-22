@@ -88,6 +88,14 @@ class MoreScreen extends StatelessWidget {
   }
 }
 
+/// Whether the profile in use has this part of the app at all.
+bool isSectionOpen(LedgerController ctrl, AppSection s) => switch (s) {
+      AppSection.tax => showsTax(ctrl),
+      AppSection.counter => ctrl.canCreate,
+      AppSection.books => ctrl.canUseBooks,
+      _ => true,
+    };
+
 /// TDS and TCS also exist without GST, but only an accountant looks for them there.
 bool showsTax(LedgerController ctrl) =>
     ctrl.canViewBusinessTotals && (ctrl.gstEnabled || ctrl.accountingMode.name == 'accountant');

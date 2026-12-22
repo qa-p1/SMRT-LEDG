@@ -8,16 +8,7 @@ import '../theme/app_theme.dart';
 import 'common_widgets.dart';
 import 'sheet_parts.dart';
 
-bool partyMatches(PartySummary s, String query) {
-  final q = query.trim().toLowerCase();
-  if (q.isEmpty) return true;
-  final p = s.party;
-  final digits = q.replaceAll(RegExp(r'[^0-9]'), '');
-  return [p.name, p.city, p.areaRoute, p.gstin, p.tags, p.partyGroup, p.category]
-          .any((t) => t.toLowerCase().contains(q)) ||
-      (digits.length >= 3 &&
-          '${p.phone},${p.secondaryPhones}'.replaceAll(RegExp(r'[^0-9,]'), '').contains(digits));
-}
+bool partyMatches(PartySummary s, String query) => s.party.matches(query);
 
 /// A field that shows the chosen party and opens a list with search.
 class PartyPickerField extends StatelessWidget {

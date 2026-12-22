@@ -91,6 +91,15 @@ class Party {
     return '${words[0][0]}${words[1][0]}'.toUpperCase();
   }
 
+  /// Whether [text] is in a name, place, number or tag of this party.
+  bool matches(String text) {
+    final q = text.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    final digits = q.replaceAll(RegExp(r'[^0-9]'), '');
+    return [name, city, areaRoute, gstin, tags, partyGroup, category].any((t) => t.toLowerCase().contains(q)) ||
+        (digits.length >= 3 && '$phone,$secondaryPhones'.replaceAll(RegExp(r'[^0-9,]'), '').contains(digits));
+  }
+
   factory Party.fromRow(Map<String, Object?> row) {
     return Party(
       id: row['id'] as String,

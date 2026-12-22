@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -7,9 +8,11 @@ import '../../core/state/ledger_controller.dart';
 import '../sheets/profiles_and_branches_sheets.dart';
 import '../sheets/quick_entry_sheet.dart';
 import '../app_section.dart';
+import '../commands.dart';
 import '../theme/app_theme.dart';
 import '../widgets/bill_widgets.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/keys.dart';
 import '../widgets/page_frame.dart';
 import '../widgets/save_status_banner.dart';
 import 'bill_editor_screen.dart';
@@ -18,6 +21,7 @@ import 'bills_screen.dart';
 import 'cashbook_screen.dart';
 import 'counter_cart.dart';
 import 'counter_screen.dart';
+import 'find_screen.dart';
 import 'gst_screen.dart';
 import 'item_form_screen.dart';
 import 'items_screen.dart';
@@ -54,17 +58,27 @@ class _AppShellState extends State<AppShell> {
   /// On a wide screen everything is in the list at the side, so there is no "More".
   List<AppSection> _sectionsAtTheSide(LedgerController ctrl) => [
         for (final s in AppSection.values)
-          if (s != AppSection.more &&
-              (s != AppSection.tax || showsTax(ctrl)) &&
-              (s != AppSection.counter || ctrl.canCreate) &&
-              (s != AppSection.books || ctrl.canUseBooks))
-            s,
+          if (s != AppSection.more && isSectionOpen(ctrl, s)) s,
       ];
+
+  Future<void> _find() => FindScreen.open(context, onOpen: _open, onOpenParty: _openPartyFromOverview);
+
+  Map<ShortcutActivator, VoidCallback> _keys(LedgerController ctrl) {
+    final p = Theme.of(context).platform;
+    return {
+      ShortcutsSheet.find.activator(p): _find,
+      const AppKeys(LogicalKeyboardKey.keyF, main: true).activator(p): _find,
+      for (final c in appCommands(ctrl, onOpen: _open))
+        // The counter has its own meaning for the F keys.
+        if (c.keys case final k? when _section != AppSection.counter || k.main) k.activator(p): () => c.run(context),
+    };
+  }
 
   String _titleOf(AppSection s, LedgerController ctrl) =>
       s == AppSection.tax && !ctrl.gstEnabled ? 'TDS and TCS' : s.label;
 
   void _openPartyFromOverview(String partyId) {
+    LedgerScope.of(context).noteOpenedRecord('party:$partyId');
     if (MediaQuery.sizeOf(context).width >= 860) {
       setState(() {
         _jumpPartyId = partyId;
@@ -141,15 +155,15 @@ class _AppShellState extends State<AppShell> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => KeyBindings(keys: _keys(LedgerScope.of(context)), child: _build(context));
+
+  Widget _build(BuildContext context) {
     final ctrl = LedgerScope.of(context);
     final c = context.colors;
     final width = MediaQuery.sizeOf(context).width;
     final isDesktop = width >= 1080;
     final isTablet = width >= 720 && width < 1080;
-    if (_section == AppSection.tax && !showsTax(ctrl)) _section = AppSection.overview;
-    if (_section == AppSection.counter && !ctrl.canCreate) _section = AppSection.overview;
-    if (_section == AppSection.books && !ctrl.canUseBooks) _section = AppSection.overview;
+    if (!isSectionOpen(ctrl, _section)) _section = AppSection.overview;
     if (width >= 720 && _section == AppSection.more) _section = AppSection.overview;
     final atTheSide = _sectionsAtTheSide(ctrl);
 
@@ -282,6 +296,11 @@ class _AppShellState extends State<AppShell> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Search',
+            onPressed: _find,
+            icon: Icon(LucideIcons.search, size: 18, color: c.inkSecondary),
+          ),
           IconButton(
             tooltip: ctrl.privacyMode ? 'Show Amounts' : 'Privacy Mode',
             onPressed: ctrl.togglePrivacyMode,
@@ -578,6 +597,8 @@ class _AppShellState extends State<AppShell> {
               ],
             ),
           ),
+          SearchButton(onTap: _find),
+          const SizedBox(width: 10),
           StatusTag(
             label: ctrl.accountingMode.label,
             fg: c.inkSecondary,
@@ -625,6 +646,39 @@ class _AppShellState extends State<AppShell> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Looks like a search box and opens the search.
+class SearchButton extends StatelessWidget {
+  final VoidCallback onTap;
+  const SearchButton({super.key, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    if (MediaQuery.sizeOf(context).width < 1080) {
+      return IconButton(tooltip: 'Search', onPressed: onTap, icon: Icon(LucideIcons.search, size: 18, color: c.inkSecondary));
+    }
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: onTap,
+      child: Container(
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(border: Border.all(color: c.border), borderRadius: BorderRadius.circular(10), color: c.surfaceSubtle),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(LucideIcons.search, size: 15, color: c.inkMuted),
+            const SizedBox(width: 8),
+            Text('Search', style: TextStyle(fontSize: 13, color: c.inkSecondary)),
+            const SizedBox(width: 18),
+            KeyCap(ShortcutsSheet.find.label(Theme.of(context).platform)),
+          ],
+        ),
       ),
     );
   }

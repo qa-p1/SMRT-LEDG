@@ -82,12 +82,7 @@ class ItemThumb extends StatelessWidget {
   }
 }
 
-bool itemMatches(Item i, String query) {
-  final q = query.trim().toLowerCase();
-  return q.isEmpty ||
-      [i.name, i.sku, i.barcode, i.category, i.hsn].any((t) => t.toLowerCase().contains(q)) ||
-      i.otherUnits.any((u) => u.barcode.contains(q));
-}
+bool itemMatches(Item i, String query) => i.matches(query);
 
 /// Opens the camera and finds the item of the code. Says so when there is none.
 Future<({Item item, String unit, String? serial})?> scanItem(BuildContext context) async {

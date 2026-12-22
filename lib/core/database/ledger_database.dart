@@ -24,6 +24,7 @@ import '../models/item.dart';
 import '../models/ledger_entry.dart';
 import '../models/money.dart';
 import '../models/party.dart';
+import '../models/payroll.dart';
 import '../models/payment_account.dart';
 import '../models/payments.dart';
 import '../models/report_models.dart';
@@ -34,6 +35,7 @@ import '../models/vault_entities.dart';
 import '../services/gst_returns.dart';
 import '../services/gstr2b.dart';
 import '../services/gst_dates.dart';
+import '../services/payroll.dart';
 import '../services/schedules.dart';
 import '../services/stock_costs.dart';
 import '../services/table_import.dart';
@@ -55,6 +57,8 @@ part 'imports.dart';
 part 'items.dart';
 part 'reports.dart';
 part 'payments.dart';
+part 'payroll.dart';
+part 'search.dart';
 part 'stock.dart';
 
 /// Thrown when an operation violates financial immutability (e.g. hard-deleting a party with history).
@@ -2447,6 +2451,7 @@ class LedgerDatabase {
     _runInTransaction(() {
       final existing = _binnedEntry(id);
       _assertGoesAlone(existing);
+      _assertSlipIsFree(id);
       final unit = _unitOf(existing);
       if (!unit.isBill && (existing.invoiceId ?? '').isNotEmpty) {
         final bill = db.select(
@@ -2513,6 +2518,7 @@ class LedgerDatabase {
         db.execute('DELETE FROM cheques WHERE voucher_id = ?;', [v.id]);
         db.execute('UPDATE vouchers SET reverses_id = NULL WHERE reverses_id = ?;', [v.id]);
         db.execute('DELETE FROM journal_lines WHERE voucher_id = ?;', [v.id]);
+        db.execute('DELETE FROM payslips WHERE voucher_id = ?;', [v.id]);
         db.execute('DELETE FROM vouchers WHERE id = ?;', [v.id]);
       }
       if (unit.isBill) {

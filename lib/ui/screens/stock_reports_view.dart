@@ -7,6 +7,7 @@ import '../../core/models/report_table.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/favourite_button.dart';
 import '../widgets/page_frame.dart';
 import '../widgets/report_view.dart';
 import 'item_detail_screen.dart';
@@ -168,6 +169,7 @@ class _StockReportPageState extends State<StockReportPage> {
 
     return PageFrame(
       title: _report.label,
+      actions: [FavouriteButton('report:${_report.name}')],
       children: [
         Row(
           children: [

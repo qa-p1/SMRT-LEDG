@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../theme/app_theme.dart';
+import 'keys.dart';
 import 'sheet_parts.dart';
 
 /// Opens a [PageFrame]: a full page on a phone, a large window in the middle on a wide screen.
@@ -44,6 +46,9 @@ class PageFrame extends StatelessWidget {
   /// Asked before the page closes while this is true.
   final bool hasUnsavedTyping;
 
+  /// What Ctrl+Enter does. Null while there is nothing to save.
+  final VoidCallback? onSave;
+
   const PageFrame({
     super.key,
     required this.title,
@@ -52,6 +57,7 @@ class PageFrame extends StatelessWidget {
     required this.children,
     this.bottom,
     this.hasUnsavedTyping = false,
+    this.onSave,
   });
 
   Future<void> _close(BuildContext context) async {
@@ -77,7 +83,11 @@ class PageFrame extends StatelessWidget {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) unawaited(_close(context));
       },
-      child: Scaffold(
+      child: KeyBindings(
+        keys: {const SingleActivator(LogicalKeyboardKey.escape): () => unawaited(_close(context))},
+        child: SaveKeys(
+          onSave: onSave,
+          child: Scaffold(
         backgroundColor: c.canvas,
         appBar: AppBar(
           backgroundColor: c.surface,
@@ -118,6 +128,8 @@ class PageFrame extends StatelessWidget {
                 ),
                 child: bottom,
               ),
+          ),
+        ),
       ),
     );
   }

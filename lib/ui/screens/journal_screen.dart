@@ -181,6 +181,7 @@ class _JournalEditorScreenState extends State<JournalEditorScreen> {
     return PageFrame(
       title: widget.existing == null ? 'New entry' : 'Change ${widget.existing!.voucherNo}',
       hasUnsavedTyping: _touched && !_saving,
+      onSave: _saving || !missing.isZero || dr.isZero ? null : save,
       bottom: Row(
         children: [
           Expanded(

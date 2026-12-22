@@ -186,6 +186,7 @@ class _StockPaperScreenState extends State<StockPaperScreen> {
         StockPaperKind.opening => 'Opening stock',
       },
       hasUnsavedTyping: _changed && !_saving,
+      onSave: _saving ? null : () => _save(ctrl),
       bottom: FilledButton(
         onPressed: _saving ? null : () => _save(ctrl),
         child: Text(_saving ? 'Saving…' : 'Save'),

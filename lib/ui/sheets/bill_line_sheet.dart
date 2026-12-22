@@ -13,6 +13,7 @@ import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/item_widgets.dart';
 import '../widgets/page_frame.dart';
+import '../widgets/keys.dart';
 import '../widgets/sheet_parts.dart';
 
 /// One item or extra charge of a bill.
@@ -250,7 +251,9 @@ class _BillLineSheetState extends State<BillLineSheet> {
         ? null
         : ctrl.lastPriceFor(item.id, widget.partyId!, forSale: widget.forSale);
 
-    return SheetBody(
+    return SaveKeys(
+      onSave: () => _save(another: false),
+      child: SheetBody(
       title: widget.isCharge
           ? 'Extra charge'
           : widget.existing == null
@@ -611,6 +614,7 @@ class _BillLineSheetState extends State<BillLineSheet> {
           ],
         ),
       ],
+    ),
     );
   }
 }

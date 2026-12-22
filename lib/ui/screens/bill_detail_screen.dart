@@ -23,8 +23,10 @@ import '../widgets/page_frame.dart';
 import '../widgets/sheet_parts.dart';
 import 'bill_editor_screen.dart';
 
-Future<void> openBill(BuildContext context, String id) =>
-    openPage<void>(context, BillDetailScreen(billId: id), maxWidth: 760);
+Future<void> openBill(BuildContext context, String id) {
+  LedgerScope.of(context).noteOpenedRecord('bill:$id');
+  return openPage<void>(context, BillDetailScreen(billId: id), maxWidth: 760);
+}
 
 /// One document: what is on it, what is paid, what came before and after it, and what to do next.
 class BillDetailScreen extends StatefulWidget {
