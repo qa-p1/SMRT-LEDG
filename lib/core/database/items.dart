@@ -319,6 +319,7 @@ extension Items on LedgerDatabase {
         for (final t in const ['item_units', 'item_parts', 'price_list_items', 'item_batches']) {
           db.execute('DELETE FROM $t WHERE item_id = ?;', [id]);
         }
+        db.execute('DELETE FROM custom_values WHERE record_id = ?;', [id]);
         db.execute('DELETE FROM items WHERE id = ?;', [id]);
         recordAuditEvent(
           eventType: 'ITEM_DELETED',

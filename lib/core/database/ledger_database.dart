@@ -9,6 +9,7 @@ import 'package:uuid/uuid.dart';
 import '../constants/accounting_constants.dart';
 import '../constants/gst_rates.dart';
 import '../constants/indian_states.dart';
+import '../models/custom_field.dart';
 import '../models/account.dart';
 import '../models/bank.dart';
 import '../models/bill_draft.dart';
@@ -51,6 +52,7 @@ part 'banking.dart';
 part 'billing.dart';
 part 'books.dart';
 part 'counter.dart';
+part 'custom_fields.dart';
 part 'exports.dart';
 part 'health.dart';
 part 'imports.dart';
@@ -1630,6 +1632,7 @@ class LedgerDatabase {
           [targetPartyId, sourcePartyId],
         );
       }
+      setCustomValues(targetPartyId, {...getCustomValues(sourcePartyId), ...getCustomValues(targetPartyId)});
       db.execute(
         'UPDATE parties SET is_archived = 1, merged_into_id = ?, opening_balance_paise = 0, opening_balance_date = NULL, updated_at = ? WHERE id = ?;',
         [targetPartyId, nowIso, sourcePartyId],

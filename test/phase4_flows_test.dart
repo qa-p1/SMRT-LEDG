@@ -294,7 +294,7 @@ void main() {
     expect(find.text('Still missing'), findsOneWidget);
     await tapText(tester, '₹100.00');
     expect(find.text('₹20.00'), findsOneWidget);
-    await tapAndWait(tester, saveButton('Save the sale'), () => sales().length == 1);
+    await tapAndWait(tester, saveButton('Save the sale'), () => sales().length == 1 && find.text('Next customer').evaluate().isNotEmpty);
     expect(find.text('Give back'), findsOneWidget);
     expect((sales().single.grandTotal, sales().single.balanceDue), (rs(80), Money.zero));
     expect(stock(soap), n(18));
@@ -312,7 +312,7 @@ void main() {
     await tapText(tester, 'Split');
     await type(tester, 'UPI', '15');
     expect(find.text('Goes on the khata'), findsOneWidget);
-    await tapAndWait(tester, saveButton('Save the sale'), () => sales().length == 2);
+    await tapAndWait(tester, saveButton('Save the sale'), () => sales().length == 2 && find.text('Next customer').evaluate().isNotEmpty);
     expect(ctrl.getPartySummary(asha)!.netBalance, rs(25));
   });
 
@@ -390,7 +390,7 @@ void main() {
     await tapText(tester, 'B2');
     await tapText(tester, 'Done');
     await tapText(tester, 'Take payment');
-    await tapAndWait(tester, saveButton('Save the sale'), () => sales().length == 1);
+    await tapAndWait(tester, saveButton('Save the sale'), () => sales().length == 1 && find.text('Next customer').evaluate().isNotEmpty);
     expect(ctrl.getSerialsInStock(phone), ['A1']);
     expect(sales().single.id, isNotEmpty);
     expect(ctrl.getInvoiceById(sales().single.id)!.items.single.serials, ['B2']);
@@ -404,7 +404,7 @@ void main() {
     await tapAndWait(tester, saveButton('Open the day'), () => ctrl.openCounterDay != null);
     await tapText(tester, 'Soap');
     await tapText(tester, 'Take payment');
-    await tapAndWait(tester, saveButton('Save the sale'), () => sales().length == 1);
+    await tapAndWait(tester, saveButton('Save the sale'), () => sales().length == 1 && find.text('Next customer').evaluate().isNotEmpty);
     await tapText(tester, 'Next customer');
     await tap(tester, find.byTooltip('Close the day'));
     expect(find.text('₹1,040.00'), findsOneWidget);
@@ -428,7 +428,7 @@ void main() {
     await open(tester, 'Counter');
     await tapText(tester, 'Soap');
     await tapText(tester, 'Take payment');
-    await tapAndWait(tester, saveButton('Save the sale'), () => sales().length == 1);
+    await tapAndWait(tester, saveButton('Save the sale'), () => sales().length == 1 && find.text('Next customer').evaluate().isNotEmpty);
     final bill = ctrl.getInvoiceById(sales().single.id)!;
     expect(bill.grandTotal, rs(40));
     expect(bill.items.single.taxableValue + bill.items.single.totalTax, rs(40));
@@ -440,7 +440,7 @@ void main() {
     await open(tester, 'Counter');
     await tapText(tester, 'Soap');
     await tapText(tester, 'Take payment');
-    await tapAndWait(tester, saveButton('Save the sale'), () => sales().length == 1);
+    await tapAndWait(tester, saveButton('Save the sale'), () => sales().length == 1 && find.text('Next customer').evaluate().isNotEmpty);
     await tapText(tester, 'Next customer');
     await open(tester, 'Reports');
     await tapText(tester, 'Profit by item');

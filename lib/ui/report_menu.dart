@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../core/models/app_part.dart';
 import '../core/models/report_spec.dart';
 import '../core/state/ledger_controller.dart';
 import 'screens/report_page.dart';
@@ -64,7 +65,7 @@ List<(String, IconData, List<ReportLink>)> reportMenu(LedgerController ctrl, {re
     if (all) ('Sales', LucideIcons.receiptText, presets(ReportPresets.sales)),
     if (all) ('Purchases', LucideIcons.shoppingBag, presets(ReportPresets.purchases)),
     if (profit) ('Expenses', LucideIcons.wallet, presets(ReportPresets.expenses)),
-    if (ctrl.usesItems)
+    if (ctrl.usesItems && ctrl.shows(AppPart.items))
       (
         'Stock',
         LucideIcons.package,

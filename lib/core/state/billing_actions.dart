@@ -331,6 +331,7 @@ extension BillingActions on LedgerController {
           : '${source.invoiceNo}, ${DateHelpers.shortDate.format(source.invoiceDate)}',
       partyBalance: bill.isSale ? _balanceToPrint(settings, bill.partyId) : null,
       branchAddress: _branchAddress(bill.branchId),
+      partyFields: [for (final (f, v) in customTexts(RecordKind.party, bill.partyId)) if (f.isOnPaper) '${f.name}: $v'],
     ));
   }
 

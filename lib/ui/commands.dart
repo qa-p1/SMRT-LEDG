@@ -3,12 +3,14 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/constants/accounting_constants.dart';
+import '../core/models/app_part.dart';
 import '../core/state/ledger_controller.dart';
 import 'app_section.dart';
 import 'report_menu.dart';
 import 'screens/accounts_setup_screen.dart';
 import 'screens/approvals_screen.dart';
 import 'screens/assets_screen.dart';
+import 'screens/attendance_screen.dart';
 import 'screens/backups_screen.dart';
 import 'screens/bank_screen.dart';
 import 'screens/bill_editor_screen.dart';
@@ -23,7 +25,10 @@ import 'screens/journal_screen.dart';
 import 'screens/loans_screen.dart';
 import 'screens/month_end_screen.dart';
 import 'screens/more_screen.dart';
+import 'screens/staff_screen.dart';
 import 'screens/transfer_screen.dart';
+import 'sheets/app_parts_sheet.dart';
+import 'sheets/custom_fields_sheet.dart';
 import 'sheets/party_form_sheet.dart';
 import 'sheets/payment_sheet.dart';
 import 'sheets/profiles_and_branches_sheets.dart';
@@ -98,7 +103,7 @@ List<AppCommand> appCommands(LedgerController ctrl, {required void Function(AppS
       entry('Move money', LucideIcons.arrowLeftRight, VoucherType.contra, 'new entry transfer contra bank deposit withdraw', LogicalKeyboardKey.f4),
       AppCommand('Many entries, quickly', LucideIcons.table2, (c) => page(c, const FastEntryScreen(), 1100),
           words: 'fast voucher entry keyboard table rows tally', keys: const AppKeys(LogicalKeyboardKey.keyE, main: true)),
-      for (final (type, name, about, icon) in kDocumentKinds)
+      if (ctrl.shows(AppPart.bills)) for (final (type, name, about, icon) in kDocumentKinds)
         AppCommand(
           name,
           icon,
@@ -113,7 +118,7 @@ List<AppCommand> appCommands(LedgerController ctrl, {required void Function(AppS
       AppCommand('Receive a payment', LucideIcons.handCoins, (c) => sheet(c, const PaymentSheet(received: true)), words: 'money in customer paid bill settle'),
       AppCommand('Pay a supplier', LucideIcons.banknoteArrowUp, (c) => sheet(c, const PaymentSheet(received: false)), words: 'money out paid bill settle'),
       AppCommand('New party', LucideIcons.userPlus, (c) => sheet(c, const PartyFormSheet()), words: 'add customer supplier'),
-      AppCommand('New item', LucideIcons.packagePlus, (c) => page(c, const ItemFormScreen(), 860), words: 'add product service goods'),
+      if (ctrl.shows(AppPart.items)) AppCommand('New item', LucideIcons.packagePlus, (c) => page(c, const ItemFormScreen(), 860), words: 'add product service goods'),
     ],
     for (final (i, s) in sections.indexed)
       AppCommand(
@@ -135,9 +140,14 @@ List<AppCommand> appCommands(LedgerController ctrl, {required void Function(AppS
       ),
     if (ctrl.canViewBalances) AppCommand('Collect today', LucideIcons.handCoins, (c) => page(c, const CollectTodayScreen()), words: 'remind overdue call visit'),
     AppCommand('Cheques', LucideIcons.banknote, (c) => page(c, const ChequesScreen()), words: 'deposit returned bounced'),
-    AppCommand('Recurring bills', LucideIcons.repeat, (c) => sheet(c, const RecurringBillsSheet()), words: 'subscription rent'),
+    if (ctrl.shows(AppPart.bills)) AppCommand('Recurring bills', LucideIcons.repeat, (c) => sheet(c, const RecurringBillsSheet()), words: 'subscription rent'),
     AppCommand('Recurring entries and templates', LucideIcons.calendarSync, (c) => sheet(c, const RecurringAndTemplatesSheet()), words: 'daily milk'),
-    if (ctrl.canUseBooks) ...[
+    if (showsStaff(ctrl)) ...[
+      AppCommand('Staff and pay', LucideIcons.idCard, (c) => page(c, const StaffScreen()), words: 'employees salary advance worker'),
+      AppCommand('Attendance', LucideIcons.calendarCheck, (c) => page(c, const AttendanceScreen()), words: 'staff present absent leave haziri'),
+      AppCommand('Payslips', LucideIcons.receiptIndianRupee, (c) => page(c, const PayMonthScreen()), words: 'staff salary pf esi payroll'),
+    ],
+    if (isSectionOpen(ctrl, AppSection.books)) ...[
       AppCommand('Bank statements', LucideIcons.landmark, (c) => page(c, const BankScreen()), words: 'reconcile match import'),
       AppCommand('Assets', LucideIcons.truck, (c) => page(c, const AssetsScreen()), words: 'depreciation machine van'),
       AppCommand('Loans', LucideIcons.handCoins, (c) => page(c, const LoansScreen()), words: 'emi instalment interest'),
@@ -151,6 +161,10 @@ List<AppCommand> appCommands(LedgerController ctrl, {required void Function(AppS
     if (ctrl.canApprove) AppCommand('Approvals', LucideIcons.badgeCheck, (c) => page(c, const ApprovalsScreen()), words: 'expenses wait yes'),
     for (final (group, icon, links) in reportMenu(ctrl, onOpenTax: () => onOpen(AppSection.tax)))
       for (final r in links) AppCommand(r.title, icon, r.open, words: 'report $group'),
+    if (ctrl.canManageSettings)
+      AppCommand('Parts of the app', LucideIcons.layoutGrid, (c) => sheet(c, const AppPartsSheet()), words: 'hide show module inventory payroll staff counter'),
+    if (ctrl.canManageSettings)
+      AppCommand('Your own fields', LucideIcons.textCursorInput, (c) => sheet(c, const CustomFieldsSheet()), words: 'custom extra details licence'),
     if (ctrl.canManageSettings)
       AppCommand('Bills and GST settings', LucideIcons.printer, (c) => page(c, const BillSettingsScreen()), words: 'paper numbers rates printer logo signature'),
     if (ctrl.isOwner) AppCommand('Backups', LucideIcons.archiveRestore, (c) => page(c, const BackupsScreen(), 760), words: 'restore copy'),

@@ -790,8 +790,10 @@ extension Books on LedgerDatabase {
   /// Refuses to delete or restore an entry alone when an asset, a loan or a spread cost needs it.
   void _assertGoesAlone(LedgerEntry v) {
     final kind = v.madeFor?.split(':').first;
-    if (kind == null) return;
-    final (table, what, place) = _parents[kind]!;
+    // Pay of staff has no record of its own to go with: each entry can go by itself.
+    final kept = _parents[kind];
+    if (kept == null) return;
+    final (table, what, place) = kept;
     final parent = _requireRow(table, v.madeFor!.split(':').last, what);
     if (parent['is_deleted'] == 1) {
       throw FinancialIntegrityException('${v.voucherNo} belongs to "${parent['name']}", which was removed. Bring that back under "$place".');
@@ -835,9 +837,10 @@ extension Books on LedgerDatabase {
 
   /// What is purged together: like [_unitOf], or everything of a removed asset, loan or spread cost.
   ({bool isBill, List<LedgerEntry> entries}) _purgeUnitOf(LedgerEntry v) {
-    if (v.madeFor == null) return _unitOf(v);
-    final [kind, id] = v.madeFor!.split(':');
-    final (table, what, _) = _parents[kind]!;
+    final parent = _parents[v.madeFor?.split(':').first];
+    if (parent == null) return _unitOf(v);
+    final id = v.madeFor!.split(':').last;
+    final (table, what, _) = parent;
     if (_requireRow(table, id, what)['is_deleted'] != 1) return (isBill: false, entries: [v]);
     db.execute('DELETE FROM $table WHERE id = ?;', [id]);
     return (

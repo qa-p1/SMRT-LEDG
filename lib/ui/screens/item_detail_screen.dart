@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../core/models/custom_field.dart';
 import '../../core/models/item.dart';
 import '../../core/models/money.dart';
 import '../../core/models/stock.dart';
@@ -181,6 +182,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                     if (ctrl.gstEnabled) AmountRow('GST', item.gstRate.bps == 0 ? item.taxKind.label : item.gstRate.format()),
                     if (item.hsn.isNotEmpty) AmountRow(item.isService ? 'SAC' : 'HSN', item.hsn),
                     if (item.barcode.isNotEmpty) AmountRow('Barcode', item.barcode),
+                    for (final (f, v) in ctrl.customTexts(RecordKind.item, item.id)) AmountRow(f.name, v),
                     for (final u in item.otherUnits)
                       AmountRow(
                         '1 ${u.unit} = ${quantityText(u.holds, item.unit)}',

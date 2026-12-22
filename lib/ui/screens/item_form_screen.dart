@@ -10,7 +10,9 @@ import '../../core/models/stock.dart';
 import '../../core/state/ledger_controller.dart';
 import '../theme/app_theme.dart';
 import '../widgets/attachments.dart';
+import '../../core/models/custom_field.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/custom_fields.dart';
 import '../widgets/item_widgets.dart';
 import '../widgets/page_frame.dart';
 import '../widgets/sheet_parts.dart';
@@ -106,6 +108,7 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
 
   @override
   void dispose() {
+    _own.dispose();
     for (final c in _t.values) {
       c.dispose();
     }
@@ -134,6 +137,8 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
 
   List<String> _split(String name) =>
       [for (final p in _value(name).split(',')) if (p.trim().isNotEmpty) p.trim()];
+
+  late final _own = CustomFieldDraft(widget.existing?.id);
 
   Future<void> _save(LedgerController ctrl) async {
     if (_saving) return;
@@ -187,6 +192,7 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
       context,
       () async => id = await ctrl.saveItem(
         item,
+        ownFields: _own.changed,
         image: _image,
         recipe: _isService || _isGroup ? null : _recipe,
         sizes: _isGroup ? _sizes : const [],
@@ -618,6 +624,7 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
             ]),
             gap(),
             field('about', 'Description, printed on bills', lines: 2, caps: TextCapitalization.sentences),
+            CustomFieldInputs(record: RecordKind.item, draft: _own, onChanged: () => _edit(() {})),
           ],
         ),
       ],

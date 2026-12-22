@@ -43,11 +43,13 @@ extension StockActions on LedgerController {
     List<RecipePart>? recipe,
     List<String> sizes = const [],
     ({DateTime date, List<StockLine> lines})? opening,
+    Map<String, String>? ownFields,
   }) =>
       _commitMutation(
         (_) => Access(create: item.id.isEmpty, edit: item.id.isNotEmpty),
         (db) => db.runInTransaction(() {
           final id = db.saveItem(item, image: image, recipe: recipe);
+          if (ownFields != null) db.setCustomValues(id, ownFields);
           if (sizes.isNotEmpty) db.addSizes(id, sizes);
           if (opening != null) {
             db.setOpeningStock(id, date: opening.date, lines: [

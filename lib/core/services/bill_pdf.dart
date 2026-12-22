@@ -101,6 +101,9 @@ class BillPrintData {
   final Money? partyBalance;
   final String? branchAddress;
 
+  /// The person's own fields of the party that belong on paper, as "Name: value".
+  final List<String> partyFields;
+
   const BillPrintData({
     required this.business,
     required this.settings,
@@ -109,6 +112,7 @@ class BillPrintData {
     this.against,
     this.partyBalance,
     this.branchAddress,
+    this.partyFields = const [],
   });
 }
 
@@ -498,6 +502,7 @@ class _Sheet {
                 ],
                 if ((gst || i.isComposition) && i.partyGstin.isNotEmpty)
                   pw.Text('GSTIN: ${i.partyGstin}', style: _text(8.5, bold: true)),
+                for (final f in d.partyFields) pw.Text(f, style: _text(8.5)),
                 if (i.shippingAddress.isNotEmpty) ...[
                   pw.SizedBox(height: 4),
                   pw.Text('SHIP TO', style: _text(7.5, bold: true, color: BillPdf._muted)),
@@ -801,6 +806,7 @@ class _Slip {
         _pair(i.invoiceNo, DateHelpers.shortDate.format(i.invoiceDate)),
         pw.Text(i.partyName, style: _text(bold: true)),
         if (i.gstApplied && i.partyGstin.isNotEmpty) pw.Text('GSTIN: ${i.partyGstin}', style: _text()),
+        for (final f in d.partyFields) pw.Text(f, style: _text()),
         for (final (l, v) in billFacts(i, against: d.against))
           if (l != 'Place of supply' || i.isInterstate) _pair(l, v),
         _rule,

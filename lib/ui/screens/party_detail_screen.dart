@@ -4,6 +4,8 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../core/constants/accounting_constants.dart';
 import '../../core/models/money.dart';
 import '../../core/models/party.dart';
+import '../../core/models/app_part.dart';
+import '../../core/models/custom_field.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
 import '../sheets/khata_tools_sheets.dart';
@@ -130,6 +132,7 @@ class PartyDetailScreen extends StatelessWidget {
                   label: const FittedBox(child: Text('You got')),
                 ),
               ),
+              if (ctrl.shows(AppPart.bills)) ...[
               const SizedBox(width: 8),
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
@@ -148,6 +151,7 @@ class PartyDetailScreen extends StatelessWidget {
                 icon: const Icon(LucideIcons.filePlus, size: 16),
                 label: const Text('Bill'),
               ),
+              ],
             ],
           ),
         ),
@@ -287,7 +291,7 @@ class PartyDetailScreen extends StatelessWidget {
             const PopupMenuItem(value: 'settle', child: Text('Settle the full balance')),
           if (ctrl.canCreate && !summary.party.isArchived) ...[
             const PopupMenuItem(value: 'payment', child: Text('Payment for certain bills')),
-            const PopupMenuItem(value: 'document', child: Text('Quotation, order or note')),
+            if (ctrl.shows(AppPart.bills)) const PopupMenuItem(value: 'document', child: Text('Quotation, order or note')),
           ],
           if (ctrl.canCreate)
             const PopupMenuItem(value: 'followup', child: Text('Follow-ups and promises')),
@@ -410,6 +414,12 @@ class PartyDetailScreen extends StatelessWidget {
             ),
             const SizedBox(height: 10),
           ],
+
+          if (ctrl.customTexts(RecordKind.party, partyId) case final own when own.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Text([for (final (f, v) in own) '${f.name}: $v'].join(' · '), style: Theme.of(context).textTheme.bodySmall),
+            ),
 
           // Running Balance Banner
           Container(

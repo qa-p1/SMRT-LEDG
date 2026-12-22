@@ -1,0 +1,149 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:smrt_ledger/core/constants/accounting_constants.dart';
+import 'package:smrt_ledger/core/database/ledger_database.dart';
+import 'package:smrt_ledger/core/models/app_part.dart';
+import 'package:smrt_ledger/core/models/custom_field.dart';
+import 'package:smrt_ledger/core/models/item.dart';
+import 'package:smrt_ledger/core/models/money.dart';
+import 'package:smrt_ledger/core/models/payroll.dart';
+import 'package:smrt_ledger/core/state/ledger_controller.dart';
+import 'package:smrt_ledger/main.dart';
+import 'package:smrt_ledger/ui/commands.dart';
+
+import 'support/app_harness.dart';
+
+void main() {
+  Future<LedgerController> book() async {
+    useTempDocuments();
+    return openTestApp(openingCash: const Money.rupees(50000));
+  }
+
+  group('parts of the app', () {
+    test('staff are hidden at first; the counter needs bills and items; the choice is kept', () async {
+      final ctrl = await book();
+      expect([for (final p in AppPart.values) if (ctrl.shows(p)) p], AppPart.values.where((p) => p != AppPart.staff));
+      List<String> names() => [for (final c in appCommands(ctrl, onOpen: (_) {})) c.title];
+      expect(names(), isNot(contains('Payslips')));
+      await ctrl.setShown(AppPart.staff, true);
+      await ctrl.setShown(AppPart.items, false);
+      expect((ctrl.shows(AppPart.staff), ctrl.shows(AppPart.counter), ctrl.shows(AppPart.bills)), (true, false, true));
+      expect(names(), allOf(contains('Payslips'), isNot(contains('New item'))));
+      final file = ctrl.activeVaultRef!;
+      await ctrl.lockVault();
+      await ctrl.unlockVault(file, kTestPassword);
+      expect((ctrl.shows(AppPart.staff), ctrl.shows(AppPart.items)), (true, false));
+      await actAs(ctrl, ProfileRole.staff);
+      await expectLater(ctrl.setShown(AppPart.items, true), throwsA(isA<PermissionDeniedException>()));
+    });
+
+    testWidgets('without bills the phone shows reports instead, and nothing leads to a bill', (tester) async {
+      tester.view.physicalSize = const Size(400, 860);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final ctrl = (await tester.runAsync(book))!;
+      await tester.runAsync(() => ctrl.setShown(AppPart.bills, false));
+      await tester.pumpWidget(SmrtLedgerApp(controller: ctrl));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Bills'), findsNothing);
+      expect(find.textContaining('Sale bill'), findsNothing);
+      await tester.tap(find.text('Reports').last);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('own fields', () {
+    test('are kept with parties and items, found by search, and follow a merge', () async {
+      final ctrl = await book();
+      final licence = await ctrl.saveCustomField(const CustomField(record: RecordKind.party, name: 'Drug licence', isOnPaper: true));
+      final since = await ctrl.saveCustomField(const CustomField(record: RecordKind.party, name: 'Customer since', kind: FieldKind.date));
+      final rack = await ctrl.saveCustomField(const CustomField(record: RecordKind.item, name: 'Rack', kind: FieldKind.choice, choices: ['A1', ' ', 'B2']));
+      final a = await ctrl.saveParty(name: 'Asha', ownFields: {licence: ' MH-991 ', since: '2024-04-01'});
+      final b = await ctrl.saveParty(name: 'Asha Medical', ownFields: {licence: ''});
+      final item = await ctrl.saveItem(const Item(name: 'Soap'), ownFields: {rack: 'A1'});
+      expect([for (final (f, v) in ctrl.customTexts(RecordKind.party, a)) (f.name, v)], [('Drug licence', 'MH-991'), ('Customer since', '01 Apr 2024')]);
+      expect(ctrl.customTexts(RecordKind.party, b), isEmpty);
+      expect(ctrl.customTexts(RecordKind.item, item).single.$2, 'A1');
+      expect(ctrl.find('mh-991').parties.map((p) => p.party.name), ['Asha']);
+
+      await ctrl.mergeParties(sourcePartyId: a, targetPartyId: b);
+      expect(ctrl.customTexts(RecordKind.party, b).first.$2, 'MH-991');
+      await ctrl.saveParty(id: b, name: 'Asha Medical', ownFields: {licence: ''});
+      expect(ctrl.customTexts(RecordKind.party, b).single.$1.name, 'Customer since');
+    });
+
+    test('two with one name, a list without choices and a changed kind are refused', () async {
+      final ctrl = await book();
+      final id = await ctrl.saveCustomField(const CustomField(record: RecordKind.party, name: 'Route'));
+      Future<void> refused(CustomField f) => expectLater(ctrl.saveCustomField(f), throwsA(isA<FinancialIntegrityException>()));
+      await refused(const CustomField(record: RecordKind.party, name: ' route '));
+      await refused(const CustomField(record: RecordKind.party, name: ''));
+      await refused(const CustomField(record: RecordKind.item, name: 'Size', kind: FieldKind.choice, choices: ['S']));
+      await ctrl.saveCustomField(const CustomField(record: RecordKind.item, name: 'Route'));
+      await ctrl.saveParty(name: 'Asha', ownFields: {id: 'North'});
+      await refused(CustomField(id: id, record: RecordKind.party, name: 'Route', kind: FieldKind.number));
+      await ctrl.saveCustomField(CustomField(id: id, record: RecordKind.party, name: 'Round', isArchived: true));
+      expect(ctrl.customFields(RecordKind.party), isEmpty);
+      expect(ctrl.customFields(RecordKind.party, includeArchived: true).single.name, 'Round');
+    });
+  });
+
+  testWidgets('a person is added, marked, paid and gets a payslip', (tester) async {
+    tester.view.physicalSize = const Size(420, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final ctrl = (await tester.runAsync(book))!;
+    await tester.runAsync(() => ctrl.setShown(AppPart.staff, true));
+    await tester.pumpWidget(SmrtLedgerApp(controller: ctrl));
+    await tester.pump(const Duration(milliseconds: 400));
+    Future<void> tap(String text) async {
+      await tester.ensureVisible(find.text(text).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(text).last);
+      await tester.pumpAndSettle();
+    }
+
+    await tap('More');
+    await tap('Staff and pay');
+    await tap('Add a person');
+    await tester.enterText(find.widgetWithText(TextField, 'Name *'), 'Raju');
+    await tester.enterText(find.widgetWithText(TextField, 'Basic pay for a month *'), '20000');
+    await tester.pump();
+    await tester.tap(find.text('Save'));
+    await pumpUntil(tester, () => ctrl.staff.length == 1 && find.text('Name *').evaluate().isEmpty);
+    final raju = ctrl.staff.single.id;
+    expect(find.text('Raju'), findsOneWidget);
+
+    await tap('Attendance');
+    await tester.tap(find.widgetWithText(ChoiceChip, AttendanceMark.present.label));
+    await pumpUntil(tester, () => ctrl.attendance(DateTime.now())[raju]?.length == 1);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Close').last);
+    await tester.pumpAndSettle();
+
+    await tap('Raju');
+    await tap('Give an advance');
+    await tester.enterText(find.widgetWithText(TextField, 'Amount').last, '3000');
+    await tester.pump();
+    await tester.tap(find.textContaining('Save ₹'));
+    await pumpUntil(tester, () => ctrl.staff.single.owed == const Money.rupees(-3000) && find.text('Advance to Raju').evaluate().isEmpty);
+    await tester.pumpAndSettle();
+    expect(find.text('Advance to settle'), findsOneWidget);
+
+    await tap('Payslips');
+    // Early in a month the page opens on the month before, and Raju joined today.
+    if (find.textContaining('Make 1 payslip').evaluate().isEmpty) {
+      await tester.tap(find.byTooltip('Month after'));
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.textContaining('Make 1 payslip'));
+    await pumpUntil(tester, () => ctrl.payslips().length == 1 && find.text('Made').evaluate().isNotEmpty && ctrl.saveStatus == VaultSaveStatus.saved);
+    await tester.pumpAndSettle();
+    await tap('Raju');
+    expect(find.text('Costs you in all'), findsNothing);
+    expect(find.text('Days paid'), findsOneWidget);
+    expect(ctrl.staff.single.owed, ctrl.payslips().single.net - const Money.rupees(3000));
+    expect(ctrl.accounts.where((a) => a.accountType == AccountType.cash).single.currentBalance, const Money.rupees(47000));
+  });
+}

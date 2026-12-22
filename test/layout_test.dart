@@ -9,6 +9,13 @@ import 'package:smrt_ledger/core/constants/accounting_constants.dart';
 import 'package:smrt_ledger/core/crypto/recovery_key.dart';
 import 'package:smrt_ledger/core/crypto/smrt_vault_codec.dart';
 import 'package:smrt_ledger/core/device/printer.dart';
+import 'package:smrt_ledger/core/models/app_part.dart';
+import 'package:smrt_ledger/core/models/custom_field.dart';
+import 'package:smrt_ledger/core/models/payroll.dart';
+import 'package:smrt_ledger/ui/screens/attendance_screen.dart';
+import 'package:smrt_ledger/ui/screens/staff_screen.dart';
+import 'package:smrt_ledger/ui/sheets/app_parts_sheet.dart';
+import 'package:smrt_ledger/ui/sheets/custom_fields_sheet.dart';
 import 'package:smrt_ledger/core/models/bank.dart';
 import 'package:smrt_ledger/core/models/bill_draft.dart';
 import 'package:smrt_ledger/core/models/books.dart';
@@ -108,7 +115,7 @@ void main() {
       addTearDown(() => FlutterError.onError = before);
       final ctrl = LedgerController();
       addTearDown(() => ctrl.lockVault(silent: true));
-      late String shop, bill, journal, godown, medicine, phone, kit;
+      late String shop, bill, journal, godown, medicine, phone, kit, worker;
       final pictures = Printer.pictures;
       addTearDown(() => Printer.pictures = pictures);
       Printer.pictures = (_) async => [img.encodePng(img.Image(width: 60, height: 85))];
@@ -257,6 +264,20 @@ void main() {
           BankLine(id: '', day: DateTime.now(), description: 'NEFT-HDFC0001234-PATIL PROVISION STORES AND GENERAL MERCHANTS', amount: const Money.rupees(100000)),
           BankLine(id: '', day: DateTime.now(), description: 'SMS CHARGES', amount: const Money.rupees(-18)),
         ]);
+        final last = DateTime(DateTime.now().year, DateTime.now().month - 1);
+        worker = await ctrl.saveStaff(Staff(
+          id: '', name: 'Rajendra Venkataraman Subramaniam Iyer', job: 'Driver and godown keeper', joinedOn: DateTime(last.year - 1, 4, 1), payTo: 'rajendra@upi',
+          plan: const PayPlan(basic: Money.rupees(18500), parts: [PayPart('House rent and travel allowance', Money.rupees(6500))], overtimePerHour: Money.rupees(120), hasPf: true, hasEsi: true, professionalTax: Money.rupees(200)), //
+        ));
+        await ctrl.saveStaff(Staff(id: '', name: 'Meena', joinedOn: last, plan: const PayPlan(isDaily: true, basic: Money.rupees(600))));
+        await ctrl.markAttendance({worker: AttendanceMark.present}, DateTime(last.year, last.month, 3), extraMinutes: 90);
+        await ctrl.makePayslips({worker: const SlipExtras(bonus: Money.rupees(1000))}, last);
+        await ctrl.markAttendance({worker: AttendanceMark.present}, DateTime.now(), extraMinutes: 90);
+        await ctrl.payStaff(worker, date: DateTime.now(), amount: const Money.rupees(5000), moneyAccountId: ctrl.accounts.first.id);
+        await ctrl.setShown(AppPart.staff, true);
+        final licence = await ctrl.saveCustomField(const CustomField(record: RecordKind.party, name: 'Drug licence number', isOnPaper: true));
+        await ctrl.saveCustomField(const CustomField(record: RecordKind.item, name: 'Rack', kind: FieldKind.choice, choices: ['A 1', 'A 2']));
+        await ctrl.saveParty(id: owing.party.id, name: owing.party.name, ownFields: {licence: 'MH-MZ1-123456'});
         await ctrl.setAskAbove(const Money.rupees(500));
         await ctrl.askForExpense(
           amount: const Money.rupees(8250), day: DateTime.now(), category: 'Repairs & Maintenance', mode: PaymentMode.cash,
@@ -333,6 +354,8 @@ void main() {
         ),
         'Search': SizedBox(height: 560, child: FindScreen(onOpen: (_) {}, onOpenParty: (_) {})),
         'Shortcuts': ShortcutsSheet(ctrl),
+        'Parts': const AppPartsSheet(),
+        'Own fields': const CustomFieldsSheet(),
         'Quick entry': const QuickEntrySheet(),
         'Item': BillLineSheet(
           type: VoucherType.saleInvoice, withGst: true, day: DateTime.now(), suggestedRate: const RateBps(1800), onSave: (_) {}, //
@@ -412,6 +435,14 @@ void main() {
         'Backups': const BackupsScreen(),
         'Health check': const HealthScreen(),
         'Many entries': const FastEntryScreen(),
+        'Staff': const StaffScreen(),
+        'Person': StaffDetailScreen(worker),
+        'New person': const StaffFormScreen(),
+        'Change person': StaffFormScreen(existing: ctrl.staff.firstWhere((s) => s.id == worker)),
+        'Attendance': const AttendanceScreen(),
+        'Payslips': const PayMonthScreen(),
+        'Payslip': PayslipScreen(ctrl.payslips(staffId: worker).first),
+        'Pay rates': const PayRatesScreen(),
         'Import and export': const TransferScreen(),
         'Import a list': ImportScreen(ImportInput.read(ChosenFile(
           'Khatabook customers and a very long file name of the kind phones make (12).csv',
@@ -451,11 +482,17 @@ void main() {
         final list = find.descendant(of: find.byType(PageFrame), matching: find.byType(Scrollable)).first;
         await tester.drag(list, const Offset(0, -6000));
         await tester.pumpAndSettle();
-        for (var i = 0; i < find.byType(ExpansionTile).evaluate().length; i++) {
-          final head = find.descendant(of: find.byType(ExpansionTile).at(i), matching: find.byType(ListTile)).first;
-          await tester.ensureVisible(head);
+        final folded = [for (final t in tester.widgetList<ExpansionTile>(find.byType(ExpansionTile))) (t.title as Text).data!];
+        for (final title in folded) {
+          final head = find.descendant(of: find.byType(ExpansionTile), matching: find.text(title));
+          // What was opened above may have pushed this one out of the list.
+          for (var i = 0; i < 20 && head.evaluate().isEmpty; i++) {
+            await tester.drag(list, const Offset(0, -200));
+            await tester.pumpAndSettle();
+          }
+          await tester.ensureVisible(head.last);
           await tester.pumpAndSettle();
-          await tester.tap(head);
+          await tester.tap(head.last);
           await tester.pumpAndSettle();
         }
         await tester.drag(list, const Offset(0, -6000));

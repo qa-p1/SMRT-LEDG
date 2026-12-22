@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../core/models/app_part.dart';
 import '../../core/state/ledger_controller.dart';
 import '../app_section.dart';
 import '../sheets/recurring_bill_sheet.dart';
@@ -12,6 +13,7 @@ import 'approvals_screen.dart';
 import 'bill_settings_screen.dart';
 import 'cheques_screen.dart';
 import 'collect_today_screen.dart';
+import 'staff_screen.dart';
 
 /// What does not fit in the bar at the bottom of a phone.
 class MoreScreen extends StatelessWidget {
@@ -31,7 +33,7 @@ class MoreScreen extends StatelessWidget {
           onTap: onTap,
         );
     void sheet(Widget s) => showSmrtSheet<void>(context: context, builder: (_) => s);
-    Widget group(List<Widget> rows) => Padding(
+    Widget group(List<Widget> rows) => rows.isEmpty ? const SizedBox.shrink() : Padding(
           padding: const EdgeInsets.only(bottom: 12),
           child: SmrtSurface(
             padding: const EdgeInsets.symmetric(vertical: 4),
@@ -43,14 +45,17 @@ class MoreScreen extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 40),
       children: [
         group([
-          if (ctrl.canCreate)
+          if (isSectionOpen(ctrl, AppSection.counter))
             row(LucideIcons.store, 'Counter', 'Sell quickly over the counter, count the cash',
                 () => onOpen(AppSection.counter)),
-          row(LucideIcons.package, 'Items and stock', 'Prices, what is left, godowns, labels',
+          if (ctrl.shows(AppPart.items)) row(LucideIcons.package, 'Items and stock', 'Prices, what is left, godowns, labels',
               () => onOpen(AppSection.items)),
         ]),
         group([
-          if (ctrl.canUseBooks)
+          if (showsStaff(ctrl))
+            row(LucideIcons.idCard, 'Staff and pay', 'Attendance, advances, payslips, PF and ESI',
+                () => openPage<void>(context, const StaffScreen())),
+          if (isSectionOpen(ctrl, AppSection.books))
             row(LucideIcons.bookOpenCheck, 'Accounts', 'Bank statements, assets, loans, month end, journal',
                 () => onOpen(AppSection.books)),
           row(LucideIcons.chartColumn, 'Reports', 'Day book, sales, who owes what, profit, your own',
@@ -66,7 +71,7 @@ class MoreScreen extends StatelessWidget {
                 () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const CollectTodayScreen()))),
           row(LucideIcons.banknote, 'Cheques', 'To deposit, at the bank, returned',
               () => openPage<void>(context, const ChequesScreen())),
-          row(LucideIcons.repeat, 'Recurring bills', 'Rent, subscriptions, contracts',
+          if (ctrl.shows(AppPart.bills)) row(LucideIcons.repeat, 'Recurring bills', 'Rent, subscriptions, contracts',
               () => sheet(const RecurringBillsSheet())),
           row(LucideIcons.calendarSync, 'Recurring entries and templates', 'Daily milk, monthly expenses',
               () => sheet(const RecurringAndTemplatesSheet())),
@@ -88,11 +93,15 @@ class MoreScreen extends StatelessWidget {
   }
 }
 
+bool showsStaff(LedgerController ctrl) => ctrl.canUseBooks && ctrl.shows(AppPart.staff);
+
 /// Whether the profile in use has this part of the app at all.
 bool isSectionOpen(LedgerController ctrl, AppSection s) => switch (s) {
       AppSection.tax => showsTax(ctrl),
-      AppSection.counter => ctrl.canCreate,
-      AppSection.books => ctrl.canUseBooks,
+      AppSection.bills => ctrl.shows(AppPart.bills),
+      AppSection.items => ctrl.shows(AppPart.items),
+      AppSection.counter => ctrl.canCreate && ctrl.shows(AppPart.counter),
+      AppSection.books => ctrl.canUseBooks && ctrl.shows(AppPart.accounts),
       _ => true,
     };
 

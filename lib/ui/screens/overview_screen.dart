@@ -7,6 +7,7 @@ import '../../core/models/ledger_entry.dart';
 import '../../core/models/money.dart';
 import '../../core/models/party.dart';
 import '../../core/models/report_models.dart';
+import '../../core/models/app_part.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
 import '../sheets/entry_detail_sheet.dart';
@@ -160,7 +161,7 @@ class OverviewScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 14),
               ],
-              if (itemsRunningLow(ctrl) case final low when low.isNotEmpty && ctrl.alerts.isEmpty) ...[
+              if (itemsRunningLow(ctrl) case final low when low.isNotEmpty && ctrl.alerts.isEmpty && ctrl.shows(AppPart.items)) ...[
                 _dueBanner(
                   context,
                   low.length == 1 ? '${low.single.item.name} is running low' : '${low.length} items are running low',
@@ -343,7 +344,7 @@ class OverviewScreen extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
               ],
-              if (ctrl.canCreate) FilledButton.icon(
+              if (ctrl.canCreate && ctrl.shows(AppPart.bills)) FilledButton.icon(
                 onPressed: () => openBillEditor(context),
                 icon: const Icon(LucideIcons.receiptText, size: 16),
                 label: const Text('New bill'),
@@ -434,6 +435,7 @@ class OverviewScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
+          if (ctrl.shows(AppPart.bills)) ...[
           _quickBtn(
             context,
             label: 'Sale bill',
@@ -452,6 +454,7 @@ class OverviewScreen extends StatelessWidget {
             onTap: () => openBillEditor(context, type: VoucherType.purchaseBill),
           ),
           const SizedBox(width: 8),
+          ],
           _quickBtn(
             context,
             label: 'Add Party',

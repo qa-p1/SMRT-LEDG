@@ -105,7 +105,8 @@ InvoiceLineItem riceLine(Money price) => InvoiceLineItem.calculate(
 
 /// Lets real work (encryption, file writes) started by a tap finish, then draws the result.
 Future<void> pumpUntil(WidgetTester tester, bool Function() done) async {
-  for (var i = 0; i < 200 && !done(); i++) {
+  // A test that ends while the app still saves would never finish: its clock stands still then.
+  for (var i = 0; i < 300 && !(done() && LedgerController.runningSaves == 0); i++) {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
     await tester.pump();
   }

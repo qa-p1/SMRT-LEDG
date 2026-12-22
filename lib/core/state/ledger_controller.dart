@@ -18,6 +18,8 @@ import '../database/sample_vault_seeder.dart';
 import '../database/schema.dart';
 import '../device/device_key.dart';
 import '../device/printer.dart';
+import '../models/app_part.dart';
+import '../models/custom_field.dart';
 import '../models/account.dart';
 import '../models/bank.dart';
 import '../models/bill_draft.dart';
@@ -56,6 +58,7 @@ import '../storage/sqlite_engine.dart';
 import '../storage/vault_file_store.dart';
 import '../utils/date_helpers.dart';
 
+part 'app_parts.dart';
 part 'backup_actions.dart';
 part 'billing_actions.dart';
 part 'books_actions.dart';
@@ -166,6 +169,7 @@ class LedgerController extends ChangeNotifier {
   List<PartySummary> _parties = [];
   List<ItemStock>? _itemsCache;
   List<String>? _favouritesCache;
+  Map<String, Object?>? _partsCache;
   final List<String> _recents = [];
   List<ForecastStep>? _forecastCache;
   List<BookAlert>? _alertsCache;
@@ -1047,7 +1051,21 @@ class LedgerController extends ChangeNotifier {
     }
     _dirty = true;
     _forceNextSave |= forceOverwrite;
-    return _saving ??= _saveLoop().whenComplete(() => _saving = null);
+    return _saving ??= _runSave();
+  }
+
+  /// Saves that are still at work, also after the file is written and the status says "saved".
+  @visibleForTesting
+  static int runningSaves = 0;
+
+  Future<void> _runSave() async {
+    runningSaves++;
+    try {
+      await _saveLoop();
+    } finally {
+      runningSaves--;
+      _saving = null;
+    }
   }
 
   Future<void> _saveLoop() async {
@@ -1138,6 +1156,7 @@ class LedgerController extends ChangeNotifier {
   void _reloadSnapshots() {
     _itemsCache = null;
     _favouritesCache = null;
+    _partsCache = null;
     _forecastCache = null;
     _alertsCache = null;
     final db = _ledgerDb;
@@ -1180,6 +1199,7 @@ class LedgerController extends ChangeNotifier {
 
   void _clearBookSnapshots() {
     _favouritesCache = null;
+    _partsCache = null;
     _recents.clear();
     _branches = [];
     _activeBranchId = null;
@@ -1485,6 +1505,7 @@ class LedgerController extends ChangeNotifier {
     String? notes,
     String? photoBase64,
     bool? doNotRemind,
+    Map<String, String>? ownFields,
   }) async {
     late String savedId;
     await _commitMutation(
@@ -1521,6 +1542,7 @@ class LedgerController extends ChangeNotifier {
         photoBase64: photoBase64,
         doNotRemind: doNotRemind,
       );
+      if (ownFields != null) db.setCustomValues(savedId, ownFields);
     });
     return savedId;
   }

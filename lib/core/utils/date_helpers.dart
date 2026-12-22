@@ -5,6 +5,7 @@ class DateHelpers {
   static final DateFormat compactDate = DateFormat('dd MMM');
   static final DateFormat dateTime = DateFormat('dd MMM yyyy, hh:mm a');
   static final DateFormat monthYear = DateFormat('MMM yyyy');
+  static final DateFormat weekday = DateFormat('EEEE');
   static final DateFormat isoDate = DateFormat('yyyy-MM-dd');
   static final DateFormat ddmmyyyy = DateFormat('dd/MM/yyyy');
 

@@ -9,6 +9,8 @@ import '../../core/device/due_reminders.dart';
 import '../../core/storage/vault_file_store.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
+import '../sheets/app_parts_sheet.dart';
+import '../sheets/custom_fields_sheet.dart';
 import '../sheets/profiles_and_branches_sheets.dart';
 import '../sheets/recurring_sheets.dart';
 import '../sheets/vault_security_sheets.dart';
@@ -173,6 +175,20 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
               'Paper, numbers, GST rates, extra fields',
               () => unawaited(openPage<void>(context, const BillSettingsScreen())),
             ),
+          if (ctrl.canManageSettings) ...[
+            row(
+              LucideIcons.layoutGrid,
+              'Parts of the app',
+              'Hide what you do not need, show staff and pay',
+              () => open(const AppPartsSheet()),
+            ),
+            row(
+              LucideIcons.textCursorInput,
+              'Your own fields',
+              'Extra details of parties and items',
+              () => open(const CustomFieldsSheet()),
+            ),
+          ],
           row(
             LucideIcons.repeat,
             'Recurring entries and templates',

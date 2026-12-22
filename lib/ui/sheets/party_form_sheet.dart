@@ -7,7 +7,9 @@ import '../../core/models/money.dart';
 import '../../core/models/party.dart';
 import '../../core/state/ledger_controller.dart';
 import '../widgets/attachments.dart';
+import '../../core/models/custom_field.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/custom_fields.dart';
 import '../widgets/keys.dart';
 import '../widgets/sheet_parts.dart';
 
@@ -114,6 +116,7 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
 
   @override
   void dispose() {
+    _own.dispose();
     _nameCtrl.dispose();
     _phoneCtrl.dispose();
     _emailCtrl.dispose();
@@ -138,6 +141,8 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
 
   bool _hidesOpening(LedgerController ctrl) =>
       widget.existing != null && !ctrl.canViewBalances;
+
+  late final _own = CustomFieldDraft(widget.existing?.id);
 
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
@@ -178,6 +183,7 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
         tags: _tagsCtrl.text.trim(),
         notes: _notesCtrl.text.trim(),
         doNotRemind: _doNotRemind,
+        ownFields: _own.changed,
       );
       if (ctrl.priceListOf(savedId)?.id != _priceListId) await ctrl.setPriceListOf(savedId, _priceListId);
       if (mounted) {
@@ -534,6 +540,7 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
                 maxLines: 2,
                 decoration: const InputDecoration(labelText: 'Notes'),
               ),
+              CustomFieldInputs(record: RecordKind.party, draft: _own),
             ],
           ),
           const SizedBox(height: 10),

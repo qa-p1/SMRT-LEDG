@@ -75,11 +75,14 @@ extension Search on LedgerDatabase {
     ];
   }
 
-  /// Parties whose own notes, or the notes of a call or visit, hold every word of [text].
+  /// Parties whose own notes, the notes of a call or visit, or the person's own fields, hold every word of [text].
   Set<String> searchPartyNotes(String text) {
     final w = _words(
       text,
-      const ['p.name', 'p.notes', '(SELECT group_concat(f.note) FROM party_followups f WHERE f.party_id = p.id)'],
+      const [
+        'p.name', 'p.notes', '(SELECT group_concat(f.note) FROM party_followups f WHERE f.party_id = p.id)',
+        '(SELECT group_concat(c.value) FROM custom_values c WHERE c.record_id = p.id)', //
+      ],
       '0',
     );
     return {for (final r in db.select('SELECT p.id FROM parties p WHERE ${w.sql};', w.args)) r['id'] as String};

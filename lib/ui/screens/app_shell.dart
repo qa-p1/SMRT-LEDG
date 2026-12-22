@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/constants/accounting_constants.dart';
+import '../../core/models/app_part.dart';
 import '../../core/state/ledger_controller.dart';
 import '../sheets/profiles_and_branches_sheets.dart';
 import '../sheets/quick_entry_sheet.dart';
@@ -231,14 +232,19 @@ class _AppShellState extends State<AppShell> {
     return PopScope(
       canPop: _section == AppSection.overview,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _open(_bottomIndex == 4 && _section != AppSection.more ? AppSection.more : AppSection.overview);
+        if (!didPop) _open(_bottomIndex(ctrl) == 4 && _section != AppSection.more ? AppSection.more : AppSection.overview);
       },
       child: _buildPhone(context, ctrl),
     );
   }
 
-  int get _bottomIndex {
-    final i = AppSection.onPhone.indexOf(_section);
+  /// What is hidden is not in the bar. Reports take the place of bills.
+  List<AppSection> _onPhone(LedgerController ctrl) => [
+        for (final s in AppSection.onPhone) isSectionOpen(ctrl, s) ? s : AppSection.reports,
+      ];
+
+  int _bottomIndex(LedgerController ctrl) {
+    final i = _onPhone(ctrl).indexOf(_section);
     return i < 0 ? AppSection.onPhone.length - 1 : i;
   }
 
@@ -377,11 +383,11 @@ class _AppShellState extends State<AppShell> {
           height: 64,
           backgroundColor: c.surface,
           indicatorColor: c.brandSoft,
-          selectedIndex: _bottomIndex,
-          onDestinationSelected: (i) => _open(AppSection.onPhone[i]),
+          selectedIndex: _bottomIndex(ctrl),
+          onDestinationSelected: (i) => _open(_onPhone(ctrl)[i]),
           labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
           destinations: [
-            for (final n in AppSection.onPhone)
+            for (final n in _onPhone(ctrl))
               NavigationDestination(
                 icon: Icon(n.icon, size: 20, color: c.inkSecondary),
                 selectedIcon: Icon(n.icon, size: 20, color: c.brand),
@@ -612,7 +618,7 @@ class _AppShellState extends State<AppShell> {
                 : null,
           ),
           const SizedBox(width: 8),
-          if (ctrl.canCreate) OutlinedButton.icon(
+          if (ctrl.canCreate && ctrl.shows(AppPart.bills)) OutlinedButton.icon(
             style: OutlinedButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             ),
