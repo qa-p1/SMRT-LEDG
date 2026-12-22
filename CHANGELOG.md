@@ -125,6 +125,7 @@ All notable changes to **SMRT Ledger** are documented in this file.
 - **Receipt printers** by Bluetooth or cable, with paper cutting and the cash drawer.
 - **Phone:** hold the app's icon for a quick entry. On Android there are also buttons for the home screen. Share a photo or PDF to the app to make an expense from it or add it to an entry.
 - **Reading made easier:** four text sizes, high contrast, four ways to write dates, names for screen readers, and larger buttons.
+- **Starting a business** asks for a name, a state and a password; everything else can wait.
 - **Undo** for a moment after an entry is deleted.
 - **In a browser** the file is kept between visits, and Chrome and Edge write back to the file on your computer. It starts faster.
 - **Speed:** with 100,000 entries, saving one took 11 seconds before the page could be used again. It now takes about half a second, and the file is written in the background.

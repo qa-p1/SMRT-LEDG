@@ -95,6 +95,57 @@ void main() {
     });
   });
 
+  testWidgets('a business starts with a name, a state and a password, and the rest can wait', (tester) async {
+    useTempDocuments();
+    tester.view.physicalSize = const Size(420, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final ctrl = LedgerController();
+    addTearDown(() => ctrl.lockVault(silent: true));
+    await tester.pumpWidget(SmrtLedgerApp(controller: ctrl));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('New business').last);
+    await tester.tap(find.text('New business').last);
+    await tester.pumpAndSettle();
+    Future<void> type(String label, String text) async {
+      await tester.ensureVisible(find.widgetWithText(TextField, label));
+      await tester.enterText(find.widgetWithText(TextField, label), text);
+    }
+
+    Future<void> create() async {
+      await tester.ensureVisible(find.text('Create business'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Create business'));
+    }
+
+    await type('Business / Shop Name *', 'Asha Kirana');
+    await create();
+    await tester.pumpAndSettle();
+    expect(find.text('Select state'), findsOneWidget);
+    expect(ctrl.isUnlocked, isFalse);
+    await tester.ensureVisible(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Himachal').last);
+    await tester.pumpAndSettle();
+    // Less asked at once, but nothing is gone.
+    expect(find.text('Opening Cash (₹)'), findsNothing);
+    await tester.ensureVisible(find.text('More details, now or later in Settings'));
+    await tester.tap(find.text('More details, now or later in Settings'));
+    await tester.pumpAndSettle();
+    await type('Opening Cash (₹)', '5000');
+    await type('Password *', kTestPassword);
+    await type('Confirm Password *', kTestPassword);
+    await tester.ensureVisible(find.byType(CheckboxListTile));
+    await tester.tap(find.byType(CheckboxListTile));
+    await tester.pumpAndSettle();
+    await create();
+    await pumpUntil(tester, () => ctrl.isUnlocked && find.text('Save Your 24-Word Recovery Key').evaluate().isNotEmpty);
+    expect(ctrl.profile.businessName, 'Asha Kirana');
+    expect(ctrl.accounts.map((a) => a.openingBalance), contains(const Money.rupees(5000)));
+  });
+
   testWidgets('a GSTIN with a typing mistake is pointed out, and can still be saved', (tester) async {
     tester.view.physicalSize = const Size(420, 1400);
     tester.view.devicePixelRatio = 1;
