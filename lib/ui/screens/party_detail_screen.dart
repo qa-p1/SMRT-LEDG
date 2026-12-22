@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/constants/accounting_constants.dart';
@@ -8,6 +7,7 @@ import '../../core/models/app_part.dart';
 import '../../core/models/custom_field.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
+import '../l10n/material.dart';
 import '../sheets/khata_tools_sheets.dart';
 import '../sheets/party_form_sheet.dart';
 import '../sheets/quick_entry_sheet.dart';
@@ -164,7 +164,7 @@ class PartyDetailScreen extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(party.name, overflow: TextOverflow.ellipsis),
+        title: PlainText(party.name, overflow: TextOverflow.ellipsis),
         actions: _headerMenuActions(context, ctrl, summary),
       ),
       body: body,
@@ -364,7 +364,7 @@ class PartyDetailScreen extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
+                      PlainText(
                         p.name,
                         style: Theme.of(context).textTheme.headlineSmall,
                         maxLines: 1,

@@ -1,8 +1,8 @@
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models/custom_field.dart';
 import '../../core/state/ledger_controller.dart';
+import '../l10n/material.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/keys.dart';
 import '../widgets/sheet_parts.dart';
@@ -34,7 +34,7 @@ class CustomFieldsSheet extends StatelessWidget {
             ListTile(
               contentPadding: EdgeInsets.zero,
               dense: true,
-              title: Text(f.name),
+              title: PlainText(f.name),
               subtitle: Text([f.kind.label, if (f.isOnPaper) 'on bills', if (f.isArchived) 'hidden'].join(' · ')),
               trailing: const Icon(LucideIcons.chevronRight, size: 16),
               onTap: () => edit(f),

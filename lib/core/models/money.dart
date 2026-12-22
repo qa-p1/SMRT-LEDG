@@ -1,4 +1,8 @@
 /// Exact integer monetary, quantity, and basis-point rate value types.
+/// A Hindi keyboard may type १२३ for 123.
+String westernDigits(String text) =>
+    text.replaceAllMapped(RegExp('[०-९]'), (d) => '${d[0]!.codeUnitAt(0) - 0x966}');
+
 ///
 /// Rounding Policy (documented per Spec §3.1 & §5):
 /// - All monetary values are stored strictly as integer **paise** (₹1.00 = 100 paise).
@@ -38,7 +42,7 @@ class Money implements Comparable<Money> {
   }
 
   static Money? tryParse(String raw) {
-    var s = raw.trim();
+    var s = westernDigits(raw).trim();
     if (s.isEmpty) return null;
     s = s.replaceAll(RegExp(r'[₹,\s_]'), '');
     if (s.isEmpty) return null;
@@ -397,7 +401,7 @@ class QtyMilli {
       QtyMilli((v * 1000.0).round());
 
   static QtyMilli? tryParse(String raw) {
-    var s = raw.trim().replaceAll(',', '');
+    var s = westernDigits(raw).trim().replaceAll(',', '');
     if (s.isEmpty) return null;
     var neg = false;
     if (s.startsWith('-')) {

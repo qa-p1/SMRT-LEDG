@@ -1,7 +1,7 @@
 name: smrt_ledger
 description: "SMRT Ledger — Cross-platform encrypted single-file SQLite accounting & party ledger for Indian businesses."
 publish_to: 'none'
-version: 0.1.0+1
+version: 0.2.0+2
 
 environment:
   sdk: ^3.14.0
@@ -10,6 +10,8 @@ dependencies:
   flutter:
     sdk: flutter
   material_ui: ^1.1.0
+  flutter_localizations:
+    sdk: flutter
   cupertino_icons: ^1.0.8
   sqlite3: ^3.9.3
   crypto: ^3.0.6
@@ -46,6 +48,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/images/
+    - assets/l10n/
     - assets/fonts/NotoSans-Regular.ttf
     - assets/fonts/NotoSans-Bold.ttf
   fonts:

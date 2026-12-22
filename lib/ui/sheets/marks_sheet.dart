@@ -1,7 +1,7 @@
-import 'package:flutter/material.dart';
 
 import '../../core/models/ledger_entry.dart';
 import '../../core/state/ledger_controller.dart';
+import '../l10n/material.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/form_fields.dart';
 import '../widgets/sheet_parts.dart';

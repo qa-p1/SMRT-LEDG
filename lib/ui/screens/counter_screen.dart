@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -10,6 +9,7 @@ import '../../core/models/bill_draft.dart';
 import '../../core/models/item.dart';
 import '../../core/models/money.dart';
 import '../../core/state/ledger_controller.dart';
+import '../l10n/material.dart';
 import '../sheets/bill_line_sheet.dart';
 import '../sheets/counter_sheets.dart';
 import '../theme/app_theme.dart';
@@ -358,7 +358,7 @@ class _CounterScreenState extends State<CounterScreen> {
               ),
               const SizedBox(height: 6),
               Expanded(
-                child: Text(
+                child: PlainText(
                   s.item.name,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,

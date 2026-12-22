@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/constants/accounting_constants.dart';
@@ -6,6 +5,8 @@ import '../../core/constants/indian_states.dart';
 import '../../core/models/money.dart';
 import '../../core/models/party.dart';
 import '../../core/state/ledger_controller.dart';
+import '../l10n/material.dart';
+import '../theme/app_theme.dart';
 import '../widgets/attachments.dart';
 import '../../core/models/custom_field.dart';
 import '../widgets/common_widgets.dart';
@@ -113,6 +114,9 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
       _initialized = true;
     }
   }
+
+  bool get _gstinLooksMistyped =>
+      _gstinCtrl.text.trim().length == 15 && GstinValidator.isValid(_gstinCtrl.text) && !GstinValidator.checkDigitFits(_gstinCtrl.text);
 
   @override
   void dispose() {
@@ -399,11 +403,15 @@ class _PartyFormSheetState extends State<PartyFormSheet> {
                 TextFormField(
                   controller: _gstinCtrl,
                   textCapitalization: TextCapitalization.characters,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'GSTIN',
-                    helperText: 'Fills in the state and PAN',
+                    // Only a warning: a number that is on the bill must be possible to save.
+                    helperText: _gstinLooksMistyped ? 'The last character does not fit. Look for a typing mistake.' : 'Fills in the state and PAN',
+                    helperStyle: _gstinLooksMistyped ? TextStyle(color: context.colors.warning) : null,
+                    helperMaxLines: 2,
                   ),
                   onChanged: (val) {
+                    setState(() {});
                     final sc = GstinValidator.extractStateCode(val);
                     final pan = GstinValidator.extractPan(val);
                     if (sc != null) setState(() => _stateCode = sc);

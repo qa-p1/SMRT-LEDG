@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:uuid/uuid.dart';
 
@@ -14,6 +13,7 @@ import '../../core/models/vault_entities.dart';
 import '../../core/services/bill_text.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
+import '../l10n/material.dart';
 import '../theme/app_theme.dart';
 import '../widgets/attachments.dart';
 import '../widgets/common_widgets.dart';
@@ -536,7 +536,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
                     for (final b in ctrl.branches)
                       DropdownMenuItem(
                         value: b.id,
-                        child: Text(b.name, overflow: TextOverflow.ellipsis),
+                        child: PlainText(b.name, overflow: TextOverflow.ellipsis),
                       ),
                   ],
                   onChanged: (v) => setState(() => _branchId = v),

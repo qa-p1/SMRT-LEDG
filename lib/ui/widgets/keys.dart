@@ -1,7 +1,7 @@
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../commands.dart';
+import '../l10n/material.dart';
 import '../theme/app_theme.dart';
 import 'sheet_parts.dart';
 

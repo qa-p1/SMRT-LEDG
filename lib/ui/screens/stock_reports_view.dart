@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models/item.dart';
@@ -6,6 +5,7 @@ import '../../core/models/money.dart';
 import '../../core/models/report_table.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
+import '../l10n/material.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/favourite_button.dart';
 import '../widgets/page_frame.dart';
@@ -194,7 +194,7 @@ class _StockReportPageState extends State<StockReportPage> {
                           items: [
                             const DropdownMenuItem(value: '', child: Text('Everywhere')),
                             for (final g in ctrl.godowns)
-                              DropdownMenuItem(value: g.id, child: Text(g.name, overflow: TextOverflow.ellipsis)),
+                              DropdownMenuItem(value: g.id, child: PlainText(g.name, overflow: TextOverflow.ellipsis)),
                           ],
                           onChanged: (v) => setState(() => _godown = (v ?? '').isEmpty ? null : v),
                         ),

@@ -1,11 +1,11 @@
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models/report_spec.dart';
 import '../../core/models/report_table.dart';
 import '../../core/state/ledger_controller.dart';
+import '../l10n/material.dart';
 import '../report_menu.dart';
 import '../sheets/entry_detail_sheet.dart';
 import '../widgets/common_widgets.dart';
@@ -145,7 +145,7 @@ class _ReportPageState extends State<ReportPage> {
           children: [
             for (final f in _spec.filters)
               InputChip(
-                label: Text(f.text),
+                label: Text(filterText(f)),
                 onDeleted: () => setState(
                   () => _spec = _spec.copyWith(filters: [for (final o in _spec.filters) if (!identical(o, f)) o]),
                 ),

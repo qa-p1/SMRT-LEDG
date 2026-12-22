@@ -665,7 +665,7 @@ void main() {
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 400));
           seen.addAll([
-            for (final t in tester.widgetList<Text>(find.byType(Text))) t.data ?? '',
+            for (final t in tester.widgetList<Text>(find.bySubtype<Text>())) t.data ?? '',
             for (final t in tester.widgetList<EditableText>(find.byType(EditableText)))
               t.controller.text,
           ]);

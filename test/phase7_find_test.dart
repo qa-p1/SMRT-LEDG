@@ -140,7 +140,7 @@ void main() {
       final ctrl = await start(tester);
       final before = ctrl.recentEntries.length;
       await press(tester, LogicalKeyboardKey.f5);
-      await tester.enterText(find.byType(TextFormField).first, '75');
+      await tester.enterText(find.bySubtype<TextFormField>().first, '75');
       await press(tester, LogicalKeyboardKey.enter, ctrl: true);
       await pumpUntil(tester, () => find.byType(QuickEntrySheet).evaluate().isEmpty && ctrl.saveStatus == VaultSaveStatus.saved);
       expect(ctrl.recentEntries.length, before + 1);

@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/constants/accounting_constants.dart';
@@ -6,6 +5,7 @@ import '../../core/crypto/smrt_vault_codec.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/storage/vault_file_store.dart';
 import '../../core/utils/date_helpers.dart';
+import '../l10n/material.dart';
 import '../sheets/vault_security_sheets.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
@@ -365,6 +365,7 @@ class _VaultGateScreenState extends State<VaultGateScreen> {
                 style: Theme.of(context).textTheme.headlineMedium,
               ),
             ),
+            const LanguageButton(),
             if (MediaQuery.sizeOf(context).width >= 940)
               IconButton(
                 tooltip: 'Switch Theme',
@@ -507,7 +508,7 @@ class _VaultGateScreenState extends State<VaultGateScreen> {
                           Row(
                             children: [
                               Flexible(
-                                child: Text(
+                                child: PlainText(
                                   v.displayName,
                                   style: Theme.of(context).textTheme.titleMedium,
                                   maxLines: 1,
@@ -669,4 +670,22 @@ Future<void> openRecentFile(BuildContext context, VaultFileRef ref) async {
       ),
     ),
   );
+}
+
+/// Before a file is open the settings are out of reach, and that is when somebody needs their language.
+class LanguageButton extends StatelessWidget {
+  const LanguageButton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final ctrl = LedgerScope.of(context);
+    return PopupMenuButton<AppLanguage>(
+      // In both, for whoever cannot read the other one.
+      tooltip: 'Language · भाषा',
+      icon: const Icon(LucideIcons.languages, size: 20),
+      initialValue: Tr.language,
+      onSelected: (l) => ctrl.setLook(ctrl.look.copyWith(language: l.code)),
+      itemBuilder: (_) => [for (final l in AppLanguage.values) PopupMenuItem(value: l, child: Text(l.label))],
+    );
+  }
 }

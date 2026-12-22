@@ -1,10 +1,10 @@
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/constants/accounting_constants.dart';
 import '../../core/models/ledger_entry.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
+import '../l10n/material.dart';
 import '../screens/bill_detail_screen.dart';
 import '../theme/app_theme.dart';
 import '../widgets/attachments.dart';
@@ -227,7 +227,7 @@ class _EntryDetailSheetState extends State<EntryDetailSheet> {
             Text('PARTICULARS / NOTES',
                 style: Theme.of(context).textTheme.labelSmall),
             const SizedBox(height: 4),
-            Text(entry.narration),
+            PlainText(entry.narration),
           ],
 
           if (invoice != null && invoice.items.isNotEmpty) ...[
@@ -246,7 +246,7 @@ class _EntryDetailSheetState extends State<EntryDetailSheet> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(it.itemName,
+                          PlainText(it.itemName,
                               style: const TextStyle(fontWeight: FontWeight.w600)),
                           Text(
                             '${it.quantity.format()} ${it.unit} × ${fmt(it.unitPrice)}'

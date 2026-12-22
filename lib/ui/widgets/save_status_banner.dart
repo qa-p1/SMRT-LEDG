@@ -1,8 +1,8 @@
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/state/ledger_controller.dart';
 import '../../core/storage/vault_file_store.dart';
+import '../l10n/material.dart';
 import '../sheets/vault_security_sheets.dart';
 import '../theme/app_theme.dart';
 import 'common_widgets.dart';

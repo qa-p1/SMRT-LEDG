@@ -1,14 +1,15 @@
 import 'dart:async';
 import 'dart:ui';
 
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'core/constants/accounting_constants.dart';
 import 'core/device/due_reminders.dart';
 import 'core/device/launch_tasks.dart';
 import 'core/state/ledger_controller.dart';
 import 'core/storage/vault_file_store.dart';
+import 'ui/l10n/material.dart';
 import 'ui/screens/app_shell.dart';
 import 'ui/screens/bill_editor_screen.dart';
 import 'ui/screens/profile_gate_screen.dart';
@@ -54,6 +55,7 @@ class _SmrtLedgerAppState extends State<SmrtLedgerApp>
     WidgetsBinding.instance.addObserver(this);
     widget.controller.addListener(_closeSheetsOnLock);
     widget.controller.addListener(_watchIdle);
+    widget.controller.addListener(_watchLanguage);
     HardwareKeyboard.instance.addHandler(_onKey);
     _used();
     VaultFileStore.onFileOpened(_openTappedFile);
@@ -149,6 +151,20 @@ class _SmrtLedgerAppState extends State<SmrtLedgerApp>
     }
   }
 
+  AppLanguage _shownIn = Tr.language;
+
+  /// Everything on the screen is written again, also what does not change otherwise.
+  void _watchLanguage() {
+    if (_shownIn == Tr.language) return;
+    _shownIn = Tr.language;
+    void again(Element e) {
+      e.markNeedsBuild();
+      e.visitChildren(again);
+    }
+
+    (context as Element).visitChildren(again);
+  }
+
   /// Sheets and dialogs sit above the home screen, so locking has to close them too.
   void _closeSheetsOnLock() {
     final open = _isOpen;
@@ -171,6 +187,7 @@ class _SmrtLedgerAppState extends State<SmrtLedgerApp>
   void dispose() {
     widget.controller.removeListener(_closeSheetsOnLock);
     widget.controller.removeListener(_watchIdle);
+    widget.controller.removeListener(_watchLanguage);
     HardwareKeyboard.instance.removeHandler(_onKey);
     _idle?.cancel();
     WidgetsBinding.instance.removeObserver(this);
@@ -232,6 +249,10 @@ class _SmrtLedgerAppState extends State<SmrtLedgerApp>
             title: 'SMRT Ledger',
             navigatorKey: _navigator,
             debugShowCheckedModeBanner: false,
+            // English as in India, for dates in the calendar.
+            locale: Tr.language == AppLanguage.english ? const Locale('en', 'IN') : Locale(Tr.language.code),
+            supportedLocales: [const Locale('en', 'IN'), for (final l in AppLanguage.values) Locale(l.code)],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             theme: SmrtTheme.build(Brightness.light, highContrast: look.highContrast),
             darkTheme: SmrtTheme.build(Brightness.dark, highContrast: look.highContrast),
             // When the system asks for contrast, everything does.

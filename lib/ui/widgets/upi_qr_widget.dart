@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
 import 'package:qr/qr.dart';
+
+import '../l10n/material.dart';
 
 /// Pure offline vector QR Code painter using `package:qr` for NPCI UPI deep links
 /// (`upi://pay?pa=...`) across Android, iOS, macOS, Windows, Linux, and Web (§4 Phase 2 & 3).

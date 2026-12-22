@@ -97,7 +97,7 @@ void main() {
   }
 
   Future<void> openPartyMenu(WidgetTester tester, String item) async {
-    await tester.tap(find.byType(PopupMenuButton<String>).last);
+    await tester.tap(find.bySubtype<PopupMenuButton<String>>().last);
     await tester.pumpAndSettle();
     await tester.tap(find.text(item).last);
     await tester.pumpAndSettle();
@@ -289,7 +289,7 @@ void main() {
       expect(ctrl.getPartySummary(twin)!.party.isArchived, isTrue);
 
       await show(tester, PartyDetailScreen(partyId: twin));
-      await tester.tap(find.byType(PopupMenuButton<String>).last);
+      await tester.tap(find.bySubtype<PopupMenuButton<String>>().last);
       await tester.pumpAndSettle();
       await tapAndWait(
         tester,

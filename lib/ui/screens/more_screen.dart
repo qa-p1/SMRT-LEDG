@@ -1,9 +1,9 @@
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models/app_part.dart';
 import '../../core/state/ledger_controller.dart';
 import '../app_section.dart';
+import '../l10n/material.dart';
 import '../sheets/recurring_bill_sheet.dart';
 import '../sheets/recurring_sheets.dart';
 import '../theme/app_theme.dart';

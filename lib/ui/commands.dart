@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -6,6 +5,7 @@ import '../core/constants/accounting_constants.dart';
 import '../core/models/app_part.dart';
 import '../core/state/ledger_controller.dart';
 import 'app_section.dart';
+import 'l10n/material.dart';
 import 'report_menu.dart';
 import 'screens/accounts_setup_screen.dart';
 import 'screens/approvals_screen.dart';
@@ -53,7 +53,7 @@ class AppCommand {
   const AppCommand(this.title, this.icon, this.run, {this.words = '', this.keys});
 
   bool matches(String text) {
-    final all = '$title $words'.toLowerCase();
+    final all = '$title $words ${tr(title)}'.toLowerCase();
     return text.toLowerCase().split(RegExp(r'\s+')).every(all.contains);
   }
 }

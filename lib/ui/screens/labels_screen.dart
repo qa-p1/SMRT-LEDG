@@ -1,9 +1,9 @@
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models/item.dart';
 import '../../core/services/label_pdf.dart';
 import '../../core/state/ledger_controller.dart';
+import '../l10n/material.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/item_widgets.dart';
@@ -118,7 +118,7 @@ class _LabelsScreenState extends State<LabelsScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                          PlainText(item.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                           Text(item.barcode.isEmpty ? 'No barcode yet' : item.barcode,
                               style: Theme.of(context).textTheme.bodySmall),
                         ],

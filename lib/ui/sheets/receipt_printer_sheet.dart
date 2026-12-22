@@ -1,10 +1,10 @@
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/device/receipt_printer.dart';
 import '../../core/models/bill_settings.dart';
 import '../../core/services/bill_pdf.dart';
 import '../../core/state/ledger_controller.dart';
+import '../l10n/material.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/sheet_parts.dart';
@@ -104,7 +104,7 @@ class _ReceiptPrinterSheetState extends State<ReceiptPrinterSheet> {
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: Icon(p.link == 'usb' ? LucideIcons.usb : LucideIcons.bluetooth, size: 20),
-            title: Text(p.name),
+            title: PlainText(p.name),
             trailing: TextButton(onPressed: _busy ? null : () => _choose(null), child: const Text('Forget')),
           ),
           SwitchListTile.adaptive(
@@ -135,7 +135,7 @@ class _ReceiptPrinterSheetState extends State<ReceiptPrinterSheet> {
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: Icon(f.link == 'usb' ? LucideIcons.usb : LucideIcons.bluetooth, size: 20),
-              title: Text(f.name),
+              title: PlainText(f.name),
               onTap: () => _choose(f),
             ),
           const SizedBox(height: 8),

@@ -1,13 +1,13 @@
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models/report_table.dart';
 import '../../core/services/csv.dart';
 import '../../core/services/item_import.dart';
 import '../../core/state/ledger_controller.dart';
+import '../l10n/material.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/page_frame.dart';
@@ -195,7 +195,7 @@ class _ItemImportScreenState extends State<ItemImportScreen> {
                   for (final r in good.take(8))
                     ListTile(
                       dense: true,
-                      title: Text(r.item!.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      title: PlainText(r.item!.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                       subtitle: Text([
                         r.isNew ? 'New' : 'Changed',
                         ctrl.formatMoney(r.item!.salePrice),

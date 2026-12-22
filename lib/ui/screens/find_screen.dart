@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -10,6 +9,7 @@ import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
 import '../app_section.dart';
 import '../commands.dart';
+import '../l10n/material.dart';
 import '../report_menu.dart';
 import '../sheets/entry_detail_sheet.dart';
 import '../theme/app_theme.dart';

@@ -1,8 +1,8 @@
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models/report_spec.dart';
 import '../../core/state/ledger_controller.dart';
+import '../l10n/material.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/page_frame.dart';
 import '../widgets/report_view.dart';
@@ -175,7 +175,7 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen> {
           children: [
             for (final f in _spec.filters)
               InputChip(
-                label: Text(f.text),
+                label: Text(filterText(f)),
                 deleteButtonTooltipMessage: 'Take this filter off',
                 onDeleted: () =>
                     _set(_spec.copyWith(filters: [for (final o in _spec.filters) if (!identical(o, f)) o])),

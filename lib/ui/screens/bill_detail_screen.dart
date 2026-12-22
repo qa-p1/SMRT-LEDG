@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/constants/accounting_constants.dart';
@@ -11,6 +10,7 @@ import '../../core/models/money.dart';
 import '../../core/services/bill_pdf.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
+import '../l10n/material.dart';
 import '../sheets/entry_detail_sheet.dart';
 import '../sheets/marks_sheet.dart';
 import '../sheets/payment_sheet.dart';
@@ -295,7 +295,7 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(child: Text(bill.partyName, style: text.titleLarge)),
+                  Expanded(child: PlainText(bill.partyName, style: text.titleLarge)),
                   const SizedBox(width: 8),
                   BillStatusTag(bill),
                 ],
@@ -492,7 +492,7 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(l.itemName, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                  PlainText(l.itemName, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
                   Text(
                     [
                       if (!l.isCharge) '${l.quantity.format()} ${l.unit} × ${fmt(l.unitPrice)}',

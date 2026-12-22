@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/constants/accounting_constants.dart';
@@ -6,6 +5,7 @@ import '../../core/models/money.dart';
 import '../../core/models/payments.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
+import '../l10n/material.dart';
 import '../sheets/payment_sheet.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
@@ -95,7 +95,7 @@ class _ChequesScreenState extends State<ChequesScreen> {
                   for (final q in list)
                     ListTile(
                       contentPadding: const EdgeInsets.symmetric(horizontal: 14),
-                      title: Text(q.partyName, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      title: PlainText(q.partyName, maxLines: 1, overflow: TextOverflow.ellipsis),
                       subtitle: Text(
                         [
                           DateHelpers.shortDate.format(q.chequeDate),

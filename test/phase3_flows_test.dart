@@ -291,7 +291,7 @@ void main() {
     await tester.pumpAndSettle();
     await tapText(tester, 'Parties');
     await tapText(tester, 'Asha');
-    await tester.tap(find.byType(PopupMenuButton<String>).last);
+    await tester.tap(find.bySubtype<PopupMenuButton<String>>().last);
     await tester.pumpAndSettle();
     await tapText(tester, 'Payment for certain bills');
     await type(tester, 'Amount *', '1500');

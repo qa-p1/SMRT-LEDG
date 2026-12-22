@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -8,6 +7,7 @@ import '../../core/models/vault_entities.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/storage/vault_file_store.dart';
 import '../../core/utils/date_helpers.dart';
+import '../l10n/material.dart';
 import '../screens/vault_gate_screen.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
@@ -62,7 +62,7 @@ class ProfilesManagerSheet extends StatelessWidget {
               size: 20,
               color: c.brand,
             ),
-            title: Text(p.name),
+            title: PlainText(p.name),
             subtitle: Text(
               [
                 p.role.label,
@@ -670,14 +670,14 @@ class QuickVaultSwitcherSheet extends StatelessWidget {
         ListTile(
           contentPadding: EdgeInsets.zero,
           leading: Icon(LucideIcons.circleCheck, size: 20, color: c.credit),
-          title: Text(ctrl.profile.businessName, maxLines: 1, overflow: TextOverflow.ellipsis),
+          title: PlainText(ctrl.profile.businessName, maxLines: 1, overflow: TextOverflow.ellipsis),
           subtitle: const Text('Open now'),
         ),
         for (final v in others)
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: Icon(LucideIcons.lock, size: 20, color: c.brand),
-            title: Text(v.displayName, maxLines: 1, overflow: TextOverflow.ellipsis),
+            title: PlainText(v.displayName, maxLines: 1, overflow: TextOverflow.ellipsis),
             subtitle: Text(
               '${v.fileName} · ${DateHelpers.relativeLabel(v.lastModified)}',
               maxLines: 1,

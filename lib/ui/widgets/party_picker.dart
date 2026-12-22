@@ -1,8 +1,8 @@
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models/party.dart';
 import '../../core/state/ledger_controller.dart';
+import '../l10n/material.dart';
 import '../sheets/party_form_sheet.dart';
 import '../theme/app_theme.dart';
 import 'common_widgets.dart';
@@ -49,7 +49,7 @@ class PartyPickerField extends StatelessWidget {
         ),
         child: chosen == null
             ? null
-            : Text(chosen.party.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+            : PlainText(chosen.party.name, maxLines: 1, overflow: TextOverflow.ellipsis),
       ),
     );
   }
@@ -163,7 +163,7 @@ class _PartyPickerSheetState extends State<PartyPickerSheet> {
                           size: 36,
                           photoBase64: s.party.photoBase64,
                         ),
-                        title: Text(s.party.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        title: PlainText(s.party.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                         subtitle: Text(
                           [
                             s.party.partyType.label,

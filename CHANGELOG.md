@@ -2,7 +2,7 @@
 
 All notable changes to **SMRT Ledger** are documented in this file.
 
-## [0.2.0] - In Progress
+## [0.2.0] - not released yet
 
 ### Baseline Audit
 - Added `docs/AUDIT.md` auditing all 149 requirements across Build Spec v0.2 (§3 Foundations, §4 Phases 2–7, §5 Edge-Case Matrix).
@@ -115,6 +115,24 @@ All notable changes to **SMRT Ledger** are documented in this file.
 
 **Fixed**
 - Saving an entry no longer gets slower as the file grows.
+
+### Phase 7 — Finding things, Hindi, staff, printers and speed
+- **Hindi:** the whole app, chosen on the first page or in Settings. Bills, PDFs, Excel files and the history stay in English. Amounts typed with Hindi digits are understood.
+- **Search everything** (Ctrl/Cmd+K): parties, bills, items, notes and amounts such as 4500, and everything the app can do. What you opened last and your favourites come first.
+- **Keyboard:** shortcuts for every page and for saving, and "Many entries, quickly" for typing a day of entries without touching the mouse.
+- **Staff and pay** (turn it on under Parts of the app): attendance, overtime, advances, payslips for a month at a time with PF, ESI and professional tax, and what is owed to each person and to the government. The rates have a start date and can be changed.
+- **Your own fields** on parties and items, printed on bills if you like. **Hide the parts** you do not use; nothing in them is lost.
+- **Receipt printers** by Bluetooth or cable, with paper cutting and the cash drawer.
+- **Phone:** hold the app's icon for a quick entry. On Android there are also buttons for the home screen. Share a photo or PDF to the app to make an expense from it or add it to an entry.
+- **Reading made easier:** four text sizes, high contrast, four ways to write dates, names for screen readers, and larger buttons.
+- **Undo** for a moment after an entry is deleted.
+- **In a browser** the file is kept between visits, and Chrome and Edge write back to the file on your computer. It starts faster.
+- **Speed:** with 100,000 entries, saving one took 11 seconds before the page could be used again. It now takes about half a second, and the file is written in the background.
+
+**Fixed**
+- Button texts in Indian scripts were shown as empty boxes on computers without a font for them.
+- The calendar takes dates as day/month/year.
+- A mistyped GSTIN is pointed out by its last character, without stopping you.
 
 ## [0.1.0] - 2026-12-21
 - Initial cross-platform Flutter release with encrypted `.smrtledg` v1 container (PBKDF2-HMAC-SHA256 + AES-256-GCM + GZip + in-memory SQLite 3 VFS), Party Khata, Cashbook, GST ON/OFF billing, PDF/CSV exports, and responsive mobile/tablet/desktop UI.

@@ -18,6 +18,7 @@ import '../database/sample_vault_seeder.dart';
 import '../database/schema.dart';
 import '../device/device_key.dart';
 import '../device/printer.dart';
+import '../l10n/tr.dart';
 import '../models/app_look.dart';
 import '../models/app_part.dart';
 import '../models/custom_field.dart';
@@ -298,6 +299,7 @@ class LedgerController extends ChangeNotifier {
       highContrast: prefs.getBool('smrt_high_contrast') ?? false,
       language: prefs.getString('smrt_language') ?? '',
     );
+    await Tr.use(_look.shownLanguage);
     _autoLockMinutes = prefs.getInt(_kAutoLockPrefKey) ?? 15;
     _khataAsTable = prefs.getBool('smrt_khata_table') ?? false;
     _readBackupRules(prefs);
@@ -312,6 +314,7 @@ class LedgerController extends ChangeNotifier {
   }
 
   Future<void> setLook(AppLook look) async {
+    await Tr.use(look.shownLanguage);
     _look = look;
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();

@@ -1,7 +1,7 @@
-import 'package:flutter/material.dart';
 
 import '../../core/models/money.dart';
 import '../../core/state/ledger_controller.dart';
+import '../l10n/material.dart';
 
 /// An amount of money. [Money.tryParse] reads what was typed.
 class AmountField extends StatelessWidget {

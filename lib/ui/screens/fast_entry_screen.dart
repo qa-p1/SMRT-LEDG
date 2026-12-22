@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:uuid/uuid.dart';
@@ -8,6 +7,7 @@ import '../../core/models/money.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
 import '../../core/utils/typed_date.dart';
+import '../l10n/material.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/page_frame.dart';
@@ -327,7 +327,7 @@ class _FastEntryScreenState extends State<FastEntryScreen> {
             contentPadding: EdgeInsets.zero,
             dense: true,
             leading: Text(DateHelpers.compactDate.format(d.day), style: SmrtTheme.mono(size: 11, color: c.inkSecondary)),
-            title: Text(d.name),
+            title: PlainText(d.name),
             subtitle: Text([d.kind.label, d.how.label, if (d.note.isNotEmpty) d.note].join(' · ')),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,

@@ -2,7 +2,7 @@
 
 **Branch:** `goat/gifted-franklin-c7bvh3` (from `main` at `c7fdb4c`). Spec: `docs/SPEC.md`. Status per item: `docs/AUDIT.md`.
 
-**State:** step 1 (16 bug fixes), Phase 2 (khata, parties, collections), Phase 3 (bills, payments, GST), Phase 4 (items, stock, counter), Phase 5 (accounts, banking, expenses, reports) and Phase 6 (backups, import and export, opening with the phone's lock, health check) are done. Phase 7 is next.
+**State:** step 1 (16 bug fixes), Phase 2 (khata, parties, collections), Phase 3 (bills, payments, GST), Phase 4 (items, stock, counter), Phase 5 (accounts, banking, expenses, reports) and Phase 6 (backups, import and export, opening with the phone's lock, health check) and Phase 7 (search, shortcuts, Hindi, accessibility, own fields, printers, staff and pay, speed) are done. The version is 0.2.0+2. It is not merged, tagged or released: that needs the owner's word.
 
 ---
 
@@ -32,6 +32,15 @@
 | Taking everything out | `lib/core/database/exports.dart`, `lib/core/services/open_export.dart`, `TallyWriter` in `tally_xml.dart` |
 | Opening with the phone's lock | `lib/core/state/device_opening.dart`, `lib/core/device/device_key.dart`, `DeviceKey` in `AppDelegate.swift`, `DeviceKey.kt` |
 | Health check | `lib/core/database/health.dart` |
+| Running balances and totals kept up to date with each entry | `lib/core/database/running_totals.dart` |
+| Search, commands, shortcuts | `lib/core/database/search.dart`, `lib/ui/commands.dart`, `lib/ui/screens/find_screen.dart`, `fast_entry_screen.dart` |
+| Hindi, and any other language | `lib/core/l10n/tr.dart`, `assets/l10n/*.json`, `lib/ui/l10n/material.dart` |
+| Text size, contrast, language of this device | `lib/core/models/app_look.dart` |
+| Parts that can be hidden; fields of one's own | `lib/core/state/app_parts.dart`, `lib/core/database/custom_fields.dart` |
+| Staff and pay | `lib/core/services/payroll.dart` (rules), `lib/core/database/payroll.dart`, `lib/ui/screens/staff_screen.dart` |
+| Receipt printers | `lib/core/device/receipt_printer.dart`, `ReceiptPrinters.kt`, `BluetoothPrinters` in `AppDelegate.swift` |
+| Home-screen shortcuts, shared files | `lib/core/device/launch_tasks.dart`, `QuickWidget.kt`, `lib/ui/sheets/shared_file_sheet.dart` |
+| Files in the browser | `lib/core/storage/web_files.dart`, `vault_file_store_web.dart` |
 | Tables and upgrades of older files | `lib/core/database/schema.dart` |
 | Reading and writing the file on each platform | `lib/core/storage/vault_file_store*.dart`, `AppDelegate.swift`, `MainActivity.kt` |
 | Open file, saving, locking | `lib/core/state/ledger_controller.dart` |
@@ -42,9 +51,12 @@
 ### How to add a change to the books
 Write it in the database layer inside `runInTransaction` (it can be nested), record an audit event, and call it from the controller through `_commitMutation(access, action)`. `access` says which permission it needs and which parties, vouchers or bills it touches; the period lock and profile limits are checked from that. Never save directly: `_commitMutation` does it, and a failed save must not throw, because the change is already in the book and the user would enter it twice.
 
+### How to add a text or a language
+Write the text in English in the page, and add it to `assets/l10n/hi.json`. Pages import `lib/ui/l10n/material.dart` in place of Flutter's material, and its `Text`, `InputDecoration` and tooltips look the text up when they are shown. `{0}`, `{1}` stand for values. Use `PlainText` for what people typed (names, notes) and for the recovery words. Outside a widget use `tr('…')`. A new language is a line in `AppLanguage` and its own JSON file. `test/phase7_language_test.dart` fails when a fixed text has no translation; to list everything that stayed in English on all pages, run the Hindi sizes of `layout_test.dart` with `SMRT_MISSING=/some/file`.
+
 ### Tests
 - `test/support/app_harness.dart` opens a real encrypted vault in a temporary folder, switches profiles, and has `FakePhoneFiles`, which stands in for iCloud Drive or an Android provider.
-- `test/layout_test.dart` opens every screen and sheet at four sizes and fails on any overflow. Add new sheets to it. To look at them: `SMRT_SHOTS=/some/folder flutter test test/layout_test.dart --update-goldens`.
+- `test/layout_test.dart` opens every screen and sheet at five sizes, and twice in Hindi, and fails on any overflow. Add new sheets to it. To look at them: `SMRT_SHOTS=/some/folder flutter test test/layout_test.dart --update-goldens`.
 - `test/bill_pdf_test.dart` makes a bill on every paper. To look at them: `SMRT_PDFS=/some/folder flutter test test/bill_pdf_test.dart`.
 - Never leave an endless animation on a screen the tests open: `pumpAndSettle` waits for it.
 - `test/phase2_flows_test.dart`, `phase3_flows_test.dart`, `phase4_flows_test.dart`, `phase5_flows_test.dart` and the `phase6_*` tests tap through the real app. A save finishes in real time, not in the test's pretend time, so after a tap that saves use its `tapAndWait`; otherwise the test hangs.
@@ -176,6 +188,17 @@ Write it in the database layer inside `runInTransaction` (it can be nested), rec
 - Contacts come from the system's picker, so the app never sees the whole address book. Other systems use a `.vcf` file.
 - Notifications are off until switched on for a file, and hold no names, amounts or business name, because they are stored outside the encrypted file.
 
+**Phase 7**
+- Language, text size and contrast belong to the device; the date format and the hidden parts belong to the file.
+- Texts are translated where they are shown, not where they are made. So a file made in Hindi reads the same for an accountant who uses English, and nothing in the file depends on the language.
+- The Android widget shows buttons and no amounts: amounts on the home screen would be readable without the password.
+- Receipt printers are found by Bluetooth or cable. Network printers go through the print window, so that the app never needs internet permission on Android.
+- Hiding a part never deletes what is in it. "Staff and pay" is hidden until somebody turns it on.
+- Payslips are entries like any other: wages, PF, ESI and tax go to their accounts, and a payslip is taken back, not changed.
+- PF, ESI and pension rates have a start date, like GST rates. September 2026 is split by days, because the PF ceiling went from 15,000 to 25,000 on the 17th.
+- In a browser the file is kept in IndexedDB, or written back to the computer's own file where the browser can (Chrome, Edge).
+- While a large file is being written, the app can be used. A change made meanwhile is saved right after.
+
 **Words on screen**
 - Plain words: "Settings", "Lock", "business", "file". Technical details are in one place at the bottom of the file card in Settings.
 - The GST label was removed from the phone's top bar; GST is switched in Settings.
@@ -184,8 +207,16 @@ Write it in the database layer inside `runInTransaction` (it can be nested), rec
 
 ## 3. What is left
 
-### Remaining Phases (in order per Build Spec §2)
-- **Phase 7 — Platform Polish, UX, Localization, Benchmark & v0.2.0 Release** (desktop keyboard shortcuts & Ctrl/Cmd+K command palette, global search including amounts, English + Hindi ARB/intl architecture, large-text/high-contrast/a11y, custom fields & module toggles, printer setup, optional Staff & Payroll module, **100k entries + 5k parties benchmark §5 #15** recorded in `docs/AUDIT.md`, bump `pubspec.yaml` to `0.2.0+2`, regenerate `README.md` from final audit).
+**Only a real device can confirm** Face ID and fingerprints, writing back to iCloud Drive and Google Drive, receipt printers, the camera, voice notes, the Android widget and shortcuts, sharing into the app, screen readers, and the speed on a phone. The builds compile for all six systems; nobody has held them yet.
+
+**Not made, and why**
+- A home-screen widget and a share extension on iPhone: separate programs that need a signed shared folder, which an unsigned IPA cannot have.
+- Several currencies (optional in the spec), several windows and a tray icon.
+- Advances received for services in GSTR-1 (table 11); see `docs/AUDIT.md`.
+- More Indian languages: the way is ready, each needs a translator. The Hindi should be read through by somebody who keeps accounts in Hindi.
+- Bills and PDFs in Hindi: the PDF library cannot join Devanagari letters correctly.
+
+**Before a release:** ask the owner; then merge, tag `v0.2.0` and let `release.yml` run. The rates of PF, ESI and GST in the app were looked up in December 2026.
 
 ---
 

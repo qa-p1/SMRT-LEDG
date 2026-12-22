@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -6,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../core/constants/accounting_constants.dart';
 import '../../core/models/app_part.dart';
 import '../../core/state/ledger_controller.dart';
+import '../l10n/material.dart';
 import '../sheets/profiles_and_branches_sheets.dart';
 import '../sheets/quick_entry_sheet.dart';
 import '../app_section.dart';
@@ -270,7 +270,7 @@ class _AppShellState extends State<AppShell> {
                   Row(
                     children: [
                       Flexible(
-                        child: Text(
+                        child: PlainText(
                           ctrl.profile.businessName,
                           style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
                           maxLines: 1,

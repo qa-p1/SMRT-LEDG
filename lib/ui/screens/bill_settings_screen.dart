@@ -1,6 +1,5 @@
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/constants/accounting_constants.dart';
@@ -10,6 +9,7 @@ import '../../core/models/bill_settings.dart';
 import '../../core/models/business_profile.dart';
 import '../../core/models/money.dart';
 import '../../core/state/ledger_controller.dart';
+import '../l10n/material.dart';
 import '../theme/app_theme.dart';
 import '../sheets/receipt_printer_sheet.dart';
 import '../widgets/common_widgets.dart';
@@ -198,7 +198,7 @@ class _BillSettingsScreenState extends State<BillSettingsScreen> {
     }
     final from = await showDatePicker(
       context: context,
-      helpText: '${rate.format()} applies from',
+      helpText: tr('${rate.format()} applies from'),
       initialDate: DateTime.now(),
       firstDate: DateTime(2017, 7),
       lastDate: DateTime(DateTime.now().year + 2),

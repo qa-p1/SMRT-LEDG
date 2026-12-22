@@ -1,10 +1,10 @@
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models/books.dart';
 import '../../core/models/money.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
+import '../l10n/material.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/form_fields.dart';
@@ -29,7 +29,7 @@ class MonthEndScreen extends StatelessWidget {
       final accrued = s.kind == SpreadKind.accrued;
       return ListTile(
         contentPadding: const EdgeInsets.only(left: 14, right: 4),
-        title: Text(s.name),
+        title: PlainText(s.name),
         subtitle: Text([
           s.kind.label,
           accrued

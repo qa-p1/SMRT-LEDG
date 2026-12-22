@@ -1,10 +1,10 @@
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/device/scanner.dart';
 import '../../core/models/item.dart';
 import '../../core/models/stock.dart';
 import '../../core/state/ledger_controller.dart';
+import '../l10n/material.dart';
 import '../sheets/stock_sheets.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
@@ -211,7 +211,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
                       child: ListTile(
                         contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
                         leading: ItemThumb(s.item),
-                        title: Text(s.item.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        title: PlainText(s.item.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                         subtitle: Text(
                           [
                             if (s.item.isGroup) '${sizes[s.item.id] ?? 0} sizes',

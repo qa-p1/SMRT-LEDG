@@ -9,6 +9,7 @@ import 'package:smrt_ledger/core/constants/accounting_constants.dart';
 import 'package:smrt_ledger/core/crypto/recovery_key.dart';
 import 'package:smrt_ledger/core/crypto/smrt_vault_codec.dart';
 import 'package:smrt_ledger/core/device/printer.dart';
+import 'package:smrt_ledger/core/l10n/tr.dart';
 import 'package:smrt_ledger/core/models/app_look.dart';
 import 'package:smrt_ledger/core/models/app_part.dart';
 import 'package:smrt_ledger/core/models/custom_field.dart';
@@ -102,6 +103,8 @@ void main() {
     'tablet': Size(820, 1180),
     'desktop': Size(1280, 800),
     'phone with the largest text': Size(391, 844),
+    'small phone in Hindi': Size(361, 640),
+    'desktop in Hindi': Size(1281, 800),
   };
 
   for (final MapEntry(key: name, value: size) in sizes.entries) {
@@ -119,6 +122,12 @@ void main() {
       addTearDown(() => FlutterError.onError = before);
       final ctrl = LedgerController();
       if (name.contains('largest text')) await ctrl.setLook(const AppLook(textScale: 1.5));
+      if (name.contains('Hindi')) await tester.runAsync(() => ctrl.setLook(const AppLook(language: 'hi')));
+      Tr.missing = {};
+      addTearDown(() async {
+        if (Platform.environment['SMRT_MISSING'] case final file?) File(file).writeAsStringSync(Tr.missing!.join('\n----\n'));
+        await Tr.use(AppLanguage.english);
+      });
       addTearDown(() => ctrl.lockVault(silent: true));
       late String shop, bill, journal, godown, medicine, phone, kit, worker;
       final pictures = Printer.pictures;
@@ -299,13 +308,14 @@ void main() {
       Future<void> open(String tab) async {
         screen = tab;
         // "More" on a small phone is longer than the screen.
-        if (find.text(tab).evaluate().isEmpty) {
+        if (find.text(tr(tab)).evaluate().isEmpty) {
           await tester.drag(find.byType(ListView).first, const Offset(0, -600));
           await tester.pumpAndSettle();
         }
-        await tester.ensureVisible(find.text(tab).last);
+        final way = size.width < 720 ? find.text(tr(tab)).last : find.text(tr(tab)).first;
+        await tester.ensureVisible(way);
         await tester.pumpAndSettle();
-        await tester.tap(find.text(tab).last);
+        await tester.tap(way);
         await tester.pumpAndSettle();
         await shot(tester, '$name-$tab');
       }
@@ -319,17 +329,17 @@ void main() {
       }
       screen = 'GST returns';
       if (size.width < 720) await open('More');
-      await tester.tap(find.text('GST returns').last);
+      await tester.tap(find.text(tr('GST returns')).last);
       await tester.pumpAndSettle();
       // The returns are for last month; the bills above are from this one.
       await tester.tap(find.byType(DropdownButtonFormField<int>).first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text(DateHelpers.monthYear.format(DateTime.now())).last);
+      await tester.tap(find.text(tr(DateHelpers.monthYear.format(DateTime.now()))).last);
       await tester.pumpAndSettle();
       for (final form in ['GSTR-1', 'GSTR-3B', 'GSTR-2B', 'TDS and TCS']) {
-        await tester.ensureVisible(find.widgetWithText(ChoiceChip, form));
+        await tester.ensureVisible(find.widgetWithText(ChoiceChip, tr(form)));
         await tester.pumpAndSettle();
-        await tester.tap(find.widgetWithText(ChoiceChip, form));
+        await tester.tap(find.widgetWithText(ChoiceChip, tr(form)));
         await tester.pumpAndSettle();
         await shot(tester, '$name-$form');
       }

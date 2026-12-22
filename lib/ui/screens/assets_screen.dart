@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models/books.dart';
@@ -7,6 +6,7 @@ import '../../core/models/report_table.dart';
 import '../../core/services/schedules.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
+import '../l10n/material.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/form_fields.dart';
@@ -219,7 +219,7 @@ class AssetScreen extends StatelessWidget {
             ],
           ),
         ),
-        if (a.notes.isNotEmpty) ...[const SizedBox(height: 10), Text(a.notes)],
+        if (a.notes.isNotEmpty) ...[const SizedBox(height: 10), PlainText(a.notes)],
         const SizedBox(height: 14),
         Wrap(
           spacing: 8,

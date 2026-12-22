@@ -14,14 +14,15 @@ import 'package:smrt_ledger/main.dart';
 import 'package:smrt_ledger/ui/commands.dart';
 import 'package:smrt_ledger/ui/screens/app_shell.dart';
 import 'package:smrt_ledger/ui/sheets/entry_detail_sheet.dart';
+import 'package:smrt_ledger/ui/sheets/party_form_sheet.dart';
 import 'package:smrt_ledger/ui/widgets/common_widgets.dart';
 
 import 'support/app_harness.dart';
 
 void main() {
-  Future<LedgerController> book() async {
+  Future<LedgerController> book({bool gst = false}) async {
     useTempDocuments();
-    return openTestApp(openingCash: const Money.rupees(50000));
+    return openTestApp(openingCash: const Money.rupees(50000), gstEnabled: gst);
   }
 
   group('parts of the app', () {
@@ -92,6 +93,31 @@ void main() {
       expect(ctrl.customFields(RecordKind.party), isEmpty);
       expect(ctrl.customFields(RecordKind.party, includeArchived: true).single.name, 'Round');
     });
+  });
+
+  testWidgets('a GSTIN with a typing mistake is pointed out, and can still be saved', (tester) async {
+    tester.view.physicalSize = const Size(420, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final ctrl = (await tester.runAsync(() => book(gst: true)))!;
+    final id = (await tester.runAsync(() => ctrl.saveParty(name: 'Asha Stores', gstin: '27AAPFU0939F1ZV', stateCode: '27')))!;
+    await tester.pumpWidget(SmrtLedgerApp(controller: ctrl));
+    await tester.pump(const Duration(milliseconds: 400));
+    unawaited(showSmrtSheet<void>(
+      context: tester.element(find.byType(AppShell)),
+      builder: (_) => PartyFormSheet(existing: ctrl.parties.firstWhere((p) => p.party.id == id).party),
+    ));
+    await tester.pumpAndSettle();
+    const warning = 'The last character does not fit. Look for a typing mistake.';
+    final box = find.widgetWithText(TextField, 'GSTIN');
+    await tester.ensureVisible(box);
+    expect(find.text(warning), findsNothing);
+    await tester.enterText(box, '27AAPFU0939F1ZA');
+    await tester.pumpAndSettle();
+    expect(find.text(warning), findsOneWidget);
+    await tester.tap(find.byType(FilledButton).last);
+    await pumpUntil(tester, () => find.byType(PartyFormSheet).evaluate().isEmpty);
+    expect(ctrl.parties.firstWhere((p) => p.party.id == id).party.gstin, '27AAPFU0939F1ZA');
   });
 
   testWidgets('a person is added, marked, paid and gets a payslip', (tester) async {

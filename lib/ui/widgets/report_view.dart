@@ -1,8 +1,9 @@
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../core/models/report_spec.dart';
 import '../../core/models/report_table.dart';
 import '../../core/state/ledger_controller.dart';
+import '../l10n/material.dart';
 import '../theme/app_theme.dart';
 import 'common_widgets.dart';
 
@@ -224,3 +225,7 @@ class PeriodField extends StatelessWidget {
     );
   }
 }
+
+/// A filter in the language of the person.
+String filterText(ReportFilter f) =>
+    '${tr(f.field.label)} ${tr(f.rule.label)} ${f.value.isEmpty ? tr('empty') : tr(f.value)}';

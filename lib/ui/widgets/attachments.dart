@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -12,6 +11,7 @@ import '../../core/models/vault_entities.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/storage/vault_file_store.dart';
 import '../../core/utils/date_helpers.dart';
+import '../l10n/material.dart';
 import '../theme/app_theme.dart';
 import 'common_widgets.dart';
 import 'sheet_parts.dart';
@@ -362,7 +362,7 @@ class _AttachmentTileState extends State<AttachmentTile> {
                   ),
           ),
         ),
-        title: Text(widget.fileName, maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: PlainText(widget.fileName, maxLines: 1, overflow: TextOverflow.ellipsis),
         subtitle: Text(DateHelpers.formatBytes(widget.bytes.length)),
         onTap: onTap,
         trailing: Row(
@@ -473,7 +473,7 @@ class PictureField extends StatelessWidget {
       children: [
         Semantics(
           button: true,
-          label: base64.isEmpty ? 'Add $label' : 'Change $label',
+          label: tr(base64.isEmpty ? 'Add $label' : 'Change $label'),
           child: InkWell(
             borderRadius: BorderRadius.circular(14),
             onTap: () => _choose(context),

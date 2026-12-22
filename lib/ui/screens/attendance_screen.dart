@@ -1,9 +1,9 @@
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models/payroll.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
+import '../l10n/material.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/page_frame.dart';
@@ -95,7 +95,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                 children: [
                   Row(
                     children: [
-                      Expanded(child: Text(s.name, style: const TextStyle(fontWeight: FontWeight.w600))),
+                      Expanded(child: PlainText(s.name, style: const TextStyle(fontWeight: FontWeight.w600))),
                       Text(_monthSoFar(month[s.id]), style: TextStyle(fontSize: 12, color: c.inkSecondary)),
                     ],
                   ),

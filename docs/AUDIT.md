@@ -1,6 +1,6 @@
 # SMRT Ledger — Codebase Audit (Build Spec v0.2 Progress)
 
-**Audit Updated:** 2026-12-22, after Phase 6  
+**Audit Updated:** 2026-12-22, after Phase 7  
 **Baseline Commit:** `f04de5b` (`v0.1.0+1`)  
 **Legend:** `DONE` = the code does it and a test proves it | `PARTIAL` = backend/partial UI implemented | `MISSING` = not yet implemented | `DEFERRED` = intentionally deferred with reason
 
@@ -16,9 +16,9 @@
 | **§4 Phase 4 — Items & Inventory + POS** | 15 | 15 | 0 | 0 |
 | **§4 Phase 5 — Accounting, Banking, Expenses, Reports** | 25 | 24 | 0 | 1 (deferred: several currencies, optional) |
 | **§4 Phase 6 — Data Safety, Import/Export, Security** | 10 | 10 | 0 | 0 |
-| **§4 Phase 7 — Platform Polish, UX, Localization** | 12 | 1 | 4 | 7 |
-| **§5 Edge-Case Test Matrix** | 16 | 15 | 0 | 1 |
-| **TOTAL** | **150** | **133** | **8** | **9** |
+| **§4 Phase 7 — Platform Polish, UX, Localization** | 12 | 11 | 1 | 0 |
+| **§5 Edge-Case Test Matrix** | 16 | 16 | 0 | 0 |
+| **TOTAL** | **150** | **144** | **5** | **1** |
 
 ---
 
@@ -33,7 +33,7 @@
 | 3.5 | Remove hardcoded defaults (no default state `27` or FY `2026-27`, wizard asks state/FY/GST, gap-free FY-resetting ≤16-char series, cancelled invoice number retention) | `DONE` | Prefixes and the yearly restart are in "Bills and GST". `phase1_foundations_test`, `phase3_app_test`, `phase3_flows_test` |
 | 3.6 | Financial years & period lock (multiple FYs, year-end close carry-forward, lock period up to date X, owner-profile unlock with audit reason) | `DONE` | `ledger_database.dart`, `vault_settings_screen.dart`. A lock only moves forward; only an owner can unlock, with a reason. Tests: `phase1_foundations_test`, `step1b_history_permissions_test` |
 | 3.7 | Real double-entry underneath (editable Indian Chart of Accounts, balanced `journal_lines` with ΣDr = ΣCr enforcement, derived balances/TB/P&L/BS, Simple vs Accountant mode toggle) | `DONE` | Balanced journal and derived reports. Accounts can be added, edited, grouped and archived ("Chart of accounts"). `phase1_foundations_test`, `phase5_books_test`, `phase5_flows_test` |
-| 3.8 | CI builds all 6 platforms (iOS unsigned IPA, Android APK + AAB, macOS zip, Windows zip, Linux tar.gz, Web) gated by `flutter analyze` + `flutter test` | `PARTIAL` | `release.yml` has all jobs, but no complete run of it exists yet. `ci.yml` runs analyze and tests on Linux and Windows on every push; `preview-builds.yml` makes an unsigned IPA and an APK without a release |
+| 3.8 | CI builds all 6 platforms (iOS unsigned IPA, Android APK + AAB, macOS zip, Windows zip, Linux tar.gz, Web) gated by `flutter analyze` + `flutter test` | `PARTIAL` | `release.yml` has all jobs, but no complete run of it exists yet. `ci.yml` runs analyze and tests on Linux and Windows on every push; `preview-builds.yml` builds all six systems (unsigned IPA and APK among them) as workflow artifacts, without a release |
 | 3.9 | Phase 1 required test suite (Money/GST odd split, v1→v2 migration, password re-wrap + recovery key, archive/soft-delete/versioning, 1,000-voucher TB property test, conflict detection, FY numbering) | `DONE` | `phase1_foundations_test`, `step1a`, `step1b`, `step1c`, `step1d`, `older_files_test` |
 
 ---
@@ -237,20 +237,22 @@ Tests named here: `phase6_backup_test`, `phase6_import_test`, `phase6_transfer_t
 
 ## §4 Phase 7 — Platform Polish, UX & Localization
 
-| Spec Item | Status | File(s) |
+Tests named here: `phase7_speed_test`, `phase7_find_test`, `phase7_payroll_test`, `phase7_parts_test`, `phase7_printer_test`, `phase7_launch_test`, `phase7_access_test`, `phase7_language_test`, `layout_test` (every page and sheet at five sizes, one of them with the largest text, and twice in Hindi).
+
+| Spec Item | Status | Where, and what proves it |
 | --- | --- | --- |
-| Responsive layouts: phone (bottom nav), tablet (rail + two panes), desktop (sidebar + multi-pane + resizable tables) | `DONE` | `lib/ui/screens/app_shell.dart`, `lib/ui/screens/parties_screen.dart` |
-| Desktop keyboard shortcuts, command palette (Ctrl/Cmd+K), Tally-style fast voucher entry | `MISSING` | — |
-| Mobile home-screen widgets, app shortcuts, share-sheet target | `MISSING` | — |
-| Global search across parties, invoices, items, notes & amounts ("4500") | `MISSING` | — |
-| Filters, favourites, recents, deep links to any entry | `PARTIAL` | `lib/ui/screens/parties_screen.dart` |
-| Languages: English & Hindi first (ARB/intl architecture ready for Marathi, Gujarati, Tamil, Telugu, Bengali, Punjabi, Kannada) | `MISSING` | — |
-| Indian number formatting everywhere (1,00,000) + configurable date format | `PARTIAL` | `lib/core/utils/indian_currency.dart`, `lib/core/utils/date_helpers.dart` |
-| Dark mode, large-text mode, screen-reader labels, high contrast, 48 dp touch targets | `PARTIAL` | `lib/ui/theme/app_theme.dart` (dark mode done; missing large-text/high-contrast/semantics audit) |
-| Custom fields on parties/items/invoices, custom categories/tags, hide unused modules | `MISSING` | — |
-| Empty states, skeleton loaders, undo snackbars, haptics on mobile | `PARTIAL` | `lib/ui/widgets/common_widgets.dart` (empty states & snackbars done) |
-| Printer setup (Bluetooth/USB thermal, A4 system print, label printer) | `MISSING` | — |
-| Staff & payroll module (attendance, salary structures, advances, PF/ESI/PT, payslips, staff ledger) behind module toggle | `MISSING` | — |
+| Responsive layouts: phone (bottom nav), tablet (rail + two panes), desktop (sidebar + multi-pane + resizable tables) | `DONE` | `app_shell.dart`, `parties_screen.dart`. `layout_test` |
+| Desktop keyboard shortcuts, command palette (Ctrl/Cmd+K), Tally-style fast voucher entry | `DONE` | `commands.dart`, `find_screen.dart`, `fast_entry_screen.dart`. `phase7_find_test`. Not made: several windows, and a quick-add in the menu bar or tray |
+| Mobile home-screen widgets, app shortcuts, share-sheet target | `PARTIAL` | `launch_tasks.dart`, `shared_file_sheet.dart`, `QuickWidget.kt`, `shortcuts.xml`, `AppDelegate.swift`. `phase7_launch_test` with a stand-in for the phone. The Android widget has buttons and no amounts, because amounts there would lie outside the encrypted file. **Missing:** a widget and a share extension for iPhone. Both are separate programs inside the app that need a signed shared folder, which an unsigned IPA cannot have. On iPhone, pictures and PDFs come in with "Open in" or "Copy to". **Real device:** all of it |
+| Global search across parties, invoices, items, notes & amounts ("4500") | `DONE` | `search.dart`, `find_screen.dart`. `phase7_find_test` |
+| Filters, favourites, recents, deep links to any entry | `DONE` | `favourite_button.dart`, `find_screen.dart`. A number such as INV/26-27/0001 in the search opens that document; there are no web links to entries, because nothing outside the file may name them |
+| Languages: English & Hindi first (architecture ready for the others) | `DONE` | `lib/core/l10n/tr.dart`, `lib/ui/l10n/material.dart`, `assets/l10n/hi.json` (over 3,300 texts). `phase7_language_test`, `layout_test`. Another language is one more file and one line. Bills, PDFs, Excel and the history stay in English. **Worth doing:** a Hindi speaker who keeps accounts should read it through; it was not translated by a person |
+| Indian number formatting everywhere (1,00,000) + configurable date format | `DONE` | `money.dart`, `date_helpers.dart`. `phase7_access_test` |
+| Dark mode, large-text mode, screen-reader labels, high contrast, 48 dp touch targets | `DONE` | `app_look.dart`, `app_theme.dart`. `phase7_access_test` measures the contrast of all text colours (4.5:1, or 7:1 in high contrast) and checks the names and sizes of what can be tapped on the main pages. **Real device:** TalkBack and VoiceOver |
+| Custom fields on parties/items/invoices, custom categories/tags, hide unused modules | `DONE` | `custom_fields.dart`, `app_parts.dart`. `phase7_parts_test` |
+| Empty states, skeleton loaders, undo snackbars, haptics on mobile | `DONE` | `common_widgets.dart`. `phase7_parts_test`. No skeleton loaders: pages are read from memory at once, so there is nothing to wait for |
+| Printer setup (Bluetooth/USB thermal, A4 system print, label printer) | `DONE` | `receipt_printer.dart`, `ReceiptPrinters.kt`, `BluetoothPrinters` in `AppDelegate.swift`. `phase7_printer_test` checks what is sent to the printer. Printers on the network are used through the print window, because the app has no internet permission on Android. **Real device:** every printer |
+| Staff & payroll module (attendance, salary structures, advances, PF/ESI/PT, payslips, staff ledger) behind module toggle | `DONE` | `payroll.dart` (three files: rules, database, models), `staff_screen.dart`, `attendance_screen.dart`. `phase7_payroll_test`. The rates have dates and can be changed. Not worked out: the smallest PF charge of a whole business, professional tax by state, and income tax on salaries; the person types them |
 
 ---
 
@@ -272,7 +274,7 @@ Tests named here: `phase6_backup_test`, `phase6_import_test`, `phase6_transfer_t
 | 12 | Wrong/changed device clock: ordering uses entry date + internal monotonic sequence | `DONE` | Verified in `test/phase1_foundations_test.dart` (`entry_seq`) |
 | 13 | Effective-dated GST rate change never alters older invoices | `DONE` | `phase3_billing_test` |
 | 14 | Switching GST OFF→ON mid-year; switching FY start month on populated file | `DONE` | `phase3_billing_test`, `phase3_app_test` (the month cannot change once there are bills) |
-| 15 | Large vault benchmark (100k entries + 5k parties unlock & query performance) | `MISSING` | To be benchmarked & logged in Phase 7 |
+| 15 | Large vault benchmark (100k entries + 5k parties unlock & query performance) | `DONE` | `phase7_speed_test`; figures below |
 | 16 | Wrong password, truncated file, renamed random file, newer format version | `DONE` | All 4 error cases verified without crashing in `test/phase1_foundations_test.dart` |
 
 ---
@@ -284,4 +286,16 @@ Tests named here: `phase6_backup_test`, `phase6_import_test`, `phase6_transfer_t
   - `32 MiB, t=2, p=1`: **449 ms**
   - `32 MiB, t=3, p=1` (**chosen default**): **744 ms** (above the OWASP minimum, no native code needed). The time on a phone has not been measured
   - `64 MiB, t=3, p=1`: **1,383 ms**
-- **Large vault benchmark (100k entries + 5k parties):** _Pending Phase 7 verification_
+- **Large vault (100,000 entries, 5,000 parties; 45 MB file).** Measured in the test runner on an x86_64 Linux machine, not on a phone:
+
+  | | Before Phase 7 | Now |
+  | --- | ---: | ---: |
+  | Bringing the main page up to date | 4,671 ms | about 225 ms |
+  | Saving one entry, until the page can be used again | 11,130 ms | 530–650 ms |
+  | Writing the file afterwards, in the background | (part of the above) | 9.6 s; the page never stands still for more than 178 ms |
+  | Opening with the password | 18.8 s | about 11 s |
+  | Search for "4500" | (new) | about 200 ms |
+  | Health check | not measured | 7–8 s |
+
+  Most of the time for opening and writing is AES in Dart, at about 9 MB a second. iPhone, Mac and Android use the AES of the system instead, which compiles in the preview builds but **has not been timed on a phone**. A usual file (the sample business) is under 100 KB.
+- **In a browser (Chromium, sample business):** opening with the password takes about 7.5 s with WebAssembly and 10 s with JavaScript.

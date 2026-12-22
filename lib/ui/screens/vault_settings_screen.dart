@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models/app_look.dart';
@@ -10,6 +9,7 @@ import '../../core/device/due_reminders.dart';
 import '../../core/storage/vault_file_store.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
+import '../l10n/material.dart';
 import '../sheets/app_parts_sheet.dart';
 import '../sheets/custom_fields_sheet.dart';
 import '../sheets/profiles_and_branches_sheets.dart';
@@ -358,7 +358,7 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
       initialDate: ctrl.profile.periodLockedUntil ?? DateTime.now(),
       firstDate: DateTime(2015),
       lastDate: DateTime(2040),
-      helpText: 'Lock books up to date (entries on/before become read-only)',
+      helpText: tr('Lock books up to date (entries on/before become read-only)'),
     );
     if (picked == null || !context.mounted) return;
     await runWithFeedback(
@@ -1035,6 +1035,16 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                     FieldRow(
                       minWidth: 200,
                       children: [
+                        DropdownButtonFormField<String>(
+                          initialValue: ctrl.look.language,
+                          isExpanded: true,
+                          decoration: const InputDecoration(labelText: 'Language'),
+                          items: [
+                            const DropdownMenuItem(value: '', child: Text('Same as this device')),
+                            for (final l in AppLanguage.values) DropdownMenuItem(value: l.code, child: Text(l.label)),
+                          ],
+                          onChanged: (v) => ctrl.setLook(ctrl.look.copyWith(language: v)),
+                        ),
                         DropdownButtonFormField<double>(
                           initialValue: ctrl.look.textScale,
                           isExpanded: true,

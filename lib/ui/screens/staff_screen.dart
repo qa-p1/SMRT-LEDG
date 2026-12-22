@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:uuid/uuid.dart';
 
@@ -9,6 +8,7 @@ import '../../core/models/report_table.dart';
 import '../../core/services/payroll.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
+import '../l10n/material.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/form_fields.dart';
@@ -91,7 +91,7 @@ class StaffScreen extends StatelessWidget {
               children: [
                 for (final s in all)
                   ListTile(
-                    title: Text(s.name),
+                    title: PlainText(s.name),
                     subtitle: Text([
                       if (s.job.isNotEmpty) s.job,
                       '${ctrl.formatMoney(s.plan.total)} a ${s.plan.isDaily ? 'day' : 'month'}',
@@ -110,7 +110,7 @@ class StaffScreen extends StatelessWidget {
               for (final s in gone)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text(s.name),
+                  title: PlainText(s.name),
                   trailing: ctrl.canEdit
                       ? TextButton(
                           onPressed: () => runWithFeedback(context, () => ctrl.archiveStaff(s.id, archived: false), success: '${s.name} is back.'),
@@ -207,7 +207,7 @@ class StaffDetailScreen extends StatelessWidget {
             ],
           ),
         ),
-        if (s.note.isNotEmpty) ...[const SizedBox(height: 10), Text(s.note)],
+        if (s.note.isNotEmpty) ...[const SizedBox(height: 10), PlainText(s.note)],
         const SizedBox(height: 14),
         if (ctrl.canCreate && !s.isArchived)
           Wrap(
@@ -671,7 +671,7 @@ class _PayMonthScreenState extends State<PayMonthScreen> {
                       value: !_notNow.contains(d.staffId) && d.gross.isPositive,
                       onChanged: d.gross.isPositive ? (v) => setState(() => v! ? _notNow.remove(d.staffId) : _notNow.add(d.staffId)) : null,
                     ),
-                    title: Text(d.staffName),
+                    title: PlainText(d.staffName),
                     subtitle: Text(about(d)),
                     trailing: Text(ctrl.formatMoney(d.net), style: SmrtTheme.numeric(size: 14)),
                     onTap: () async {
@@ -698,7 +698,7 @@ class _PayMonthScreenState extends State<PayMonthScreen> {
                 for (final p in made)
                   ListTile(
                     leading: Icon(LucideIcons.check, size: 18, color: c.credit),
-                    title: Text(p.staffName),
+                    title: PlainText(p.staffName),
                     subtitle: Text(about(p)),
                     trailing: Text(ctrl.formatMoney(p.net), style: SmrtTheme.numeric(size: 14)),
                     onTap: () => openPage<void>(context, PayslipScreen(p)),

@@ -1,9 +1,9 @@
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models/vault_entities.dart';
 import '../../core/state/ledger_controller.dart';
+import '../l10n/material.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/save_status_banner.dart';
@@ -84,7 +84,7 @@ class _ProfileGateScreenState extends State<ProfileGateScreen> {
                     const SizedBox(height: 14),
                     Text('Who is using this file?', style: text.headlineSmall),
                     const SizedBox(height: 4),
-                    Text(ctrl.profile.businessName, style: text.bodySmall),
+                    PlainText(ctrl.profile.businessName, style: text.bodySmall),
                     const SizedBox(height: 16),
                     for (final p in ctrl.profiles)
                       Padding(
@@ -103,7 +103,7 @@ class _ProfileGateScreenState extends State<ProfileGateScreen> {
                               size: 20,
                               color: c.brand,
                             ),
-                            title: Text(p.name, style: text.titleMedium),
+                            title: PlainText(p.name, style: text.titleMedium),
                             subtitle: Text(p.role.label, style: text.bodySmall),
                             onTap: () => _choose(ctrl, p),
                           ),

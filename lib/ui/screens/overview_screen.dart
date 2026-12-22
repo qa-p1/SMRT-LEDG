@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/constants/accounting_constants.dart';
@@ -10,6 +9,7 @@ import '../../core/models/report_models.dart';
 import '../../core/models/app_part.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
+import '../l10n/material.dart';
 import '../sheets/entry_detail_sheet.dart';
 import '../sheets/party_form_sheet.dart';
 import '../sheets/quick_entry_sheet.dart';
@@ -262,7 +262,7 @@ class OverviewScreen extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
+              PlainText(
                 ctrl.profile.businessName,
                 style: Theme.of(context).textTheme.headlineMedium,
                 maxLines: 1,
@@ -308,7 +308,7 @@ class OverviewScreen extends StatelessWidget {
                       itemBuilder: (_) => [
                         const PopupMenuItem(value: '', child: Text('All branches')),
                         for (final b in ctrl.branches)
-                          PopupMenuItem(value: b.id, child: Text(b.name)),
+                          PopupMenuItem(value: b.id, child: PlainText(b.name)),
                       ],
                       child: StatusTag(
                         icon: LucideIcons.store,
@@ -744,7 +744,7 @@ class OverviewScreen extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
+                            PlainText(
                               s.party.name,
                               style: Theme.of(context)
                                   .textTheme

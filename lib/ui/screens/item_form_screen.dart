@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/constants/accounting_constants.dart';
@@ -8,6 +7,7 @@ import '../../core/models/item.dart';
 import '../../core/models/money.dart';
 import '../../core/models/stock.dart';
 import '../../core/state/ledger_controller.dart';
+import '../l10n/material.dart';
 import '../theme/app_theme.dart';
 import '../widgets/attachments.dart';
 import '../../core/models/custom_field.dart';
@@ -345,7 +345,7 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                   if (isSize)
                     InputDecorator(
                       decoration: const InputDecoration(labelText: 'Name', enabled: false),
-                      child: Text(widget.existing!.name),
+                      child: PlainText(widget.existing!.name),
                     )
                   else
                     field('name', 'Name *', caps: TextCapitalization.sentences, autofocus: isNew && _value('name').isEmpty),

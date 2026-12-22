@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -12,6 +11,7 @@ import '../../core/services/reminder_service.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
 import '../../core/utils/indian_currency.dart';
+import '../l10n/material.dart';
 import '../theme/app_theme.dart';
 import '../widgets/attachments.dart';
 import '../widgets/common_widgets.dart';
@@ -614,7 +614,7 @@ class RecoveryKeyRevealSheet extends StatelessWidget {
                     borderRadius: BorderRadius.circular(7),
                     border: Border.all(color: c.border),
                   ),
-                  child: Text(
+                  child: PlainText(
                     '${i + 1}. ${words[i]}',
                     style: SmrtTheme.mono(size: 12, color: c.inkPrimary),
                   ),
@@ -739,7 +739,7 @@ class _UnlockVaultSheetState extends State<UnlockVaultSheet> {
                         style: Theme.of(context).textTheme.headlineSmall,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis),
-                    Text(
+                    PlainText(
                       widget.fileName,
                       style: SmrtTheme.mono(size: 11.5, color: c.inkMuted),
                       maxLines: 1,

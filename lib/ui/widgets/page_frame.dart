@@ -1,9 +1,9 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../l10n/material.dart';
 import '../theme/app_theme.dart';
 import 'keys.dart';
 import 'sheet_parts.dart';

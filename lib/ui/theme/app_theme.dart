@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import '../l10n/material.dart';
 
 /// Custom editorial fintech color palette for SMRT Ledger:
 /// Light ("Warm Bahi Khata — Alabaster Paper & Deep Forest Teal")
@@ -393,6 +393,7 @@ class SmrtTheme {
           ),
           textStyle: const TextStyle(
             fontFamily: 'PlusJakartaSans',
+            fontFamilyFallback: _fallbackFonts,
             fontSize: 14,
             fontWeight: FontWeight.w600,
           ),
@@ -408,6 +409,7 @@ class SmrtTheme {
           ),
           textStyle: const TextStyle(
             fontFamily: 'PlusJakartaSans',
+            fontFamilyFallback: _fallbackFonts,
             fontSize: 13.5,
             fontWeight: FontWeight.w600,
           ),
@@ -422,6 +424,7 @@ class SmrtTheme {
           padding: const EdgeInsets.symmetric(horizontal: 10),
           textStyle: const TextStyle(
             fontFamily: 'PlusJakartaSans',
+            fontFamilyFallback: _fallbackFonts,
             fontSize: 13,
             fontWeight: FontWeight.w600,
           ),
@@ -453,6 +456,7 @@ class SmrtTheme {
             : const Color(0xFF141B1A),
         contentTextStyle: const TextStyle(
           fontFamily: 'PlusJakartaSans',
+          fontFamilyFallback: _fallbackFonts,
           color: Colors.white,
           fontSize: 13.5,
         ),

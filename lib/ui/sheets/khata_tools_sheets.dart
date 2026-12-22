@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models/money.dart';
@@ -6,6 +5,7 @@ import '../../core/models/party.dart';
 import '../../core/models/vault_entities.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
+import '../l10n/material.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/party_picker.dart';
@@ -491,7 +491,7 @@ class _MergePartiesSheetState extends State<MergePartiesSheet> {
               prefixIcon: Icon(LucideIcons.users, size: 17),
               suffixIcon: Icon(LucideIcons.chevronDown, size: 16),
             ),
-            child: duplicate == null ? null : Text(duplicate.party.name),
+            child: duplicate == null ? null : PlainText(duplicate.party.name),
           ),
         ),
         if (duplicate != null) ...[

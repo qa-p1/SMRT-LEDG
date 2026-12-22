@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:uuid/uuid.dart';
 
@@ -10,6 +9,7 @@ import '../../core/models/money.dart';
 import '../../core/models/party.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
+import '../l10n/material.dart';
 import '../sheets/bill_line_sheet.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
@@ -492,7 +492,7 @@ class _BillEditorScreenState extends State<BillEditorScreen> {
             items: [
               for (final g in ctrl.allGodowns)
                 if (!g.isArchived || g.id == _godownId)
-                  DropdownMenuItem(value: g.id, child: Text(g.name, overflow: TextOverflow.ellipsis)),
+                  DropdownMenuItem(value: g.id, child: PlainText(g.name, overflow: TextOverflow.ellipsis)),
             ],
             onChanged: (v) => _edit(() => _godownId = v),
           ),
@@ -937,7 +937,7 @@ class _BillEditorScreenState extends State<BillEditorScreen> {
               isExpanded: true,
               decoration: const InputDecoration(labelText: 'Branch'),
               items: [
-                for (final b in ctrl.branches) DropdownMenuItem(value: b.id, child: Text(b.name)),
+                for (final b in ctrl.branches) DropdownMenuItem(value: b.id, child: PlainText(b.name)),
               ],
               onChanged: (v) => _edit(() => _branchId = v),
             ),

@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:uuid/uuid.dart';
 
@@ -7,6 +6,7 @@ import '../../core/models/invoice.dart';
 import '../../core/models/money.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
+import '../l10n/material.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/page_frame.dart';
@@ -158,7 +158,7 @@ class _PaymentSheetState extends State<PaymentSheet> {
       title: _received ? 'Money received' : 'Money paid',
       subtitle: widget.bill == null
           ? null
-          : '${widget.bill!.invoiceNo} · ${fmt(widget.bill!.balanceDue)} still to ${_received ? 'come' : 'pay'}',
+          : '${widget.bill!.invoiceNo} · ${fmt(widget.bill!.balanceDue)} ${_received ? 'still to come' : 'still to pay'}',
       children: [
         if (widget.bill == null) ...[
           SegmentedButton<bool>(

@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import '../l10n/tr.dart';
+
 /// Reading barcodes with the camera, on iPhone, Android and Mac. The reading happens on the device.
 ///
 /// A USB or Bluetooth scanner needs none of this: it types the code into the search field.
@@ -74,7 +76,7 @@ class _ScannerPageState extends State<_ScannerPage> {
             onPressed: () => Navigator.of(context).pop(),
             icon: const Icon(LucideIcons.x, size: 20),
           ),
-          title: const Text('Scan a barcode', style: TextStyle(color: Colors.white, fontSize: 16)),
+          title: Text(tr('Scan a barcode'), style: const TextStyle(color: Colors.white, fontSize: 16)),
           actions: [
             IconButton(
               tooltip: 'Light',
@@ -93,9 +95,9 @@ class _ScannerPageState extends State<_ScannerPage> {
                   child: Padding(
                     padding: const EdgeInsets.all(24),
                     child: Text(
-                      error.errorCode == MobileScannerErrorCode.permissionDenied
+                      tr(error.errorCode == MobileScannerErrorCode.permissionDenied
                           ? 'SMRT Ledger may not use the camera. Allow it in the settings of this device.'
-                          : 'The camera could not be opened.',
+                          : 'The camera could not be opened.'),
                       textAlign: TextAlign.center,
                       style: const TextStyle(color: Colors.white),
                     ),
@@ -108,7 +110,7 @@ class _ScannerPageState extends State<_ScannerPage> {
               child: Padding(
                 padding: const EdgeInsets.all(18),
                 child: Text(
-                  _message,
+                  tr(_message),
                   textAlign: TextAlign.center,
                   style: const TextStyle(color: Colors.white, fontSize: 15),
                 ),

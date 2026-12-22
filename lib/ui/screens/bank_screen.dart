@@ -1,7 +1,6 @@
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/constants/accounting_constants.dart';
@@ -12,6 +11,7 @@ import '../../core/services/bank_statement.dart';
 import '../../core/services/csv.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
+import '../l10n/material.dart';
 import '../sheets/entry_detail_sheet.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';

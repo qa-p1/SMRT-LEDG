@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/constants/accounting_constants.dart';
@@ -9,6 +8,7 @@ import '../../core/device/phone_contacts.dart';
 import '../../core/services/vcf_contact_parser.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/storage/vault_file_store.dart';
+import '../l10n/material.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/sheet_parts.dart';
 
@@ -132,7 +132,7 @@ class _ContactImportSheetState extends State<ContactImportSheet> {
                   contentPadding: EdgeInsets.zero,
                   dense: true,
                   value: _chosen.contains(contact),
-                  title: Text(contact.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  title: PlainText(contact.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                   subtitle: Text(
                     contact.primaryPhone.isEmpty ? 'No phone number' : contact.primaryPhone,
                   ),

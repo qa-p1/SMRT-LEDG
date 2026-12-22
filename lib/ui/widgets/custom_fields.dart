@@ -1,8 +1,8 @@
-import 'package:flutter/material.dart';
 
 import '../../core/models/custom_field.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
+import '../l10n/material.dart';
 import 'page_frame.dart';
 import 'sheet_parts.dart';
 

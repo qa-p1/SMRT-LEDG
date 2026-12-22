@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models/item.dart';
@@ -6,6 +5,7 @@ import '../../core/models/money.dart';
 import '../../core/models/stock.dart';
 import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
+import '../l10n/material.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/item_widgets.dart';
@@ -173,7 +173,7 @@ class _StockPaperScreenState extends State<StockPaperScreen> {
           initialValue: value,
           isExpanded: true,
           decoration: InputDecoration(labelText: label),
-          items: [for (final g in places) DropdownMenuItem(value: g.id, child: Text(g.name, overflow: TextOverflow.ellipsis))],
+          items: [for (final g in places) DropdownMenuItem(value: g.id, child: PlainText(g.name, overflow: TextOverflow.ellipsis))],
           onChanged: onChanged,
         );
 
@@ -250,7 +250,7 @@ class _StockPaperScreenState extends State<StockPaperScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(r.item.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: text.titleSmall),
+                          PlainText(r.item.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: text.titleSmall),
                           Text('${quantityText(here[r.item.id] ?? QtyMilli.zero, r.item.unit)} there now', style: text.bodySmall),
                         ],
                       ),

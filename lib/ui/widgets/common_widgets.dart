@@ -2,12 +2,12 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models/money.dart';
 import '../../core/models/report_models.dart';
+import '../l10n/material.dart';
 import '../theme/app_theme.dart';
 
 /// Clean hairline-bordered surface container without clutter or over-nesting.

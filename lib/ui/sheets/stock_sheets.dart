@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models/item.dart';
@@ -6,6 +5,7 @@ import '../../core/models/report_table.dart';
 import '../../core/models/stock.dart';
 import '../../core/services/item_import.dart';
 import '../../core/state/ledger_controller.dart';
+import '../l10n/material.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/sheet_parts.dart';
@@ -55,7 +55,7 @@ class GodownsSheet extends StatelessWidget {
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: Icon(LucideIcons.warehouse, size: 19, color: g.isArchived ? c.inkMuted : c.brand),
-            title: Text(g.name),
+            title: PlainText(g.name),
             subtitle: Text([
               if (g.isDefault) 'The usual place',
               if (g.isArchived) 'Archived',
