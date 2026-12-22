@@ -454,7 +454,7 @@ class _CreateVaultSheetState extends State<CreateVaultSheet> {
             ),
             const SizedBox(height: 10),
 
-            Text('MASTER VAULT PASSWORD',
+            Text('PASSWORD OF THE FILE',
                 style: Theme.of(context).textTheme.labelSmall),
             const SizedBox(height: 6),
             TextFormField(
@@ -528,7 +528,7 @@ class _CreateVaultSheetState extends State<CreateVaultSheet> {
                 contentPadding: EdgeInsets.zero,
                 dense: true,
                 title: Text(
-                  'I understand: if I lose both my password and 24-word recovery key, the data is gone permanently. There is no cloud reset.',
+                  'I understand: if I lose both the password and the 24-word recovery key, the data is gone for good. Nobody can reset it.',
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -898,7 +898,7 @@ class _ChangePasswordSheetState extends State<ChangePasswordSheet> {
                 style: Theme.of(context).textTheme.headlineSmall),
             const SizedBox(height: 4),
             Text(
-              'The old password stops working. Your entries and recovery key stay the same.',
+              'The old password stops working for this file. Copies and backups made before keep the password they had. Your entries and recovery key stay the same.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 16),

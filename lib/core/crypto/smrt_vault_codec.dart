@@ -872,23 +872,31 @@ class SmrtVaultCodec {
     required Uint8List fileBytes,
     required VaultSessionKey current,
   }) async {
-    final header = inspectHeader(fileBytes);
     final dek = current.extractRawDekCopy();
     try {
-      return await _openPayload(
-        fileBytes,
-        header,
-        VaultSessionKey(
-          dekBytes: dek,
-          fileId: header.fileId ?? current.fileId,
-          kdfParams: header.argon2Params ?? current.kdfParams,
-          keySlots: header.isLegacyV1 ? const [] : _readSlots(fileBytes, header),
-        ),
-        false,
-      );
+      return await decryptWithKey(fileBytes, dek);
     } finally {
       dek.fillRange(0, dek.length, 0);
     }
+  }
+
+  /// Opens a file with the key its contents are encrypted with, which a password only guards.
+  static Future<DecryptedVaultPayload> decryptWithKey(Uint8List fileBytes, Uint8List dek) {
+    final header = inspectHeader(fileBytes);
+    if (header.isLegacyV1 || header.fileId == null || header.argon2Params == null) {
+      throw const VaultCryptoException('This file is from an older version. Open it with its password.');
+    }
+    return _openPayload(
+      fileBytes,
+      header,
+      VaultSessionKey(
+        dekBytes: dek,
+        fileId: header.fileId!,
+        kdfParams: header.argon2Params!,
+        keySlots: _readSlots(fileBytes, header),
+      ),
+      false,
+    );
   }
 
   static Future<DecryptedVaultPayload> _openPayload(

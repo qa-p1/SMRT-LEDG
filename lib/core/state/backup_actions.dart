@@ -52,6 +52,19 @@ extension BackupActions on LedgerController {
     await _keepBackup(key, (await _encryptCurrent()).$1, why);
   }
 
+  /// Looks for things in the file that cannot be right.
+  List<HealthFinding> checkHealth() => _reader(_wholeFile)?.checkHealth() ?? const [];
+
+  /// Repairs what was found, after putting the file aside as it is.
+  Future<void> repairHealth(Set<HealthKind> kinds) async {
+    _ledgerDb!.authorize(_wholeFile);
+    if (_isReadOnlySession) throw const FinancialIntegrityException('This file is open in read-only mode.');
+    await _backUpFirst('fix');
+    await _commitMutation((_) => _wholeFile, (db) => db.repairHealth(kinds));
+  }
+
+  static const _wholeFile = Access(owner: true);
+
   /// Puts a backup into the list of files as a file of its own. The file it was made from is not touched.
   Future<VaultFileRef> restoreBackup(BackupFile b) async {
     if (isUnlocked) _ledgerDb!.authorize(const Access(owner: true));

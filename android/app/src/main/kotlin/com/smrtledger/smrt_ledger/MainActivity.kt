@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.media.MediaDataSource
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -43,6 +44,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // The list of open apps must not show a picture of the books.
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
         if (savedInstanceState == null) noteOpenedFile(intent)
     }
 
@@ -94,6 +97,13 @@ class MainActivity : FlutterActivity() {
                 "readText" -> {
                     val bytes = call.argument<ByteArray>("bytes")!!
                     reply(result) { readText(bytes) }
+                }
+                "deviceLock" -> result.success(DeviceKey.kind(this))
+                "saveKey" -> DeviceKey.save(this, call.argument<String>("id")!!, call.argument<ByteArray>("key")!!, result)
+                "readKey" -> DeviceKey.read(this, call.argument<String>("id")!!, call.argument<String>("reason")!!, result)
+                "deleteKey" -> {
+                    DeviceKey.delete(this, call.argument<String>("id")!!)
+                    result.success(null)
                 }
                 "playAudio" -> play(call.argument<ByteArray>("bytes")!!, result)
                 "stopAudio" -> {

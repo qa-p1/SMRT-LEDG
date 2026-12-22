@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:smrt_ledger/core/constants/accounting_constants.dart';
 import 'package:smrt_ledger/core/crypto/smrt_vault_codec.dart';
+import 'package:smrt_ledger/core/database/ledger_database.dart';
 import 'package:smrt_ledger/core/models/invoice.dart';
 import 'package:smrt_ledger/core/models/money.dart';
 import 'package:smrt_ledger/core/models/vault_entities.dart';
@@ -34,7 +35,14 @@ Future<LedgerController> openTestApp({
   bool gstEnabled = false,
 }) async {
   final ctrl = LedgerController();
-  addTearDown(() => ctrl.lockVault(silent: true));
+  addTearDown(() {
+    // Whatever a test did, the app must not have made anything the health check would repair.
+    final db = ctrl.databaseForTest;
+    if (db != null) {
+      expect([for (final f in db.checkHealth()) if (f.canRepair) '${f.title}: ${f.entries.map((e) => e.name)}'], isEmpty);
+    }
+    return ctrl.lockVault(silent: true);
+  });
   await ctrl.createNewVault(
     businessName: 'Rao Traders',
     password: kTestPassword,

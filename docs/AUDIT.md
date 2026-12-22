@@ -1,6 +1,6 @@
 # SMRT Ledger — Codebase Audit (Build Spec v0.2 Progress)
 
-**Audit Updated:** 2026-12-21, after Phase 4  
+**Audit Updated:** 2026-12-22, after Phase 6  
 **Baseline Commit:** `f04de5b` (`v0.1.0+1`)  
 **Legend:** `DONE` = the code does it and a test proves it | `PARTIAL` = backend/partial UI implemented | `MISSING` = not yet implemented | `DEFERRED` = intentionally deferred with reason
 
@@ -10,15 +10,15 @@
 
 | Section | Total Items | DONE | PARTIAL | MISSING or DEFERRED |
 | --- | ---: | ---: | ---: | ---: |
-| **§3 Phase 1 — Foundations** | 9 | 6 | 3 | 0 |
+| **§3 Phase 1 — Foundations** | 9 | 7 | 2 | 0 |
 | **§4 Phase 2 — Core Khata, Parties, Collections** | 37 | 37 | 0 | 0 |
 | **§4 Phase 3 — Billing, Payments & GST** | 26 | 24 | 2 | 0 |
 | **§4 Phase 4 — Items & Inventory + POS** | 15 | 15 | 0 | 0 |
 | **§4 Phase 5 — Accounting, Banking, Expenses, Reports** | 25 | 24 | 0 | 1 (deferred: several currencies, optional) |
-| **§4 Phase 6 — Data Safety, Import/Export, Security** | 10 | 1 | 4 | 5 |
+| **§4 Phase 6 — Data Safety, Import/Export, Security** | 10 | 10 | 0 | 0 |
 | **§4 Phase 7 — Platform Polish, UX, Localization** | 12 | 1 | 4 | 7 |
-| **§5 Edge-Case Test Matrix** | 16 | 14 | 0 | 2 |
-| **TOTAL** | **150** | **122** | **13** | **15** |
+| **§5 Edge-Case Test Matrix** | 16 | 15 | 0 | 1 |
+| **TOTAL** | **150** | **133** | **8** | **9** |
 
 ---
 
@@ -32,7 +32,7 @@
 | 3.4 | "Carry one file" real write-back (Desktop in-place, Android SAF persistable URI, iOS security-scoped bookmark, Web File System Access API, unsaved banner, conflict detection, `.smrtlock` lock marker, saved status chip) | `PARTIAL` | Desktop, app storage, conflict check by content, unsaved-change recovery, save status: done and tested in `step1c_file_safety_test`, `save_banner_test`, `open_from_files_test`, also run on Windows in CI. iPhone and Android file access is tested up to the native call; **the native part needs a real device**. **Web:** download/upload with a banner; writing back through the browser File System Access API is not built (Phase 7). **Lock marker on phones: `DEFERRED`**, because iOS and Android give access to the one chosen file only, so no marker can be put beside it. The check before every save covers that case |
 | 3.5 | Remove hardcoded defaults (no default state `27` or FY `2026-27`, wizard asks state/FY/GST, gap-free FY-resetting ≤16-char series, cancelled invoice number retention) | `DONE` | Prefixes and the yearly restart are in "Bills and GST". `phase1_foundations_test`, `phase3_app_test`, `phase3_flows_test` |
 | 3.6 | Financial years & period lock (multiple FYs, year-end close carry-forward, lock period up to date X, owner-profile unlock with audit reason) | `DONE` | `ledger_database.dart`, `vault_settings_screen.dart`. A lock only moves forward; only an owner can unlock, with a reason. Tests: `phase1_foundations_test`, `step1b_history_permissions_test` |
-| 3.7 | Real double-entry underneath (editable Indian Chart of Accounts, balanced `journal_lines` with ΣDr = ΣCr enforcement, derived balances/TB/P&L/BS, Simple vs Accountant mode toggle) | `PARTIAL` | Balanced journal and derived reports done and tested. Accounts can be added. **Missing:** editing, archiving and sub-grouping accounts (Phase 5) |
+| 3.7 | Real double-entry underneath (editable Indian Chart of Accounts, balanced `journal_lines` with ΣDr = ΣCr enforcement, derived balances/TB/P&L/BS, Simple vs Accountant mode toggle) | `DONE` | Balanced journal and derived reports. Accounts can be added, edited, grouped and archived ("Chart of accounts"). `phase1_foundations_test`, `phase5_books_test`, `phase5_flows_test` |
 | 3.8 | CI builds all 6 platforms (iOS unsigned IPA, Android APK + AAB, macOS zip, Windows zip, Linux tar.gz, Web) gated by `flutter analyze` + `flutter test` | `PARTIAL` | `release.yml` has all jobs, but no complete run of it exists yet. `ci.yml` runs analyze and tests on Linux and Windows on every push; `preview-builds.yml` makes an unsigned IPA and an APK without a release |
 | 3.9 | Phase 1 required test suite (Money/GST odd split, v1→v2 migration, password re-wrap + recovery key, archive/soft-delete/versioning, 1,000-voucher TB property test, conflict detection, FY numbering) | `DONE` | `phase1_foundations_test`, `step1a`, `step1b`, `step1c`, `step1d`, `older_files_test` |
 
@@ -218,18 +218,20 @@ Tests: `phase5_books_test.dart` (engine), `phase5_reports_test.dart` (reports), 
 
 ## §4 Phase 6 — Data Safety, Import/Export & Security Extras
 
-| Spec Item | Status | File(s) |
+Tests named here: `phase6_backup_test`, `phase6_import_test`, `phase6_transfer_test`, `phase6_health_test`, `layout_test`, `older_files_test`. After every test that opens a file, the health check runs on what the test left (`app_harness.dart`).
+
+| Spec Item | Status | Where, and what proves it |
 | --- | --- | --- |
-| Automatic encrypted snapshots (every N saves + daily, retention N), 1-tap Backup to folder, safe restore as separate file | `MISSING` | — |
-| Export full data in open encrypted ZIP (CSV + JSON, user password) | `MISSING` | — |
-| Import wizard (Tally XML, Vyapar, Khatabook, OkCredit, myBillBook, generic CSV/Excel) w/ mapping, preview, validation & batch undo | `MISSING` | — |
-| Export to Tally XML | `MISSING` | — |
-| App lock (device biometrics/PIN via Keychain/Keystore, opt-in off by default) + auto-lock timer | `PARTIAL` | `lib/main.dart` (auto-lock timer exists; no biometric/Keychain key store) |
+| Automatic encrypted snapshots (every N saves + daily, retention N), 1-tap Backup to folder, safe restore as separate file | `DONE` | `backup_actions.dart`, `backup_store*.dart`, `backups_screen.dart`. Not in the browser: its storage is too small for copies of the file. `phase6_backup_test` |
+| Export full data in open encrypted ZIP (CSV + JSON, user password) | `DONE` | `open_export.dart`, `exports.dart`. AES ZIP. `phase6_transfer_test` opens it again and finds nothing readable without the password. **Real device:** opening it in the ZIP program of the phone (older Windows cannot open AES ZIPs without a program such as 7-Zip; the app says so) |
+| Import wizard (Tally XML, Vyapar, Khatabook, OkCredit, myBillBook, generic CSV/Excel) w/ mapping, preview, validation & batch undo | `DONE` | `tally_xml.dart`, `table_import.dart`, `imports.dart`, `import_screen.dart`. `phase6_import_test`, `phase6_transfer_test`. **Not tried with a real export:** Tally documents its XML; the other apps publish no column names, so their words come from public descriptions and can be set by hand in the wizard |
+| Export to Tally XML | `DONE` | `TallyWriter`, `exports.dart`. `phase6_transfer_test`: exported and read back, every balance is the same. **Not tried in Tally itself.** Bills go as accounting vouchers without their goods |
+| App lock (device biometrics/PIN via Keychain/Keystore, opt-in off by default) + auto-lock timer | `DONE` | `device_opening.dart`, `device_key.dart`, `DeviceKey` in `AppDelegate.swift`, `DeviceKey.kt`. Also locks when nobody touches it. `phase6_health_test` with a stand-in for the phone. **Real device:** Face ID, fingerprint, and the blank picture in the list of open apps (Android 13 or newer). Not on computers |
 | Privacy mode (blur/hide amounts until tapped) | `DONE` | Eye button in the app bar masks every amount |
-| Change password, view/regenerate recovery key, file info (format version, KDF params, revision, last saved by) | `PARTIAL` | `lib/ui/screens/vault_settings_screen.dart`, `lib/ui/sheets/vault_security_sheets.dart` |
-| Data health check (unbalanced vouchers, orphans, negative stock, numbering gaps + fix-up wizard) | `MISSING` | — |
-| Mandatory password-loss acknowledgment checkbox on vault creation | `PARTIAL` | `lib/ui/sheets/vault_security_sheets.dart` (info text only; no mandatory checkbox) |
-| Zero-knowledge security guarantee verified end-to-end | `PARTIAL` | `lib/core/crypto/smrt_vault_codec.dart` |
+| Change password, view/regenerate recovery key, file info (format version, KDF params, revision, last saved by) | `DONE` | `vault_settings_screen.dart` ("Technical details"), `vault_security_sheets.dart`. The recovery key cannot be viewed later, because the file does not hold it; a new one can be made. `phase1_foundations_test`, `step1c_file_safety_test` |
+| Data health check (unbalanced vouchers, orphans, negative stock, numbering gaps + fix-up wizard) | `DONE` | `health.dart`, `health_screen.dart`. Repairs what has one right answer, after a backup. `phase6_health_test` |
+| Mandatory password-loss acknowledgment checkbox on vault creation | `DONE` | `CreateVaultSheet`: no file is made without it |
+| Zero-knowledge security guarantee verified end-to-end | `DONE` | `phase6_backup_test` reads every file the app writes and finds no name, number, note or password in them. The app has no internet permission on Android. **Known:** the list of recent files shows the business name, so that name is in the app's own settings on the device |
 
 ---
 
@@ -264,7 +266,7 @@ Tests: `phase5_books_test.dart` (engine), `phase5_reports_test.dart` (reports), 
 | 6 | Duplicate phone numbers, number change, merging parties keeps history | `DONE` | `phase2_khata_parties_test`, `phase2_flows_test` |
 | 7 | Deleting item with stock movements refused (archive instead) | `DONE` | `phase4_stock_test` |
 | 8 | Concurrent open triggers conflict detection & `.smrtlock` lock flow | `DONE` | `step1c_file_safety_test` (conflict, missing file, cannot check, reload/copy/overwrite). Lock marker on desktop; deferred on phones, see 3.4 |
-| 9 | Restoring old backup opens as separate file without overwriting newer data | `MISSING` | Phase 6 |
+| 9 | Restoring old backup opens as separate file without overwriting newer data | `DONE` | `phase6_backup_test` |
 | 10 | Crash mid-save preserves previous file intact (atomic write test) | `DONE` | `step1c_file_safety_test`, on Linux and Windows; includes a phone write cut off half way |
 | 11 | Double-tapping Save creates one entry, not two (idempotent commit) | `DONE` | Verified in `test/phase1_foundations_test.dart` (`idempotency_key` UNIQUE) |
 | 12 | Wrong/changed device clock: ordering uses entry date + internal monotonic sequence | `DONE` | Verified in `test/phase1_foundations_test.dart` (`entry_seq`) |

@@ -218,7 +218,7 @@ class _ZipPasswordDialogState extends State<_ZipPasswordDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Whoever has this password can read everything in it. It can differ from the password of your file.'),
+            const Text('Whoever has this password can read everything in it. It can differ from the password of your file. If Windows cannot open the ZIP by itself, use a program such as 7-Zip.'),
             const SizedBox(height: 14),
             TextField(
               controller: _one,

@@ -87,6 +87,28 @@ void main() {
     expect((await SmrtVaultCodec.decrypt(fileBytes: bytes, passwordOrRecoveryKey: kTestPassword)).metadata.businessName, 'Rao Traders');
   });
 
+  test('nothing the app writes to the disk can be read without the password', () async {
+    final ctrl = await openTestApp(openingCash: const Money.rupees(123456));
+    await ctrl.setBackupRules(const BackupRules(everySaves: 1, keep: 5));
+    final p = await ctrl.saveParty(name: 'Meenakshi', phone: '9820098200');
+    await ctrl.addLedgerEntry(voucherType: VoucherType.youGot, partyId: p, amount: const Money.rupees(777), category: 'General', narration: 'secret advance');
+    await ctrl.backUpNow();
+    void look() {
+      final files = dir.listSync(recursive: true).whereType<File>().toList();
+      expect(files.length, greaterThan(2));
+      for (final f in files) {
+        final raw = String.fromCharCodes(f.readAsBytesSync());
+        for (final word in ['Meenakshi', '9820098200', 'secret advance', 'Rao Traders', 'SQLite format', kTestPassword]) {
+          expect(raw.contains(word), isFalse, reason: '${f.path} shows "$word"');
+        }
+      }
+    }
+
+    look();
+    await ctrl.lockVault();
+    look();
+  });
+
   test('a backup opens as a file of its own and replaces nothing', () async {
     final ctrl = await openTestApp(openingCash: const Money.rupees(5000));
     final original = ctrl.activeVaultRef!;

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'core/device/due_reminders.dart';
 import 'core/state/ledger_controller.dart';
@@ -31,6 +32,10 @@ class SmrtLedgerApp extends StatefulWidget {
 class _SmrtLedgerAppState extends State<SmrtLedgerApp>
     with WidgetsBindingObserver {
   DateTime? _pausedAt;
+
+  /// Locks a file that is open and not used. Every touch and key starts it again.
+  Timer? _idle;
+  int _idleMinutes = 0;
   final _navigator = GlobalKey<NavigatorState>();
   late bool _wasOpen = _isOpen;
 
@@ -42,6 +47,9 @@ class _SmrtLedgerAppState extends State<SmrtLedgerApp>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.controller.addListener(_closeSheetsOnLock);
+    widget.controller.addListener(_watchIdle);
+    HardwareKeyboard.instance.addHandler(_onKey);
+    _used();
     VaultFileStore.onFileOpened(_openTappedFile);
     WidgetsBinding.instance.addPostFrameCallback((_) => _openTappedFile());
   }
@@ -80,6 +88,27 @@ class _SmrtLedgerAppState extends State<SmrtLedgerApp>
     });
   }
 
+  bool _onKey(KeyEvent _) {
+    _used();
+    return false;
+  }
+
+  void _used() {
+    _idle?.cancel();
+    _idleMinutes = widget.controller.autoLockMinutes;
+    _idle = _idleMinutes == 0 || !widget.controller.isUnlocked
+        ? null
+        : Timer(Duration(minutes: _idleMinutes), () => unawaited(widget.controller.lockVault()));
+  }
+
+  void _watchIdle() {
+    final isOn = _idle?.isActive ?? false;
+    if (isOn != (widget.controller.isUnlocked && widget.controller.autoLockMinutes > 0) ||
+        _idleMinutes != widget.controller.autoLockMinutes) {
+      _used();
+    }
+  }
+
   /// Sheets and dialogs sit above the home screen, so locking has to close them too.
   void _closeSheetsOnLock() {
     final open = _isOpen;
@@ -98,6 +127,9 @@ class _SmrtLedgerAppState extends State<SmrtLedgerApp>
   @override
   void dispose() {
     widget.controller.removeListener(_closeSheetsOnLock);
+    widget.controller.removeListener(_watchIdle);
+    HardwareKeyboard.instance.removeHandler(_onKey);
+    _idle?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -159,6 +191,13 @@ class _SmrtLedgerAppState extends State<SmrtLedgerApp>
             theme: SmrtTheme.build(Brightness.light),
             darkTheme: SmrtTheme.build(Brightness.dark),
             themeMode: widget.controller.themeMode,
+            builder: (context, child) => Listener(
+              behavior: HitTestBehavior.translucent,
+              onPointerDown: (_) => _used(),
+              onPointerSignal: (_) => _used(),
+              onPointerHover: (_) => _used(),
+              child: child,
+            ),
             home: AnimatedSwitcher(
               duration: const Duration(milliseconds: 240),
               child: !widget.controller.isUnlocked

@@ -1,6 +1,8 @@
 import AVFoundation
 import ContactsUI
 import Flutter
+import LocalAuthentication
+import Security
 import UIKit
 import UniformTypeIdentifiers
 import Vision
@@ -57,6 +59,21 @@ final class PhoneTools: NSObject, CNContactPickerDelegate, AVAudioPlayerDelegate
           return result(FlutterError(code: "ARG", message: "Missing argument", details: nil))
         }
         PhotoText.read(bytes.data, result)
+      case "deviceLock":
+        result(DeviceKey.kind())
+      case "saveKey", "readKey", "deleteKey":
+        let args = call.arguments as? [String: Any]
+        guard let id = args?["id"] as? String else {
+          return result(FlutterError(code: "ARG", message: "Missing argument", details: nil))
+        }
+        if call.method == "saveKey", let key = args?["key"] as? FlutterStandardTypedData {
+          DeviceKey.save(id, key.data, result)
+        } else if call.method == "readKey" {
+          DeviceKey.read(id, args?["reason"] as? String ?? "", result)
+        } else {
+          DeviceKey.delete(id)
+          result(nil)
+        }
       case "stopAudio":
         self.player?.stop()
         self.player = nil
@@ -124,6 +141,72 @@ final class PhoneTools: NSObject, CNContactPickerDelegate, AVAudioPlayerDelegate
   func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
     self.player = nil
     channel?.invokeMethod("audioFinished", arguments: nil)
+  }
+}
+
+/// Keeps the key of a file in the keychain of this device. It can only be read after Face ID, Touch
+/// ID or the passcode of the device, never leaves the device, and is gone when the passcode is removed.
+enum DeviceKey {
+  private static func query(_ id: String) -> [String: Any] {
+    [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: "com.smrtledger.open",
+      kSecAttrAccount as String: id,
+    ]
+  }
+
+  static func kind() -> String? {
+    let context = LAContext()
+    guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return nil }
+    _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+    switch context.biometryType {
+    case .faceID: return "Face ID"
+    case .touchID: return "Touch ID"
+    default: return "the passcode of this device"
+    }
+  }
+
+  static func save(_ id: String, _ key: Data, _ result: @escaping FlutterResult) {
+    delete(id)
+    guard let access = SecAccessControlCreateWithFlags(
+      nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .userPresence, nil)
+    else {
+      return result(FlutterError(code: "KEY", message: "This device cannot keep the key.", details: nil))
+    }
+    var item = query(id)
+    item[kSecAttrAccessControl as String] = access
+    item[kSecValueData as String] = key
+    let status = SecItemAdd(item as CFDictionary, nil)
+    status == errSecSuccess
+      ? result(true)
+      : result(FlutterError(code: "KEY", message: "This device cannot keep the key (\(status)).", details: nil))
+  }
+
+  static func read(_ id: String, _ reason: String, _ result: @escaping FlutterResult) {
+    // Waits for the person, so it may not hold up the screen.
+    DispatchQueue.global(qos: .userInitiated).async {
+      let context = LAContext()
+      context.localizedReason = reason
+      var item = query(id)
+      item[kSecReturnData as String] = true
+      item[kSecUseAuthenticationContext as String] = context
+      var found: CFTypeRef?
+      let status = SecItemCopyMatching(item as CFDictionary, &found)
+      DispatchQueue.main.async {
+        switch status {
+        case errSecSuccess:
+          result((found as? Data).map { FlutterStandardTypedData(bytes: $0) })
+        case errSecUserCanceled, errSecAuthFailed:
+          result(nil)
+        default:
+          result(FlutterError(code: "GONE", message: "The key is not on this device any more.", details: nil))
+        }
+      }
+    }
+  }
+
+  static func delete(_ id: String) {
+    SecItemDelete(query(id) as CFDictionary)
   }
 }
 

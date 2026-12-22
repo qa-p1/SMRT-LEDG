@@ -26,6 +26,7 @@ import 'package:smrt_ledger/ui/screens/approvals_screen.dart';
 import 'package:smrt_ledger/ui/screens/assets_screen.dart';
 import 'package:smrt_ledger/ui/screens/backups_screen.dart';
 import 'package:smrt_ledger/ui/screens/bank_screen.dart';
+import 'package:smrt_ledger/ui/screens/health_screen.dart';
 import 'package:smrt_ledger/ui/screens/import_screen.dart';
 import 'package:smrt_ledger/ui/screens/transfer_screen.dart';
 import 'package:smrt_ledger/ui/screens/journal_screen.dart';
@@ -404,6 +405,7 @@ void main() {
         'Price list': PriceListEditor(existing: ctrl.priceLists.first),
         'Import': const ItemImportScreen(),
         'Backups': const BackupsScreen(),
+        'Health check': const HealthScreen(),
         'Import and export': const TransferScreen(),
         'Import a list': ImportScreen(ImportInput.read(ChosenFile(
           'Khatabook customers and a very long file name of the kind phones make (12).csv',

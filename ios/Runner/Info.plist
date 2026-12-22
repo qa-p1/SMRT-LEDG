@@ -41,6 +41,8 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>To photograph bills, items, parties and your logo, and to read barcodes. Photos are kept only inside your encrypted file.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>To open your file again without typing its password, if you turn that on.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>To record voice notes for your entries. They are kept only inside your encrypted file.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

@@ -2,7 +2,7 @@
 
 **Branch:** `goat/gifted-franklin-c7bvh3` (from `main` at `c7fdb4c`). Spec: `docs/SPEC.md`. Status per item: `docs/AUDIT.md`.
 
-**State:** step 1 (16 bug fixes), Phase 2 (khata, parties, collections), Phase 3 (bills, payments, GST), Phase 4 (items, stock, counter) and Phase 5 (accounts, banking, expenses, reports) are done. Phase 6 (data safety, import and export) is next.
+**State:** step 1 (16 bug fixes), Phase 2 (khata, parties, collections), Phase 3 (bills, payments, GST), Phase 4 (items, stock, counter), Phase 5 (accounts, banking, expenses, reports) and Phase 6 (backups, import and export, opening with the phone's lock, health check) are done. Phase 7 is next.
 
 ---
 
@@ -27,6 +27,11 @@
 | Reports, forecast, alerts | `lib/core/database/reports.dart`; a report is a `ReportSpec` (`report_spec.dart`), also the ready-made ones |
 | Reading a photographed bill | `lib/core/device/bill_reader.dart` (the device), `lib/core/services/bill_text.dart` (what the text means) |
 | Any report as a table, PDF, Excel or CSV | `ReportTable` in `report_table.dart`, `report_export.dart`, `lib/ui/widgets/report_view.dart` |
+| Backups, and opening one | `lib/core/state/backup_actions.dart`, `lib/core/storage/backup_store*.dart` |
+| Importing | `tally_xml.dart` and `table_import.dart` read a file into an `ImportData` (`import_data.dart`); `lib/core/database/imports.dart` saves and undoes it |
+| Taking everything out | `lib/core/database/exports.dart`, `lib/core/services/open_export.dart`, `TallyWriter` in `tally_xml.dart` |
+| Opening with the phone's lock | `lib/core/state/device_opening.dart`, `lib/core/device/device_key.dart`, `DeviceKey` in `AppDelegate.swift`, `DeviceKey.kt` |
+| Health check | `lib/core/database/health.dart` |
 | Tables and upgrades of older files | `lib/core/database/schema.dart` |
 | Reading and writing the file on each platform | `lib/core/storage/vault_file_store*.dart`, `AppDelegate.swift`, `MainActivity.kt` |
 | Open file, saving, locking | `lib/core/state/ledger_controller.dart` |
@@ -42,7 +47,7 @@ Write it in the database layer inside `runInTransaction` (it can be nested), rec
 - `test/layout_test.dart` opens every screen and sheet at four sizes and fails on any overflow. Add new sheets to it. To look at them: `SMRT_SHOTS=/some/folder flutter test test/layout_test.dart --update-goldens`.
 - `test/bill_pdf_test.dart` makes a bill on every paper. To look at them: `SMRT_PDFS=/some/folder flutter test test/bill_pdf_test.dart`.
 - Never leave an endless animation on a screen the tests open: `pumpAndSettle` waits for it.
-- `test/phase2_flows_test.dart`, `phase3_flows_test.dart`, `phase4_flows_test.dart` and `phase5_flows_test.dart` tap through the real app. A save finishes in real time, not in the test's pretend time, so after a tap that saves use its `tapAndWait`; otherwise the test hangs.
+- `test/phase2_flows_test.dart`, `phase3_flows_test.dart`, `phase4_flows_test.dart`, `phase5_flows_test.dart` and the `phase6_*` tests tap through the real app. A save finishes in real time, not in the test's pretend time, so after a tap that saves use its `tapAndWait`; otherwise the test hangs.
 
 ---
 
@@ -153,6 +158,18 @@ Write it in the database layer inside `runInTransaction` (it can be nested), rec
 - Merging archives the duplicate; it is never deleted.
 - Journal, interest and bad debt are not kinds in the quick entry form. Credit and debit notes are documents of their own, made from a bill or from Bills.
 
+**Backups and other programs**
+- Backups are kept by the number inside the file, so a file and a copy opened from its backup share them. They have the password the file had then. None in the browser, where there is no room.
+- A failed backup never stops a save; it is shown on the Backups page.
+- An import never changes what is in the file already. A party, account or item with the same name is used as it is, and its opening balance is not touched.
+- A list of "gave" and "got" changes only what parties owe, unless the person chooses otherwise: the other side is Opening Balance Equity. The other app knew nothing about cash, so cash and profit would come out wrong.
+- Bills from Tally become entries, not bills: their GST was filed from Tally. Orders, delivery notes and stock journals are left out, and the wizard says so.
+- Undoing moves the entries to the Recycle Bin and archives what else the import brought. The next import of the same file uses the archived records again.
+- Imported entries carry `import_batch` (schema 8), and an `idempotency_key` made from their contents, so overlapping exports do not double.
+- The app cannot send a file to Tally directly and does not try: import the two XML files there.
+- The key kept for Face ID or a fingerprint is the one that encrypts the contents, not the password. A changed password turns this off.
+- The health check repairs only what has one right answer. An unbalanced entry gets a line in Suspense, never a guess.
+
 **Phone features**
 - A photo is made smaller (longest side 1600) and kept only in the encrypted file. The picker's temporary copy is deleted at once. PDFs may be up to 5 MB, because every save encrypts the whole file.
 - Voice notes work on iPhone, Android and Mac, up to 2 minutes, recorded and played in memory. The recorder on the other systems needs a file on disk.
@@ -168,7 +185,6 @@ Write it in the database layer inside `runInTransaction` (it can be nested), rec
 ## 3. What is left
 
 ### Remaining Phases (in order per Build Spec §2)
-- **Phase 6 — Data Safety, Import/Export & Security Extras** (automatic rolling encrypted snapshots + restore as separate file §5 #9, open encrypted ZIP export of CSV+JSON, Import wizard for Tally XML/Vyapar/Khatabook/OkCredit/myBillBook/CSV with batch undo, Tally XML export, opt-in biometric/PIN unlock helper, Data Health Check & fix-up wizard).
 - **Phase 7 — Platform Polish, UX, Localization, Benchmark & v0.2.0 Release** (desktop keyboard shortcuts & Ctrl/Cmd+K command palette, global search including amounts, English + Hindi ARB/intl architecture, large-text/high-contrast/a11y, custom fields & module toggles, printer setup, optional Staff & Payroll module, **100k entries + 5k parties benchmark §5 #15** recorded in `docs/AUDIT.md`, bump `pubspec.yaml` to `0.2.0+2`, regenerate `README.md` from final audit).
 
 ---

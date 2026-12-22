@@ -104,5 +104,17 @@ All notable changes to **SMRT Ledger** are documented in this file.
 - The number of today's collections and expenses follows the money, not the kind of entry.
 - Statements with two columns fit on a phone.
 
+### Phase 6 — Backups, moving in and out, and opening the file
+- **Backups by themselves:** before the first change of a day and every 20 changes, encrypted like the file. You choose how many are kept. A backup always opens as a separate file, so it never replaces anything.
+- **A copy elsewhere:** "Back up to…" saves a dated copy to a folder or drive. After two weeks without one, the first page reminds you.
+- **Move in** from Tally (XML), and from Khatabook, OkCredit, Vyapar, myBillBook or any Excel or CSV list. You see the totals and what is wrong with the file before anything is saved, and a whole import can be undone. The same lines are never taken twice.
+- **Move out:** everything as tables, JSON and pictures in a ZIP with its own password, or as masters and vouchers for Tally.
+- **Open with Face ID or a fingerprint** on phones, if you turn it on for a file. The password is asked for every two weeks.
+- The file locks when nobody uses it, not only when you leave the app. The phone's list of open apps shows no picture of your books.
+- **Health check:** looks for entries that do not balance, wrong totals, stock below zero, missing bill numbers and more, and repairs what it can after a backup.
+
+**Fixed**
+- Saving an entry no longer gets slower as the file grows.
+
 ## [0.1.0] - 2026-12-21
 - Initial cross-platform Flutter release with encrypted `.smrtledg` v1 container (PBKDF2-HMAC-SHA256 + AES-256-GCM + GZip + in-memory SQLite 3 VFS), Party Khata, Cashbook, GST ON/OFF billing, PDF/CSV exports, and responsive mobile/tablet/desktop UI.

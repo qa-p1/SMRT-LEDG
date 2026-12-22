@@ -16,6 +16,7 @@ import '../theme/app_theme.dart';
 import '../widgets/page_frame.dart';
 import 'accounts_setup_screen.dart';
 import 'backups_screen.dart';
+import 'health_screen.dart';
 import 'transfer_screen.dart';
 import 'bill_settings_screen.dart';
 import '../widgets/attachments.dart';
@@ -51,6 +52,10 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
   String _logo = '';
   String _signature = '';
   bool _reminders = false;
+
+  /// What this device can ask for, such as "Face ID". Null when it cannot.
+  String? _deviceLock;
+  bool _opensWithDevice = false;
 
   String? _stateCode;
   bool _loaded = false;
@@ -110,6 +115,25 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
         }
         if (mounted) setState(() => _reminders = on);
       });
+
+  Future<void> _setOpensWithDevice(LedgerController ctrl, bool on) async {
+    await runWithFeedback(context, () async {
+      on ? await ctrl.turnOnDeviceOpening() : await ctrl.turnOffDeviceOpening(ctrl.activeVaultRef!);
+    });
+    await _readDeviceLock(ctrl);
+  }
+
+  Future<void> _readDeviceLock(LedgerController ctrl) async {
+    final ref = ctrl.activeVaultRef;
+    final lock = await ctrl.deviceLock();
+    final on = ref != null && await ctrl.isDeviceOpeningOn(ref);
+    if (mounted) {
+      setState(() {
+        _deviceLock = lock;
+        _opensWithDevice = on;
+      });
+    }
+  }
 
   Widget _peopleAndHabits(BuildContext context, LedgerController ctrl) {
     final c = context.colors;
@@ -171,11 +195,27 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
+          if (_deviceLock != null && ctrl.isOwner && !ctrl.isReadOnlySession)
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              secondary: Icon(LucideIcons.fingerprintPattern, size: 20, color: c.brand),
+              value: _opensWithDevice,
+              activeTrackColor: c.brand,
+              onChanged: (v) => _setOpensWithDevice(ctrl, v),
+              title: Text(
+                'Open with $_deviceLock',
+                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+              ),
+              subtitle: Text(
+                'Only this file on this device. Whoever can unlock the device can then open it. The password is asked for every two weeks.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: Icon(LucideIcons.timer, size: 20, color: c.brand),
             title: const Text(
-              'Lock when I leave the app',
+              'Lock when it is not used',
               style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
             ),
             trailing: DropdownButton<int>(
@@ -424,6 +464,7 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
       _syncFromController(ctrl);
       final file = ctrl.activeVaultRef?.id;
       if (file != null) {
+        unawaited(_readDeviceLock(ctrl));
         dueReminders.isOn(file).then((on) {
           if (mounted && on) setState(() => _reminders = true);
         });
@@ -579,6 +620,12 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                             onPressed: () => openPage<void>(context, const BackupsScreen()),
                             icon: const Icon(LucideIcons.history, size: 16),
                             label: const Text('Backups'),
+                          ),
+                        if (ctrl.isOwner)
+                          OutlinedButton.icon(
+                            onPressed: () => openPage<void>(context, const HealthScreen()),
+                            icon: const Icon(LucideIcons.heartPulse, size: 16),
+                            label: const Text('Health check'),
                           ),
                         if (ctrl.canImport || ctrl.canExport)
                           OutlinedButton.icon(

@@ -16,6 +16,7 @@ import '../database/open_items.dart';
 import '../database/phase2_khata_ops.dart';
 import '../database/sample_vault_seeder.dart';
 import '../database/schema.dart';
+import '../device/device_key.dart';
 import '../device/printer.dart';
 import '../models/account.dart';
 import '../models/bank.dart';
@@ -24,6 +25,7 @@ import '../models/bill_settings.dart';
 import '../models/books.dart';
 import '../models/business_profile.dart';
 import '../models/counter.dart';
+import '../models/health.dart';
 import '../models/import_data.dart';
 import '../models/invoice.dart';
 import '../models/forecast.dart';
@@ -56,6 +58,7 @@ import '../utils/date_helpers.dart';
 part 'backup_actions.dart';
 part 'billing_actions.dart';
 part 'books_actions.dart';
+part 'device_opening.dart';
 part 'import_actions.dart';
 part 'report_actions.dart';
 part 'stock_actions.dart';
@@ -251,6 +254,10 @@ class LedgerController extends ChangeNotifier {
   List<EntryTemplate> get entryTemplates => _entryTemplates;
   List<RecurringKhataRule> get recurringRules => _recurringRules;
   List<LedgerAccount> get chartOfAccounts => _chartOfAccounts;
+  /// To damage a file on purpose.
+  @visibleForTesting
+  LedgerDatabase? get databaseForTest => _ledgerDb;
+
   List<PartySummary> get parties => _parties;
   List<PartySummary> get archivedParties => _archivedParties;
   List<PaymentAccount> get accounts => _accounts;
@@ -504,10 +511,25 @@ class LedgerController extends ChangeNotifier {
     String passwordOrRecoveryKey, {
     bool openReadOnly = false,
   }) async {
+    await _unlock(
+      ref,
+      (bytes) => SmrtVaultCodec.decrypt(fileBytes: bytes, passwordOrRecoveryKey: passwordOrRecoveryKey),
+      passwordOrRecoveryKey,
+      openReadOnly: openReadOnly,
+    );
+    await _notePasswordTyped(ref);
+  }
+
+  Future<void> _unlock(
+    VaultFileRef ref,
+    Future<DecryptedVaultPayload> Function(Uint8List bytes) decrypt,
+    String? secret, {
+    required bool openReadOnly,
+  }) async {
     _setBusy(true, 'Unlocking...');
     try {
-      final found = await _readForOpening(ref, passwordOrRecoveryKey, openReadOnly);
-      await _open(ref, found, passwordOrRecoveryKey, openReadOnly: openReadOnly);
+      final found = await _readForOpening(ref, decrypt, openReadOnly);
+      await _open(ref, found, secret, openReadOnly: openReadOnly);
       if (_isReadOnlySession) return;
       _noteOpened(
         found.payload.unlockedWithRecoveryKey
@@ -540,7 +562,7 @@ class LedgerController extends ChangeNotifier {
   /// Reads and decrypts [ref]. If an earlier save could not be finished, its changes are used.
   Future<_OpenedFile> _readForOpening(
     VaultFileRef ref,
-    String secret,
+    Future<DecryptedVaultPayload> Function(Uint8List bytes) decrypt,
     bool openReadOnly,
   ) async {
     Uint8List? disk;
@@ -557,7 +579,7 @@ class LedgerController extends ChangeNotifier {
       return _OpenedFile(
         bytes: disk,
         digest: vaultDigest(disk),
-        payload: await SmrtVaultCodec.decrypt(fileBytes: disk, passwordOrRecoveryKey: secret),
+        payload: await decrypt(disk),
       );
     }
 
@@ -571,7 +593,7 @@ class LedgerController extends ChangeNotifier {
 
     final DecryptedVaultPayload mine;
     try {
-      mine = await SmrtVaultCodec.decrypt(fileBytes: kept.bytes, passwordOrRecoveryKey: secret);
+      mine = await decrypt(kept.bytes);
     } on VaultCryptoException {
       // The password was changed elsewhere in the meantime. Open the file, and keep the changes
       // as a separate file that still has the old password.
@@ -850,6 +872,7 @@ class LedgerController extends ChangeNotifier {
       _knownDigest = vaultDigest(rewrapped);
       _sessionKey!.wipe();
       _sessionKey = newKey;
+      if (newPassword != currentPassword) await turnOffDeviceOpening(_activeVaultRef!);
       _ledgerDb!.recordAuditEvent(eventType: eventType, summary: summary);
       _reloadSnapshots();
       await _save();
@@ -910,6 +933,7 @@ class LedgerController extends ChangeNotifier {
   }
 
   Future<void> forgetRecentVault(VaultFileRef ref) async {
+    await turnOffDeviceOpening(ref);
     await VaultFileStore.forgetRecentVault(ref.id);
     await refreshAvailableVaults();
   }

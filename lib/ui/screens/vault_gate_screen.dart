@@ -636,6 +636,12 @@ Future<void> openRecentFile(BuildContext context, VaultFileRef ref) async {
   if (readOnlyChoice == null || !context.mounted) return;
 
   final ctrl = LedgerScope.of(context);
+  if (await ctrl.opensWithDevice(ref)) {
+    if (!context.mounted) return;
+    var opened = false;
+    await runWithFeedback(context, () async => opened = await ctrl.openWithDevice(ref, openReadOnly: readOnlyChoice));
+    if (opened || !context.mounted) return;
+  }
   bool hasRecovery = true;
   String? encLabel = ref.encryptionLabel;
   try {

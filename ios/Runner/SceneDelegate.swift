@@ -16,6 +16,25 @@ class SceneDelegate: FlutterSceneDelegate {
     openFile(URLContexts)
   }
 
+  /// The phone keeps a picture of the app for its list of open apps. It must not show any figures.
+  private var cover: UIView?
+
+  override func sceneDidEnterBackground(_ scene: UIScene) {
+    super.sceneDidEnterBackground(scene)
+    guard cover == nil, let window = (scene as? UIWindowScene)?.windows.first else { return }
+    let view = UIView(frame: window.bounds)
+    view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    view.backgroundColor = UIColor(red: 0.06, green: 0.24, blue: 0.24, alpha: 1)
+    window.addSubview(view)
+    cover = view
+  }
+
+  override func sceneWillEnterForeground(_ scene: UIScene) {
+    super.sceneWillEnterForeground(scene)
+    cover?.removeFromSuperview()
+    cover = nil
+  }
+
   private func openFile(_ contexts: Set<UIOpenURLContext>) {
     if let url = contexts.first(where: { $0.url.isFileURL })?.url {
       PortableFiles.shared.open(url)
