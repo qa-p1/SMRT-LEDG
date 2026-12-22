@@ -1,5 +1,6 @@
 import AVFoundation
 import ContactsUI
+import CryptoKit
 import Flutter
 import LocalAuthentication
 import Security
@@ -54,6 +55,8 @@ final class PhoneTools: NSObject, CNContactPickerDelegate, AVAudioPlayerDelegate
         } catch {
           result(FlutterError(code: "AUDIO", message: error.localizedDescription, details: nil))
         }
+      case "aesSeal", "aesOpen":
+        SystemCipher.run(call, result)
       case "readText":
         guard let bytes = (call.arguments as? [String: Any])?["bytes"] as? FlutterStandardTypedData else {
           return result(FlutterError(code: "ARG", message: "Missing argument", details: nil))
@@ -408,6 +411,36 @@ final class PortableFiles: NSObject, UIDocumentPickerDelegate {
           message: e.localizedDescription,
           details: nil
         )
+      }
+      DispatchQueue.main.async { result(reply) }
+    }
+  }
+}
+
+/// AES-GCM with the processor's own instructions. The app compares it with its own before using it.
+enum SystemCipher {
+  static func run(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
+    func data(_ name: String) -> Data? {
+      ((call.arguments as? [String: Any])?[name] as? FlutterStandardTypedData)?.data
+    }
+    guard let bytes = data("bytes"), let key = data("key"), let nonce = data("nonce"), let aad = data("aad") else {
+      return result(FlutterError(code: "ARG", message: "Missing argument", details: nil))
+    }
+    let isSealing = call.method == "aesSeal"
+    DispatchQueue.global(qos: .userInitiated).async {
+      let reply: Any?
+      do {
+        let secret = SymmetricKey(data: key)
+        let number = try AES.GCM.Nonce(data: nonce)
+        if isSealing {
+          let box = try AES.GCM.seal(bytes, using: secret, nonce: number, authenticating: aad)
+          reply = FlutterStandardTypedData(bytes: box.ciphertext + box.tag)
+        } else {
+          let box = try AES.GCM.SealedBox(nonce: number, ciphertext: bytes.dropLast(16), tag: bytes.suffix(16))
+          reply = FlutterStandardTypedData(bytes: try AES.GCM.open(box, using: secret, authenticating: aad))
+        }
+      } catch {
+        reply = FlutterError(code: "AES", message: error.localizedDescription, details: nil)
       }
       DispatchQueue.main.async { result(reply) }
     }

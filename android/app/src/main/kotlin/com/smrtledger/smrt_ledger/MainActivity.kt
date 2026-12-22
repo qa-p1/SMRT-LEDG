@@ -22,6 +22,9 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.concurrent.Executors
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 /**
  * Lets the app open, read and replace a ledger file where the user keeps it, through the Storage
@@ -97,6 +100,21 @@ class MainActivity : FlutterActivity() {
                 "readText" -> {
                     val bytes = call.argument<ByteArray>("bytes")!!
                     reply(result) { readText(bytes) }
+                }
+                "aesSeal", "aesOpen" -> {
+                    // With the processor's own AES. The app compares it with its own before using it.
+                    val mode = if (call.method == "aesSeal") Cipher.ENCRYPT_MODE else Cipher.DECRYPT_MODE
+                    reply(result) {
+                        Cipher.getInstance("AES/GCM/NoPadding").run {
+                            init(
+                                mode,
+                                SecretKeySpec(call.argument<ByteArray>("key")!!, "AES"),
+                                GCMParameterSpec(128, call.argument<ByteArray>("nonce")!!),
+                            )
+                            updateAAD(call.argument<ByteArray>("aad")!!)
+                            doFinal(call.argument<ByteArray>("bytes")!!)
+                        }
+                    }
                 }
                 "deviceLock" -> result.success(DeviceKey.kind(this))
                 "saveKey" -> DeviceKey.save(this, call.argument<String>("id")!!, call.argument<ByteArray>("key")!!, result)
@@ -297,6 +315,8 @@ class MainActivity : FlutterActivity() {
                 main.post { result.error("DENIED", e.message, null) }
             } catch (e: Exception) {
                 main.post { result.error("FILE", e.message, null) }
+            } catch (e: OutOfMemoryError) {
+                main.post { result.error("MEMORY", "Not enough memory.", null) }
             }
         }
     }

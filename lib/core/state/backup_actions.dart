@@ -92,7 +92,7 @@ extension BackupActions on LedgerController {
       } on VaultCryptoException {
         return false;
       }
-      await _open(ref, _OpenedFile(bytes: bytes, digest: vaultDigest(bytes), payload: payload), null);
+      await _open(ref, _OpenedFile(bytes: bytes, digest: await fileDigest(bytes), payload: payload), null);
       _noteOpened('Opened a backup');
       await refreshAvailableVaults();
       return true;
@@ -158,7 +158,7 @@ extension BackupActions on LedgerController {
       if (!(_vaultMeta?.createdAt.toLocal().isBefore(today) ?? false)) return;
       if ((await BackupStore.list(key)).any((b) => b.why == 'daily' && !b.at.isBefore(today))) return;
       final bytes = await VaultFileStore.readVaultBytes(_activeVaultRef!);
-      if (vaultDigest(bytes) == _knownDigest) await _keepBackup(key, bytes, 'daily');
+      if (await fileDigest(bytes) == _knownDigest) await _keepBackup(key, bytes, 'daily');
     } catch (e) {
       _backupProblem = VaultFileStore.describeFileError(e);
     }

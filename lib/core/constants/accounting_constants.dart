@@ -280,6 +280,8 @@ class SystemAccountCodes {
   static const String loansTaken = '2500';
   static const String accruedExpenses = '2600';
   static const String incomeInAdvance = '2610';
+  static const String salaryPayable = '2620';
+  static const String staffDuesPayable = '2621';
   static const String provisions = '2700';
 
   static const String capital = '3001';
@@ -311,6 +313,7 @@ class SystemAccountCodes {
   static const String assetLoss = '5109';
   static const String interestPaid = '5110';
   static const String currencyLoss = '5111';
+  static const String staffSocialSecurity = '5112';
 }
 
 const List<String> kItemUnits = [

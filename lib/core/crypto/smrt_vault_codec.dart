@@ -6,6 +6,7 @@ import 'package:archive/archive.dart';
 import 'package:cryptography/cryptography.dart';
 
 import '../constants/accounting_constants.dart';
+import 'payload_cipher.dart';
 import 'recovery_key.dart';
 
 /// Exceptions thrown by the `.smrtledg` binary vault codec.
@@ -648,17 +649,19 @@ class SmrtVaultCodec {
     envelope.setRange(8, 8 + metaBytes.length, metaBytes);
     envelope.setRange(8 + metaBytes.length, envelope.length, sqliteBytes);
 
-    final compressed = Uint8List.fromList(GZipEncoder().encode(envelope));
-    final box = await _aesGcm.encrypt(
-      compressed,
-      secretKey: sessionKey.dekSecretKey,
-      nonce: payloadNonce,
-      aad: payloadAad,
-    );
+    // A copy of the key: locking the file wipes the original, also while this is running.
+    final key = sessionKey.extractRawDekCopy();
+    final Uint8List sealed;
+    try {
+      sealed = await PayloadCipher.seal(envelope, key: key, nonce: payloadNonce, aad: Uint8List.fromList(payloadAad));
+    } finally {
+      key.fillRange(0, key.length, 0);
+      envelope.fillRange(0, envelope.length, 0);
+    }
 
     final slotsBytesLen = sessionKey.keySlots.length * VaultKeySlot.byteLength;
     final out = Uint8List(
-      _v2FixedHeaderLen + slotsBytesLen + box.cipherText.length + box.mac.bytes.length,
+      _v2FixedHeaderLen + slotsBytesLen + sealed.length,
     );
     var offset = 0;
     out.setRange(offset, offset + _v2FixedHeaderLen, fixedHeader);
@@ -668,9 +671,7 @@ class SmrtVaultCodec {
       out.setRange(offset, offset + sb.length, sb);
       offset += sb.length;
     }
-    out.setRange(offset, offset + box.cipherText.length, box.cipherText);
-    offset += box.cipherText.length;
-    out.setRange(offset, offset + box.mac.bytes.length, box.mac.bytes);
+    out.setRange(offset, out.length, sealed);
     return out;
   }
 
@@ -906,21 +907,17 @@ class SmrtVaultCodec {
     bool usedRecovery,
   ) async {
     final payloadNonce = Uint8List.fromList(fileBytes.sublist(36, 48));
-    final payloadAad = Uint8List.sublistView(fileBytes, 0, _v2PayloadAadLen);
+    final payloadAad = fileBytes.sublist(0, _v2PayloadAadLen);
     final payloadOffset =
         _v2FixedHeaderLen + headerInfo.slotCount * VaultKeySlot.byteLength;
+    final key = sessionKey.extractRawDekCopy();
     try {
-      final macStart = fileBytes.length - _macLen;
-      final cipherText = fileBytes.sublist(payloadOffset, macStart);
-      final macBytes = fileBytes.sublist(macStart);
-
-      final compressed = await _aesGcm.decrypt(
-        SecretBox(cipherText, nonce: payloadNonce, mac: Mac(macBytes)),
-        secretKey: sessionKey.dekSecretKey,
+      final envelope = await PayloadCipher.open(
+        fileBytes.sublist(payloadOffset),
+        key: key,
+        nonce: payloadNonce,
         aad: payloadAad,
       );
-
-      final envelope = Uint8List.fromList(GZipDecoder().decodeBytes(compressed));
       if (envelope.length < 8 ||
           envelope[0] != _envelopeMagic[0] ||
           envelope[1] != _envelopeMagic[1] ||
@@ -970,6 +967,8 @@ class SmrtVaultCodec {
         'Failed to open the file: $e',
         isInvalidFormat: true,
       );
+    } finally {
+      key.fillRange(0, key.length, 0);
     }
   }
 

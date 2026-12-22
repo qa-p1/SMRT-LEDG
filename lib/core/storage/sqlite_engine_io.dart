@@ -1,33 +1,104 @@
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:sqlite3/common.dart';
 import 'package:sqlite3/sqlite3.dart';
-import 'package:typed_data/typed_buffers.dart';
 
 import 'sqlite_engine.dart';
 
 const String _kTransferVfsName = 'smrt_mem_transfer_vfs';
-InMemoryFileSystem? _transferVfs;
+_TransferFiles? _transferVfs;
 int _transferCounter = 0;
 
-InMemoryFileSystem _ensureTransferVfs() {
+_TransferFiles _ensureTransferVfs() {
   final existing = _transferVfs;
   if (existing != null) return existing;
-  final vfs = InMemoryFileSystem(name: _kTransferVfsName);
+  final vfs = _TransferFiles(name: _kTransferVfsName);
   sqlite3.registerVirtualFileSystem(vfs, makeDefault: false);
-  _transferVfs = vfs;
-  return vfs;
+  return _transferVfs = vfs;
 }
 
-void _wipeTransferPath(InMemoryFileSystem vfs, String path) {
-  final keys = vfs.fileData.keys
-      .where((k) => k == path || k.startsWith('$path-'))
-      .toList();
-  for (final k in keys) {
-    final buf = vfs.fileData.remove(k);
-    if (buf != null && buf.isNotEmpty) {
-      buf.fillRange(0, buf.length, 0);
-    }
+/// Files in memory for copying a database in and out. A copy goes page by page, and a large book has
+/// 40,000 pages, so each file is one block of the size it will have.
+final class _TransferFiles extends BaseVirtualFileSystem {
+  _TransferFiles({required super.name});
+
+  final Map<String, _TransferFile> files = {};
+
+  @override
+  int xAccess(String path, int flags) => files.containsKey(path) ? 1 : 0;
+
+  @override
+  void xDelete(String path, int syncDir) => files.remove(path);
+
+  @override
+  String xFullPathName(String path) => path;
+
+  @override
+  XOpenResult xOpen(Sqlite3Filename path, int flags) {
+    final name = path.path ?? '/temporary_${++_transferCounter}';
+    return (outFlags: 0, file: files[name] ??= _TransferFile(Uint8List(0), 0));
+  }
+
+  @override
+  void xSleep(Duration duration) {}
+}
+
+class _TransferFile extends BaseVfsFile {
+  Uint8List bytes;
+  int length;
+  _TransferFile(this.bytes, this.length);
+
+  int _lock = SqlFileLockingLevels.SQLITE_LOCK_NONE;
+
+  void _reserve(int size) {
+    if (size <= bytes.length) return;
+    bytes = Uint8List(size > 2 * bytes.length ? size : 2 * bytes.length)..setRange(0, length, bytes);
+  }
+
+  void wipe() => bytes.fillRange(0, length, 0);
+
+  @override
+  int readInto(Uint8List buffer, int offset) {
+    final count = min(buffer.length, length - offset);
+    if (count <= 0) return 0;
+    buffer.setRange(0, count, bytes, offset);
+    return count;
+  }
+
+  @override
+  void xWrite(Uint8List buffer, int fileOffset) {
+    final end = fileOffset + buffer.length;
+    _reserve(end);
+    bytes.setRange(fileOffset, end, buffer);
+    if (end > length) length = end;
+  }
+
+  @override
+  void xTruncate(int size) {
+    _reserve(size);
+    if (size < length) bytes.fillRange(size, length, 0);
+    length = size;
+  }
+
+  @override
+  int xFileSize() => length;
+  @override
+  int xCheckReservedLock() => _lock >= SqlFileLockingLevels.SQLITE_LOCK_RESERVED ? 1 : 0;
+  @override
+  void xLock(int mode) => _lock = mode;
+  @override
+  void xUnlock(int mode) => _lock = mode;
+  @override
+  void xClose() {}
+  @override
+  void xSync(int flags) {}
+}
+
+void _wipeTransferPath(_TransferFiles vfs, String path) {
+  final names = vfs.files.keys.where((k) => k == path || k.startsWith('$path-')).toList();
+  for (final n in names) {
+    vfs.files.remove(n)!.wipe();
   }
 }
 
@@ -52,17 +123,17 @@ class _IoSqliteSession implements SmrtSqliteSession {
     final path = '/export_${++_transferCounter}.db';
     Database? dstDb;
     try {
+      int number(String pragma) => _nativeDb.select('PRAGMA $pragma;').first.columnAt(0) as int;
+      final file = vfs.files[path] = _TransferFile(Uint8List(number('page_count') * number('page_size')), 0);
       dstDb = sqlite3.open(path, vfs: _kTransferVfsName);
-      // Synchronous C-level SQLite online backup from :memory: -> RAM VFS
+      // A half-made copy is thrown away, so SQLite need not be able to undo it.
+      dstDb.execute('PRAGMA journal_mode = OFF;');
       _nativeDb.backup(dstDb);
       dstDb.close();
       dstDb = null;
-
-      final buffer = vfs.fileData[path];
-      if (buffer == null || buffer.isEmpty) {
-        throw StateError('Exported SQLite memory buffer is empty.');
-      }
-      return Uint8List.fromList(buffer);
+      if (file.length == 0) throw StateError('The copy of the book is empty.');
+      vfs.files.remove(path);
+      return Uint8List.sublistView(file.bytes, 0, file.length);
     } finally {
       try {
         dstDb?.close();
@@ -88,6 +159,7 @@ Future<SmrtSqliteSession> openEmptySqliteSession() async {
   final db = sqlite3.openInMemory();
   db.execute('PRAGMA foreign_keys = ON;');
   db.execute('PRAGMA secure_delete = ON;');
+  db.execute('PRAGMA temp_store = MEMORY;');
   return _IoSqliteSession(db);
 }
 
@@ -96,9 +168,8 @@ Future<SmrtSqliteSession> openSqliteSessionFromBytes(
 ) async {
   final vfs = _ensureTransferVfs();
   final path = '/import_${++_transferCounter}.db';
-  final buffer = Uint8Buffer(sqliteBytes.length);
-  buffer.setRange(0, sqliteBytes.length, sqliteBytes);
-  vfs.fileData[path] = buffer;
+  // The bytes themselves, which are wiped below: nobody needs them after this.
+  vfs.files[path] = _TransferFile(sqliteBytes, sqliteBytes.length);
 
   Database? srcDb;
   try {
@@ -109,6 +180,7 @@ Future<SmrtSqliteSession> openSqliteSessionFromBytes(
 
     liveDb.execute('PRAGMA foreign_keys = ON;');
     liveDb.execute('PRAGMA secure_delete = ON;');
+    liveDb.execute('PRAGMA temp_store = MEMORY;');
     return _IoSqliteSession(liveDb);
   } finally {
     try {

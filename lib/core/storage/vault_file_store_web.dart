@@ -115,7 +115,7 @@ Future<VaultFileRef> writeVaultBytes(
   if (!forceOverwrite) {
     // Another browser tab may have the same vault open.
     try {
-      if (vaultDigest(await readVaultBytes(ref)) != expectedDigest) {
+      if (await fileDigest(await readVaultBytes(ref)) != expectedDigest) {
         throw VaultConflictException(
           VaultConflictKind.changed,
           '"${ref.fileName}" was changed in another tab since you opened it.',

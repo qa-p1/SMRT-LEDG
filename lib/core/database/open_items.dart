@@ -25,14 +25,14 @@ const kNotUndone = '''
 /// For a party that owes us, "bills" are its debits and "payments" its credits; for a party we owe,
 /// the other way round. The open items therefore always add up to the balance.
 extension OpenItems on LedgerDatabase {
-  static String _query(String select, {bool oneParty = false}) => '''
+  static String query(String select, String parties) => '''
     WITH line AS (
       SELECT
         j.party_id, v.id AS voucher_id, v.voucher_no, v.voucher_type, v.entry_date, v.entry_seq,
         v.invoice_id, v.due_date, SUM(j.debit_paise - j.credit_paise) AS net
       FROM journal_lines j
       INNER JOIN vouchers v ON v.id = j.voucher_id
-      WHERE ${oneParty ? 'j.party_id = ?' : 'j.party_id IS NOT NULL'}
+      WHERE $parties
         AND v.deleted_at IS NULL AND v.status != 'cancelled' AND $kNotUndone
       GROUP BY j.party_id, v.id
     ),
@@ -81,7 +81,7 @@ extension OpenItems on LedgerDatabase {
   /// What [partyId] has not paid yet (or what we have not paid them), oldest first.
   List<OpenItem> getOpenItems(String partyId) => [
         for (final r in db.select(
-          _query('SELECT * FROM item ORDER BY entry_date, entry_seq', oneParty: true),
+          query('SELECT * FROM item ORDER BY entry_date, entry_seq', 'j.party_id = ?'),
           [partyId],
         ))
           OpenItem(
@@ -97,45 +97,40 @@ extension OpenItems on LedgerDatabase {
       ];
 
   /// What falls due on each day, in ([owedToUs]) or out. Late amounts are on their own past day.
-  List<({DateTime due, bool owedToUs, Money unpaid})> getDueAmounts() => [
-        for (final r in db.select(
-          _query('SELECT due, net > 0 AS ours, SUM(unpaid) AS n FROM item GROUP BY due, net > 0 ORDER BY due'),
-        ))
-          (due: DateTime.parse(r['due'] as String), owedToUs: r['ours'] == 1, unpaid: Money.paise(r['n'] as int)),
-      ];
+  List<({DateTime due, bool owedToUs, Money unpaid})> getDueAmounts() {
+    final days = <(DateTime, bool), int>{};
+    for (final p in totals.parties) {
+      for (final d in p.dues) {
+        final key = (d.day, p.owesUs);
+        days[key] = (days[key] ?? 0) + d.paise;
+      }
+    }
+    return [
+      for (final MapEntry(key: (due, ours), :value) in days.entries) (due: due, owedToUs: ours, unpaid: Money.paise(value)),
+    ]..sort((a, b) => a.due.compareTo(b.due));
+  }
 
   /// Per party: the oldest due date among unpaid items, how much is past its due date, and the
   /// unpaid amount by age in days past due (not yet due, 1–30, 31–60, 61–90, over 90).
-  Map<String, OpenItemTotals> getOpenItemTotals({String? partyId}) {
-    final today = DateTime.now();
-    final day = DateTime(today.year, today.month, today.day).toIso8601String().substring(0, 10);
-    String bucket(String when) => 'SUM(CASE WHEN $when THEN unpaid ELSE 0 END)';
+  Map<String, OpenItemTotals> getOpenItemTotals() {
+    final now = DateTime.now(), today = DateTime.utc(now.year, now.month, now.day);
+    int age(DateTime d) => today.difference(DateTime.utc(d.year, d.month, d.day)).inDays;
     return {
-      for (final r in db.select(
-        _query(
-          '''
-          SELECT party_id, MIN(due) AS due,
-            MAX(0, CAST(julianday('$day') - julianday(MIN(due)) AS INTEGER)) AS days,
-            ${bucket('age <= 0')} AS b0,
-            ${bucket('age BETWEEN 1 AND 30')} AS b1,
-            ${bucket('age BETWEEN 31 AND 60')} AS b2,
-            ${bucket('age BETWEEN 61 AND 90')} AS b3,
-            ${bucket('age > 90')} AS b4
-          FROM (
-            SELECT party_id, due, unpaid,
-              CAST(julianday('$day') - julianday(due) AS INTEGER) AS age
-            FROM item
-          ) GROUP BY party_id
-          ''',
-          oneParty: partyId != null,
-        ),
-        [?partyId],
-      ))
-        r['party_id'] as String: OpenItemTotals(
-          oldestDueDate: DateTime.parse(r['due'] as String),
-          maxDaysOverdue: r['days'] as int,
-          byAge: [for (var i = 0; i < 5; i++) Money.paise(r['b$i'] as int)],
-        ),
+      for (final p in totals.parties)
+        if (p.dues.isNotEmpty)
+          p.party.id: () {
+            final byAge = List.filled(5, 0);
+            for (final d in p.dues) {
+              final days = age(d.day);
+              byAge[days <= 0 ? 0 : days <= 30 ? 1 : days <= 60 ? 2 : days <= 90 ? 3 : 4] += d.paise;
+            }
+            final oldest = p.dues.first.day, late = age(oldest);
+            return OpenItemTotals(
+              oldestDueDate: oldest,
+              maxDaysOverdue: late < 0 ? 0 : late,
+              byAge: [for (final a in byAge) Money.paise(a)],
+            );
+          }(),
     };
   }
 
@@ -144,26 +139,26 @@ extension OpenItems on LedgerDatabase {
   /// out. This feeds the reminders on the phone, so it holds numbers and no names.
   Map<DateTime, int> getDueCounts({int days = 7}) {
     final now = DateTime.now();
-    String day(int offset) =>
-        DateTime(now.year, now.month, now.day + offset).toIso8601String().substring(0, 10);
-    return {
-      for (final r in db.select(
-        _query('''
-          SELECT day, COUNT(DISTINCT party_id) AS n FROM (
-            SELECT party_id, due AS day FROM item WHERE net > 0
-            UNION ALL
-            SELECT f.party_id, substr(f.follow_up_date, 1, 10) FROM party_followups f
-            INNER JOIN side ON side.party_id = f.party_id AND side.sign = 1
-            WHERE COALESCE(f.follow_up_date, '') != ''
-          )
-          INNER JOIN parties p ON p.id = party_id
-          WHERE p.do_not_remind = 0 AND p.is_archived = 0 AND day >= ? AND day < ?
-          GROUP BY day ORDER BY day
-        '''),
-        [day(0), day(days)],
-      ))
-        DateTime.parse(r['day'] as String): r['n'] as int,
-    };
+    final from = DateTime(now.year, now.month, now.day), until = DateTime(now.year, now.month, now.day + days);
+    final who = <DateTime, Set<String>>{};
+    void add(DateTime day, String party) {
+      if (!day.isBefore(from) && day.isBefore(until)) (who[day] ??= {}).add(party);
+    }
+
+    final asked = <String>{};
+    for (final p in totals.parties) {
+      if (!p.owesUs || p.party.doNotRemind || p.party.isArchived) continue;
+      asked.add(p.party.id);
+      for (final d in p.dues) {
+        add(d.day, p.party.id);
+      }
+    }
+    for (final r in db.select(
+      "SELECT DISTINCT party_id, substr(follow_up_date, 1, 10) AS day FROM party_followups WHERE COALESCE(follow_up_date, '') != '';",
+    )) {
+      if (asked.contains(r['party_id'])) add(DateTime.parse(r['day'] as String), r['party_id'] as String);
+    }
+    return {for (final d in who.keys.toList()..sort()) d: who[d]!.length};
   }
 }
 

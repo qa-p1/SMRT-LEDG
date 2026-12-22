@@ -27,6 +27,8 @@ import 'package:smrt_ledger/core/storage/sqlite_engine.dart';
 /// - `v2_schema6.smrtledg`: written at commit 3b32bef (schema 6), with an asset, a cost centre and a
 ///   repeating rent
 /// - `v2_schema7.smrtledg`: written at commit cb35af8 (schema 7), with a party, two entries and an item in stock
+/// - `v2_schema8.smrtledg`: written after commit 245ab55 (schema 8), with a party, three entries of which one is in
+///   the Recycle Bin, and an import
 Future<LedgerDatabase> openFixture(String name) async {
   final decrypted = await SmrtVaultCodec.decrypt(
     fileBytes: File('test/fixtures/$name').readAsBytesSync(),
@@ -259,6 +261,21 @@ void main() {
     );
     ledger.undoImport(ledger.getImports().single.id);
     expect({for (final s in ledger.getPartySummaries()) s.party.name: s.netBalance.paise}, expected['parties']);
+  });
+
+  test('a schema 8 file opens with its balances, its Recycle Bin and its import', () async {
+    final expected = jsonDecode(File('test/fixtures/v2_schema8.expected.json').readAsStringSync()) as Map<String, dynamic>;
+    final ledger = await openFixture('v2_schema8.smrtledg');
+    expect(LedgerSchema.detectSchemaVersion(ledger.db), kLedgerSchemaVersion);
+    expect({for (final s in ledger.getPartySummaries()) s.party.name: s.netBalance.paise}, expected['parties']);
+    expect({for (final a in ledger.getPaymentAccounts()) a.name: a.currentBalance.paise}, expected['accounts']);
+    expect(ledger.getRecycleBinEntries().single.amount, const Money.rupees(1));
+    expect(ledger.getImports().single.source, 'a list');
+    expect(ledger.db.select("SELECT name FROM sqlite_master WHERE name = 'idx_vouchers_deleted';"), isEmpty);
+    for (final table in ['custom_fields', 'custom_values', 'favourites', 'staff', 'staff_pay', 'attendance', 'payslips']) {
+      expect(ledger.db.select('SELECT * FROM $table;'), isEmpty);
+    }
+    expect(ledger.getTrialBalance().isBalanced, isTrue);
   });
 
   test('upgrading twice changes nothing', () async {

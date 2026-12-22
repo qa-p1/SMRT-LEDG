@@ -40,6 +40,7 @@ Future<LedgerController> openTestApp({
     final db = ctrl.databaseForTest;
     if (db != null) {
       expect([for (final f in db.checkHealth()) if (f.canRepair) '${f.title}: ${f.entries.map((e) => e.name)}'], isEmpty);
+      expectTotalsAreRight(db);
     }
     return ctrl.lockVault(silent: true);
   });
@@ -52,6 +53,19 @@ Future<LedgerController> openTestApp({
     kdfParams: Argon2Params.testFast,
   );
   return ctrl;
+}
+
+/// The balances the app keeps ready must be what the entries add up to.
+void expectTotalsAreRight(LedgerDatabase db) {
+  List<String> all() => [
+        for (final a in db.getChartOfAccounts(includeArchived: true)) '${a.code} ${a.currentBalance.paise}',
+        for (final s in db.getPartySummaries(includeArchived: true))
+          '${s.party.name} ${s.totalDebit.paise} ${s.totalCredit.paise} ${s.entryCount} ${s.lastEntryDate} ${s.oldestUnpaidDueDate} '
+              '${s.overdueAmount.paise} ${s.party.updatedAt}',
+      ];
+  final kept = all();
+  db.totals.forget();
+  expect(kept, all(), reason: 'balances kept ready differ from the entries');
 }
 
 /// Gives the owner a PIN, adds a profile and switches to it.

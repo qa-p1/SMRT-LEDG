@@ -41,6 +41,7 @@ import '../services/tally_xml.dart';
 import '../utils/date_helpers.dart';
 import 'access_control.dart';
 import 'open_items.dart';
+import 'running_totals.dart';
 import 'phase2_khata_ops.dart';
 import 'schema.dart';
 
@@ -86,6 +87,8 @@ class LedgerDatabase {
 
   String? _activeProfileId;
   String _activeProfileName = 'Owner';
+
+  late final RunningTotals totals = RunningTotals(db);
 
   /// What time it is. Tests replace it; some computers' clocks move only every few milliseconds.
   DateTime Function() clock = DateTime.now;
@@ -892,20 +895,11 @@ class LedgerDatabase {
 
   List<LedgerAccount> getChartOfAccounts({bool includeArchived = false}) {
     final where = includeArchived ? '' : 'WHERE a.is_archived = 0';
+    totals.prepare();
     final rows = db.select('''
-      SELECT
-        a.*,
-        COALESCE(SUM(CASE
-          WHEN v.deleted_at IS NULL AND v.status != 'cancelled' THEN j.debit_paise ELSE 0
-        END), 0) AS sum_dr,
-        COALESCE(SUM(CASE
-          WHEN v.deleted_at IS NULL AND v.status != 'cancelled' THEN j.credit_paise ELSE 0
-        END), 0) AS sum_cr
-      FROM accounts a
-      LEFT JOIN journal_lines j ON j.account_id = a.id
-      LEFT JOIN vouchers v ON v.id = j.voucher_id
+      SELECT a.*, COALESCE(t.dr, 0) AS sum_dr, COALESCE(t.cr, 0) AS sum_cr
+      FROM accounts a LEFT JOIN temp.account_totals t ON t.account_id = a.id
       $where
-      GROUP BY a.id
       ORDER BY a.code ASC;
     ''');
 
@@ -1222,66 +1216,21 @@ class LedgerDatabase {
   // Parties (Balances strictly derived from `journal_lines`, Archive not Delete)
   // ---------------------------------------------------------------------------
 
-  List<PartySummary> getPartySummaries({bool includeArchived = false, String? partyId}) {
-    final where = partyId != null
-        ? 'WHERE p.id = ?'
-        : includeArchived
-            ? ''
-            : 'WHERE p.is_archived = 0';
-    final open = getOpenItemTotals(partyId: partyId);
-    final rows = db.select('''
-      SELECT
-        p.*,
-        COALESCE(jl.sum_dr, 0) AS total_debit_paise,
-        COALESCE(jl.sum_cr, 0) AS total_credit_paise,
-        COALESCE(vc.entry_count, 0) AS entry_count,
-        vc.last_entry_date AS last_entry_date
-      FROM parties p
-      LEFT JOIN (
-        SELECT
-          j.party_id,
-          SUM(j.debit_paise) AS sum_dr,
-          SUM(j.credit_paise) AS sum_cr
-        FROM journal_lines j
-        INNER JOIN vouchers v ON v.id = j.voucher_id
-        WHERE j.party_id IS NOT NULL AND v.deleted_at IS NULL AND v.status != 'cancelled'
-        GROUP BY j.party_id
-      ) jl ON jl.party_id = p.id
-      LEFT JOIN (
-        SELECT
-          party_id,
-          COUNT(id) AS entry_count,
-          MAX(entry_date) AS last_entry_date
-        FROM vouchers
-        WHERE party_id IS NOT NULL AND deleted_at IS NULL AND status != 'cancelled' AND voucher_type != 'opening'
-        GROUP BY party_id
-      ) vc ON vc.party_id = p.id
-      $where
-      ORDER BY COALESCE(vc.last_entry_date, p.updated_at) DESC;
-    ''', [?partyId]);
-
-    return rows.map((row) {
-      final party = Party.fromRow(row);
-      final totalDr = Money.paise(((row['total_debit_paise'] as num?) ?? 0).toInt());
-      final totalCr = Money.paise(((row['total_credit_paise'] as num?) ?? 0).toInt());
-      final net = totalDr - totalCr;
-      final lastDateStr = row['last_entry_date'] as String?;
-      final unpaid = open[party.id];
-      return PartySummary(
-        party: party,
-        totalDebit: totalDr,
-        totalCredit: totalCr,
-        netBalance: net,
-        entryCount: ((row['entry_count'] as num?) ?? 0).toInt(),
-        lastEntryDate: lastDateStr != null ? DateTime.tryParse(lastDateStr) : null,
-        oldestUnpaidDueDate: unpaid?.oldestDueDate,
-        overdueAmount: unpaid?.overdue ?? Money.zero,
-      );
-    }).toList();
+  List<PartySummary> getPartySummaries({bool includeArchived = false}) {
+    final now = DateTime.now(), today = DateTime(now.year, now.month, now.day);
+    final figures = [
+      for (final p in totals.parties)
+        if (includeArchived || !p.party.isArchived) p,
+    ]..sort((a, b) {
+        final byDate = b.sortKey.compareTo(a.sortKey);
+        return byDate != 0 ? byDate : a.rowNo.compareTo(b.rowNo);
+      });
+    return [for (final p in figures) p.summary(today)];
   }
 
   PartySummary? getPartySummary(String partyId) {
-    return getPartySummaries(partyId: partyId).firstOrNull;
+    final now = DateTime.now();
+    return totals.party(partyId)?.summary(DateTime(now.year, now.month, now.day));
   }
 
   /// Creates a party, or edits one when [id] is given.
@@ -3103,18 +3052,22 @@ class LedgerDatabase {
   // ---------------------------------------------------------------------------
 
   /// Money that came into and left cash and bank. Moving it between our own accounts is neither.
+  /// What an entry `v` did to cash and bank, or to the one account in `?3`; null if it did not touch them.
+  /// Asked entry by entry, SQLite starts from the days wanted and not from all entries of the account.
+  static const _moneyOfEntry = '''
+    (SELECT SUM(j.debit_paise - j.credit_paise) FROM journal_lines j WHERE j.voucher_id = v.id
+      AND j.account_id IN (SELECT id FROM accounts WHERE payment_account_type IS NOT NULL AND (?3 IS NULL OR id = ?3)))
+  ''';
+  static const _countedEntry = "v.voucher_type != 'opening' AND v.deleted_at IS NULL AND v.status != 'cancelled'";
+
   ({Money into, Money out}) _moneyMoved(DateTime from, DateTime to) {
     final r = db.select(
       '''
       SELECT COALESCE(SUM(MAX(n, 0)), 0) AS into_paise, COALESCE(SUM(MAX(-n, 0)), 0) AS out_paise FROM (
-        SELECT SUM(j.debit_paise - j.credit_paise) AS n
-        FROM journal_lines j INNER JOIN vouchers v ON v.id = j.voucher_id INNER JOIN accounts a ON a.id = j.account_id
-        WHERE a.payment_account_type IS NOT NULL AND v.voucher_type != 'opening'
-          AND v.deleted_at IS NULL AND v.status != 'cancelled' AND v.entry_date >= ? AND v.entry_date < ?
-        GROUP BY v.id
+        SELECT $_moneyOfEntry AS n FROM vouchers v WHERE $_countedEntry AND v.entry_date >= ?1 AND v.entry_date < ?2
       );
       ''',
-      [_dayText(from), _dayText(DateTime(to.year, to.month, to.day + 1))],
+      [_dayText(from), _dayText(DateTime(to.year, to.month, to.day + 1)), null],
     ).first;
     return (
       into: Money.paise((r['into_paise'] as num).toInt()),
@@ -3127,13 +3080,11 @@ class LedgerDatabase {
   Map<String, Money> moneyByEntry({DateTime? from, String? accountId}) => {
         for (final r in db.select(
           '''
-          SELECT v.id, SUM(j.debit_paise - j.credit_paise) AS n
-          FROM journal_lines j INNER JOIN vouchers v ON v.id = j.voucher_id INNER JOIN accounts a ON a.id = j.account_id
-          WHERE a.payment_account_type IS NOT NULL AND v.voucher_type != 'opening' AND v.deleted_at IS NULL
-            AND v.status != 'cancelled' AND v.entry_date >= ?1 AND (?2 IS NULL OR a.id = ?2)
-          GROUP BY v.id;
+          SELECT id, n FROM (
+            SELECT v.id, $_moneyOfEntry AS n FROM vouchers v WHERE $_countedEntry AND v.entry_date >= ?1 AND v.entry_date < ?2
+          ) WHERE n IS NOT NULL;
           ''',
-          [from == null ? '' : _dayText(from), accountId],
+          [from == null ? '' : _dayText(from), '9999', accountId],
         ))
           r['id'] as String: Money.paise((r['n'] as num).toInt()),
       };
@@ -3142,7 +3093,7 @@ class LedgerDatabase {
   Money _expensesOn(DateTime day) => Money.paise((db.select(
         '''
         SELECT COALESCE(SUM(j.debit_paise - j.credit_paise), 0) AS n
-        FROM journal_lines j INNER JOIN vouchers v ON v.id = j.voucher_id INNER JOIN accounts a ON a.id = j.account_id
+        FROM vouchers v CROSS JOIN journal_lines j ON j.voucher_id = v.id INNER JOIN accounts a ON a.id = j.account_id
         WHERE a.account_group = 'Expenses' AND v.invoice_id IS NULL
           AND v.deleted_at IS NULL AND v.status != 'cancelled' AND v.entry_date >= ? AND v.entry_date < ?;
         ''',

@@ -62,6 +62,7 @@ Future<SmrtSqliteSession> openEmptySqliteSession() async {
   const path = '/smrt_vault.db';
   final db = wasm.open(path, vfs: vfsName);
   db.execute('PRAGMA journal_mode = MEMORY;');
+  db.execute('PRAGMA temp_store = MEMORY;');
   db.execute('PRAGMA foreign_keys = ON;');
   return _WebSqliteSession(wasm, vfs, path, db);
 }
@@ -79,6 +80,7 @@ Future<SmrtSqliteSession> openSqliteSessionFromBytes(
   wasm.registerVirtualFileSystem(vfs, makeDefault: false);
   final db = wasm.open(path, vfs: vfsName);
   db.execute('PRAGMA journal_mode = MEMORY;');
+  db.execute('PRAGMA temp_store = MEMORY;');
   db.execute('PRAGMA foreign_keys = ON;');
   return _WebSqliteSession(wasm, vfs, path, db);
 }

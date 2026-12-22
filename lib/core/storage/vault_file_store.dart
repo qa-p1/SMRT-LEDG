@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
+import '../crypto/background_io.dart' if (dart.library.js_interop) '../crypto/background_web.dart';
 import 'vault_file_store_io.dart'
     if (dart.library.js_interop) 'vault_file_store_web.dart' as platform_store;
 
@@ -60,6 +61,9 @@ class UnsavedCopy {
 
 /// Identifies the exact content of a vault file.
 String vaultDigest(Uint8List bytes) => sha256.convert(bytes).toString();
+
+/// The same for a whole file, which can be large: beside the screen.
+Future<String> fileDigest(Uint8List bytes) => inBackground(() async => vaultDigest(bytes));
 
 /// Non-sensitive `.smrtlock` single-writer advisory lock marker (§3.4).
 class VaultLockMarker {

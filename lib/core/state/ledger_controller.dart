@@ -428,7 +428,7 @@ class LedgerController extends ChangeNotifier {
         encryptedBytes: encrypted,
       );
 
-      _knownDigest = vaultDigest(encrypted);
+      _knownDigest = await fileDigest(encrypted);
       await _activateUnlockedSession(
         session: session,
         ledger: ledger,
@@ -487,7 +487,7 @@ class LedgerController extends ChangeNotifier {
         isSampleDemo: true,
       );
 
-      _knownDigest = vaultDigest(encrypted);
+      _knownDigest = await fileDigest(encrypted);
       await _activateUnlockedSession(
         session: session,
         ledger: ledger,
@@ -578,14 +578,14 @@ class LedgerController extends ChangeNotifier {
       if (disk == null) throw diskError!;
       return _OpenedFile(
         bytes: disk,
-        digest: vaultDigest(disk),
-        payload: await decrypt(disk),
+        digest: await fileDigest(disk),
+        payload: await decrypt(disk!),
       );
     }
 
     if (kept == null) return openDisk();
-    final diskDigest = disk == null ? null : vaultDigest(disk);
-    if (diskDigest == vaultDigest(kept.bytes)) {
+    final diskDigest = disk == null ? null : await fileDigest(disk);
+    if (diskDigest == await fileDigest(kept.bytes)) {
       // The write did finish; the app was stopped before it could note that.
       await VaultFileStore.dropUnsavedCopy(ref);
       return openDisk();
@@ -740,7 +740,7 @@ class LedgerController extends ChangeNotifier {
       try {
         await _open(
           ref,
-          _OpenedFile(bytes: picked.bytes, digest: vaultDigest(picked.bytes), payload: payload),
+          _OpenedFile(bytes: picked.bytes, digest: await fileDigest(picked.bytes), payload: payload),
           passwordOrRecoveryKey,
           openReadOnly: openReadOnly,
         );
@@ -869,7 +869,7 @@ class LedgerController extends ChangeNotifier {
         await _save();
         rethrow;
       }
-      _knownDigest = vaultDigest(rewrapped);
+      _knownDigest = await fileDigest(rewrapped);
       _sessionKey!.wipe();
       _sessionKey = newKey;
       if (newPassword != currentPassword) await turnOffDeviceOpening(_activeVaultRef!);
@@ -898,7 +898,7 @@ class LedgerController extends ChangeNotifier {
     await VaultFileStore.removeLockMarker(old);
     await _writeLockMarker(copyRef);
     _activeVaultRef = copyRef;
-    _knownDigest = vaultDigest(encrypted);
+    _knownDigest = await fileDigest(encrypted);
     _markSaved(meta);
     await refreshAvailableVaults();
     return copyRef;
@@ -919,7 +919,7 @@ class LedgerController extends ChangeNotifier {
       final me = _activeProfile?.id;
       await _open(
         ref,
-        _OpenedFile(bytes: bytes, digest: vaultDigest(bytes), payload: payload),
+        _OpenedFile(bytes: bytes, digest: await fileDigest(bytes), payload: payload),
         null,
         discardCurrent: true,
       );
@@ -1029,10 +1029,8 @@ class LedgerController extends ChangeNotifier {
   // Saving
   // ---------------------------------------------------------------------------
 
-  /// Tries again to save changes that are not in the file yet.
-  Future<void> saveNow() async {
-    if (_dirty) await _save();
-  }
+  /// Finishes once every change is in the file, or the save has failed.
+  Future<void> saveNow() async => _dirty ? await _save() : await _saving;
 
   /// Writes the open book to its file. Never throws: the change is already in the book, so a
   /// caller that saw an error would make the user enter it twice. [saveStatus] says how it went.
@@ -1067,7 +1065,7 @@ class LedgerController extends ChangeNotifier {
           expectedDigest: _knownDigest,
           forceOverwrite: force,
         );
-        _knownDigest = vaultDigest(encrypted);
+        _knownDigest = await fileDigest(encrypted);
         await _backupAfterSave(encrypted, meta.revision);
         _markSaved(meta);
       } catch (e) {

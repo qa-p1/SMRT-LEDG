@@ -21,7 +21,7 @@ import 'ledger_database.dart';
 ///
 /// Any change to the tables needs a new number here, a step in [LedgerSchema.prepareForUse] and a
 /// test that opens a real file from the previous version (`test/older_files_test.dart`).
-const int kLedgerSchemaVersion = 8;
+const int kLedgerSchemaVersion = 9;
 
 /// Thrown when a file was last saved by a newer app. Opening it here could drop data, so it is refused.
 class NewerSchemaException implements Exception {
@@ -165,6 +165,7 @@ class LedgerSchema {
     if (version >= 2 && version <= 5) _upgrade(db, 6, _addV6);
     if (version >= 2 && version <= 6) _upgrade(db, 7, _addV7);
     if (version >= 2 && version <= 7) _upgrade(db, 8, _addV8);
+    if (version >= 2 && version <= 8) _upgrade(db, 9, _addV9);
     createLatest(db);
     if (version == 2 || version == 3) LedgerDatabase(db).finishUpgradeToV4();
   }
@@ -273,6 +274,94 @@ class LedgerSchema {
         db.execute('ROLLBACK;');
       } catch (_) {}
       throw VaultMigrationException('The file could not be upgraded: $e. It has not been changed.');
+    }
+  }
+
+  /// Phase 7: fields the person makes up, favourites, and staff with their attendance and pay.
+  static void _addV9(CommonDatabase db) {
+    const text = "TEXT NOT NULL DEFAULT ''";
+    const zero = 'INTEGER NOT NULL DEFAULT 0';
+    // The old index was chosen for "not deleted", which is nearly every entry, and made every list slow.
+    db.execute('DROP INDEX IF EXISTS idx_vouchers_deleted;');
+    db.execute('CREATE INDEX IF NOT EXISTS idx_vouchers_bin ON vouchers(deleted_at) WHERE deleted_at IS NOT NULL;');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS custom_fields (
+        id TEXT PRIMARY KEY,
+        record_kind TEXT NOT NULL,
+        name TEXT NOT NULL,
+        field_kind TEXT NOT NULL DEFAULT 'text',
+        choices $text,
+        on_paper $zero,
+        position $zero,
+        is_archived $zero,
+        created_at TEXT NOT NULL
+      );
+    ''');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS custom_values (
+        field_id TEXT NOT NULL REFERENCES custom_fields(id) ON DELETE RESTRICT,
+        record_id TEXT NOT NULL,
+        value TEXT NOT NULL,
+        PRIMARY KEY (field_id, record_id)
+      );
+    ''');
+    db.execute('CREATE INDEX IF NOT EXISTS idx_custom_values_record ON custom_values(record_id);');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS favourites (
+        kind TEXT NOT NULL, record_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (kind, record_id)
+      );
+    ''');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS staff (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        phone $text,
+        job $text,
+        joined_on TEXT NOT NULL,
+        left_on TEXT,
+        weekly_off $zero,
+        pay_to $text,
+        pf_no $text,
+        esi_no $text,
+        note $text,
+        is_archived $zero,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    ''');
+    // What a person earns, from a day on. An older slip keeps what it was made with.
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS staff_pay (
+        staff_id TEXT NOT NULL REFERENCES staff(id) ON DELETE RESTRICT,
+        from_day TEXT NOT NULL,
+        plan_json TEXT NOT NULL,
+        PRIMARY KEY (staff_id, from_day)
+      );
+    ''');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS attendance (
+        staff_id TEXT NOT NULL REFERENCES staff(id) ON DELETE RESTRICT,
+        day TEXT NOT NULL,
+        mark TEXT NOT NULL,
+        extra_minutes $zero,
+        note $text,
+        PRIMARY KEY (staff_id, day)
+      );
+    ''');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS payslips (
+        id TEXT PRIMARY KEY,
+        staff_id TEXT NOT NULL REFERENCES staff(id) ON DELETE RESTRICT,
+        month TEXT NOT NULL,
+        voucher_id TEXT NOT NULL REFERENCES vouchers(id) ON DELETE RESTRICT,
+        slip_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+    ''');
+    ensureColumn(db, 'vouchers', 'staff_id', 'TEXT');
+    db.execute('CREATE INDEX IF NOT EXISTS idx_vouchers_staff ON vouchers(staff_id) WHERE staff_id IS NOT NULL;');
+    for (final code in const ['2620', '2621', '5112']) {
+      db.execute("UPDATE accounts SET code = code || 'U' WHERE code = ? AND is_system = 0;", [code]);
     }
   }
 
@@ -1130,6 +1219,7 @@ class LedgerSchema {
     _addV6(db);
     _addV7(db);
     _addV8(db);
+    _addV9(db);
     _createInvoiceNumberGuard(db);
 
     // Performance indexes (tuned for 100k+ vouchers & 5k+ parties §5 #15)
@@ -1138,9 +1228,6 @@ class LedgerSchema {
     );
     db.execute(
       'CREATE INDEX IF NOT EXISTS idx_vouchers_date_seq ON vouchers(entry_date DESC, entry_seq DESC);',
-    );
-    db.execute(
-      'CREATE INDEX IF NOT EXISTS idx_vouchers_deleted ON vouchers(deleted_at, status);',
     );
     // The next free number is looked up for every entry.
     db.execute('DROP INDEX IF EXISTS idx_vouchers_type;');
@@ -1225,6 +1312,8 @@ class LedgerSchema {
       (SystemAccountCodes.reverseChargePayable, 'GST Payable, Reverse Charge', AccountGroup.liabilities, 'Duties & Taxes'),
       (SystemAccountCodes.loansTaken, 'Loans & Borrowings', AccountGroup.liabilities, 'Loans'),
       (SystemAccountCodes.accruedExpenses, 'Accrued Expenses', AccountGroup.liabilities, 'Current Liabilities'),
+      (SystemAccountCodes.salaryPayable, 'Salary Owed to Staff', AccountGroup.liabilities, 'Current Liabilities'),
+      (SystemAccountCodes.staffDuesPayable, 'PF, ESI and Professional Tax to Pay', AccountGroup.liabilities, 'Current Liabilities'),
       (SystemAccountCodes.incomeInAdvance, 'Income Received in Advance', AccountGroup.liabilities, 'Current Liabilities'),
       (SystemAccountCodes.provisions, 'Provisions', AccountGroup.liabilities, 'Current Liabilities'),
       (SystemAccountCodes.capital, 'Capital Account', AccountGroup.equity, 'Capital'),
@@ -1253,6 +1342,7 @@ class LedgerSchema {
       (SystemAccountCodes.discountAllowed, 'Discount Allowed', AccountGroup.expenses, 'Indirect Expenses'),
       (SystemAccountCodes.assetLoss, 'Loss on Sale of Assets', AccountGroup.expenses, 'Indirect Expenses'),
       (SystemAccountCodes.interestPaid, 'Interest Paid', AccountGroup.expenses, 'Indirect Expenses'),
+      (SystemAccountCodes.staffSocialSecurity, 'Employer PF and ESI', AccountGroup.expenses, 'Indirect Expenses'),
       (SystemAccountCodes.currencyLoss, 'Exchange Rate Loss', AccountGroup.expenses, 'Indirect Expenses'),
     ];
 

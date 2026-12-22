@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -282,7 +283,7 @@ Future<VaultFileRef> writeVaultBytes(
   var cutShortByUs = false;
   try {
     final bytes = await _FileAccess(ref).read();
-    current = vaultDigest(bytes);
+    current = await fileDigest(bytes);
     if (current != expectedDigest && ref.isInFileProvider) {
       cutShortByUs = (await readUnsavedCopy(ref))?.wasCutShortAs(bytes) ?? false;
     }
@@ -312,7 +313,7 @@ Future<VaultFileRef> writeVaultBytes(
     await keepUnsavedCopy(ref, UnsavedCopy(bytes: encryptedBytes, baseDigest: current ?? ''));
     final handle = await _FileAccess(ref).write(encryptedBytes);
     saved = ref.copyWith(platformHandle: handle);
-    if (vaultDigest(await _FileAccess(saved).read()) != vaultDigest(encryptedBytes)) {
+    if (!listEquals(await _FileAccess(saved).read(), encryptedBytes)) {
       throw FileSystemException('The file was not written completely', ref.fileName);
     }
   } else {
