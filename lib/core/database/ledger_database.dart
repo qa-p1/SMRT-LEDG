@@ -2009,6 +2009,11 @@ class LedgerDatabase {
     );
   }
 
+  String _incomeAccountForCategory(String category) =>
+      _ownAccountOf(category, isIncome: true) ??
+      // What was sold for cash without a bill is a sale like any other.
+      _systemAccountId(category.toLowerCase() == 'sales & services' ? SystemAccountCodes.sales : SystemAccountCodes.directIncome);
+
   String _expenseAccountForCategory(String category) {
     if (_ownAccountOf(category, isIncome: false) case final own?) return own;
     final lower = category.toLowerCase();
@@ -2090,7 +2095,7 @@ class LedgerDatabase {
       case VoucherType.cashIn:
         add(fallbackAcct, gross.paise, 0, note: 'Cash in');
         add(
-          _ownAccountOf(category, isIncome: true) ?? _systemAccountId(SystemAccountCodes.directIncome),
+          _incomeAccountForCategory(category),
           0,
           taxable.paise,
           note: category,
@@ -3115,6 +3120,22 @@ class LedgerDatabase {
     );
   }
 
+  /// What each entry since [from] did to cash and bank, or to one account of them. Moving money between
+  /// two of them is in the list with zero. An entry that moved nothing is not.
+  Map<String, Money> moneyByEntry({DateTime? from, String? accountId}) => {
+        for (final r in db.select(
+          '''
+          SELECT v.id, SUM(j.debit_paise - j.credit_paise) AS n
+          FROM journal_lines j INNER JOIN vouchers v ON v.id = j.voucher_id INNER JOIN accounts a ON a.id = j.account_id
+          WHERE a.payment_account_type IS NOT NULL AND v.voucher_type != 'opening' AND v.deleted_at IS NULL
+            AND v.status != 'cancelled' AND v.entry_date >= ?1 AND (?2 IS NULL OR a.id = ?2)
+          GROUP BY v.id;
+          ''',
+          [from == null ? '' : _dayText(from), accountId],
+        ))
+          r['id'] as String: Money.paise((r['n'] as num).toInt()),
+      };
+
   /// Costs entered for [day], other than purchase bills.
   Money _expensesOn(DateTime day) => Money.paise((db.select(
         '''
@@ -3426,167 +3447,6 @@ class LedgerDatabase {
       netProfitOrLoss: pnl.netProfit,
       totalAssets: Money.paise(totalAssets),
       totalLiabilitiesAndEquity: Money.paise(totalLiabEq),
-    );
-  }
-
-  GstSummaryReport getGstSummary({DateTime? startDate, DateTime? endDate}) {
-    final clauses = <String>[
-      'i.gst_applied = 1',
-      'i.deleted_at IS NULL',
-      "i.status != 'cancelled'",
-    ];
-    final args = <Object?>[];
-    if (startDate != null) {
-      clauses.add('i.invoice_date >= ?');
-      args.add(DateTime(startDate.year, startDate.month, startDate.day).toIso8601String());
-    }
-    if (endDate != null) {
-      clauses.add('i.invoice_date <= ?');
-      args.add(DateTime(endDate.year, endDate.month, endDate.day, 23, 59, 59).toIso8601String());
-    }
-    final where = 'WHERE ${clauses.join(' AND ')}';
-
-    final invRows = db.select(
-      '''
-      SELECT i.*, COALESCE(p.gstin, '') AS party_gstin
-      FROM invoices i
-      LEFT JOIN parties p ON p.id = i.party_id
-      $where;
-      ''',
-      args,
-    );
-
-    var outTax = 0, outC = 0, outS = 0, outI = 0, outCess = 0;
-    var b2bTax = 0, b2cTax = 0, outCount = 0;
-    var inTax = 0, inC = 0, inS = 0, inI = 0, inCess = 0, inCount = 0;
-
-    for (final r in invRows) {
-      final type = r['doc_type'] as String;
-      final taxable = ((r['taxable_paise'] as num?) ?? 0).toInt();
-      final cgst = ((r['cgst_paise'] as num?) ?? 0).toInt();
-      final sgst = ((r['sgst_paise'] as num?) ?? 0).toInt();
-      final igst = ((r['igst_paise'] as num?) ?? 0).toInt();
-      final cess = ((r['cess_paise'] as num?) ?? 0).toInt();
-      final gstin = ((r['party_gstin'] as String?) ?? '').trim();
-
-      if (type == VoucherType.saleInvoice.value) {
-        outCount++;
-        outTax += taxable;
-        outC += cgst;
-        outS += sgst;
-        outI += igst;
-        outCess += cess;
-        if (gstin.isNotEmpty) {
-          b2bTax += taxable;
-        } else {
-          b2cTax += taxable;
-        }
-      } else if (type == VoucherType.purchaseBill.value) {
-        inCount++;
-        inTax += taxable;
-        inC += cgst;
-        inS += sgst;
-        inI += igst;
-        inCess += cess;
-      }
-    }
-
-    final itemRows = db.select(
-      '''
-      SELECT it.*, i.doc_type
-      FROM invoice_items it
-      INNER JOIN invoices i ON i.id = it.invoice_id
-      $where;
-      ''',
-      args,
-    );
-
-    final outBuckets = <int, List<int>>{};
-    final inBuckets = <int, List<int>>{};
-    final hsnMap = <String, List<dynamic>>{};
-
-    for (final r in itemRows) {
-      final type = r['doc_type'] as String;
-      final rateBps = ((r['gst_rate_bps'] as num?) ?? 0).toInt();
-      final taxVal = ((r['taxable_paise'] as num?) ?? 0).toInt();
-      final cgst = ((r['cgst_paise'] as num?) ?? 0).toInt();
-      final sgst = ((r['sgst_paise'] as num?) ?? 0).toInt();
-      final igst = ((r['igst_paise'] as num?) ?? 0).toInt();
-      final cess = ((r['cess_paise'] as num?) ?? 0).toInt();
-
-      final target = type == VoucherType.saleInvoice.value ? outBuckets : inBuckets;
-      final acc = target.putIfAbsent(rateBps, () => [0, 0, 0, 0, 0, 0]);
-      acc[0] += taxVal;
-      acc[1] += cgst;
-      acc[2] += sgst;
-      acc[3] += igst;
-      acc[4] += cess;
-      acc[5] += 1;
-
-      if (type == VoucherType.saleInvoice.value) {
-        final hsn = ((r['hsn_sac'] as String?) ?? '').trim();
-        final key = hsn.isEmpty ? 'UNSPECIFIED' : hsn;
-        final unit = (r['unit'] as String?) ?? 'PCS';
-        final qtyMilli = ((r['quantity_milli'] as num?) ?? 0).toInt();
-        final h = hsnMap.putIfAbsent(key, () => [0, unit, 0, 0, 0, 0, 0]);
-        h[0] = (h[0] as int) + qtyMilli;
-        h[2] = (h[2] as int) + taxVal;
-        h[3] = (h[3] as int) + cgst;
-        h[4] = (h[4] as int) + sgst;
-        h[5] = (h[5] as int) + igst;
-        h[6] = (h[6] as int) + cess;
-      }
-    }
-
-    List<GstRateBucket> mapBuckets(Map<int, List<int>> m) {
-      final keys = m.keys.toList()..sort();
-      return keys.map((bps) {
-        final v = m[bps]!;
-        return GstRateBucket(
-          rate: RateBps(bps),
-          taxableValue: Money.paise(v[0]),
-          cgst: Money.paise(v[1]),
-          sgst: Money.paise(v[2]),
-          igst: Money.paise(v[3]),
-          cess: Money.paise(v[4]),
-          invoiceCount: v[5],
-        );
-      }).toList();
-    }
-
-    final hsnRows = hsnMap.entries.map((e) {
-      final v = e.value;
-      return HsnSummaryRow(
-        hsnSac: e.key,
-        quantity: QtyMilli(v[0] as int),
-        unit: v[1] as String,
-        taxableValue: Money.paise(v[2] as int),
-        cgst: Money.paise(v[3] as int),
-        sgst: Money.paise(v[4] as int),
-        igst: Money.paise(v[5] as int),
-        cess: Money.paise(v[6] as int),
-      );
-    }).toList()
-      ..sort((a, b) => b.taxableValue.compareTo(a.taxableValue));
-
-    return GstSummaryReport(
-      outwardTaxable: Money.paise(outTax),
-      outwardCgst: Money.paise(outC),
-      outwardSgst: Money.paise(outS),
-      outwardIgst: Money.paise(outI),
-      outwardCess: Money.paise(outCess),
-      b2bTaxable: Money.paise(b2bTax),
-      b2cTaxable: Money.paise(b2cTax),
-      outwardInvoiceCount: outCount,
-      inwardTaxable: Money.paise(inTax),
-      inwardCgst: Money.paise(inC),
-      inwardSgst: Money.paise(inS),
-      inwardIgst: Money.paise(inI),
-      inwardCess: Money.paise(inCess),
-      inwardInvoiceCount: inCount,
-      outwardRateBuckets: mapBuckets(outBuckets),
-      inwardRateBuckets: mapBuckets(inBuckets),
-      hsnRows: hsnRows,
     );
   }
 

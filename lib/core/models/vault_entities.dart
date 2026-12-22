@@ -473,6 +473,9 @@ class RecurringKhataRule {
   final PaymentMode paymentMode;
   final String? accountId;
   final String narration;
+
+  /// What the expense or income is for. Empty for goods or money of a party.
+  final String category;
   final bool isActive;
   final DateTime createdAt;
 
@@ -493,6 +496,7 @@ class RecurringKhataRule {
     this.paymentMode = PaymentMode.credit,
     this.accountId,
     this.narration = '',
+    this.category = '',
     this.isActive = true,
     required this.createdAt,
   });
@@ -524,6 +528,7 @@ class RecurringKhataRule {
       paymentMode: PaymentMode.fromValue(row['payment_mode'] as String?),
       accountId: row['account_id'] as String?,
       narration: (row['narration'] as String?) ?? '',
+      category: (row['category'] as String?) ?? '',
       isActive: ((row['is_active'] as num?)?.toInt() ?? 1) == 1,
       createdAt: DateTime.tryParse((row['created_at'] as String?) ?? '') ??
           DateTime.now(),

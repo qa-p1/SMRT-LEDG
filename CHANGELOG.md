@@ -87,5 +87,22 @@ All notable changes to **SMRT Ledger** are documented in this file.
 - A message at the bottom no longer covers the buttons after a mistake is put right.
 - The list at the side scrolls when the window is low.
 
+### Phase 5 — Accounts, banking, expenses and reports
+- **Bank statements:** import Excel or CSV, and the app finds the columns itself. Lines that surely fit an entry are matched; the rest become an entry in a few taps, and the app remembers what you chose. It shows what the bank should have next to what it says.
+- **Assets** with yearly depreciation by either method, and profit or loss when sold. **Loans** taken or given, with instalments split into interest and loan. **Month end:** costs paid in advance or not billed yet count in the month they belong to.
+- **Journal entries** with as many lines as needed, your own accounts and categories, partners, cost centres and tags.
+- **Approvals:** staff can be made to ask before an expense above an amount you choose. It is in the books only after a yes.
+- **A photo of a bill** fills in the amount, date and number on iPhone, Mac and Android. The photo is read on the device, and nothing is filled in until you tap "Use".
+- **Small suppliers:** bills of micro and small enterprises with the last day to pay them.
+- **Reports:** over 30 ready-made ones, a search, and your own reports with groups, columns and filters. Tap a line to see what is behind it. Profit and loss and the balance sheet can stand next to an earlier time. New: cash flow, sales and purchase registers, discounts, cancelled and deleted.
+- **First page:** what needs a look today, today's figures, and the money expected in the next four weeks.
+- Repeating expenses have a category, so rent is posted as rent.
+
+**Fixed**
+- The cashbook left out entries that moved money in another way than a payment, such as a journal.
+- Goods bought or sold for cash without a bill count in the gross profit, not as a running cost or other income.
+- The number of today's collections and expenses follows the money, not the kind of entry.
+- Statements with two columns fit on a phone.
+
 ## [0.1.0] - 2026-12-21
 - Initial cross-platform Flutter release with encrypted `.smrtledg` v1 container (PBKDF2-HMAC-SHA256 + AES-256-GCM + GZip + in-memory SQLite 3 VFS), Party Khata, Cashbook, GST ON/OFF billing, PDF/CSV exports, and responsive mobile/tablet/desktop UI.

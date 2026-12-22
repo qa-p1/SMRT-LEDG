@@ -8,17 +8,17 @@
 
 ## Summary Counts
 
-| Section | Total Items | DONE | PARTIAL | MISSING |
+| Section | Total Items | DONE | PARTIAL | MISSING or DEFERRED |
 | --- | ---: | ---: | ---: | ---: |
 | **§3 Phase 1 — Foundations** | 9 | 6 | 3 | 0 |
 | **§4 Phase 2 — Core Khata, Parties, Collections** | 37 | 37 | 0 | 0 |
 | **§4 Phase 3 — Billing, Payments & GST** | 26 | 24 | 2 | 0 |
 | **§4 Phase 4 — Items & Inventory + POS** | 15 | 15 | 0 | 0 |
-| **§4 Phase 5 — Accounting, Banking, Expenses, Reports** | 25 | 1 | 10 | 14 |
+| **§4 Phase 5 — Accounting, Banking, Expenses, Reports** | 25 | 24 | 0 | 1 (deferred: several currencies, optional) |
 | **§4 Phase 6 — Data Safety, Import/Export, Security** | 10 | 1 | 4 | 5 |
 | **§4 Phase 7 — Platform Polish, UX, Localization** | 12 | 1 | 4 | 7 |
 | **§5 Edge-Case Test Matrix** | 16 | 14 | 0 | 2 |
-| **TOTAL** | **150** | **99** | **23** | **28** |
+| **TOTAL** | **150** | **122** | **13** | **15** |
 
 ---
 

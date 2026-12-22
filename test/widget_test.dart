@@ -200,16 +200,16 @@ void main() {
       );
 
       // Check GST Summary: CGST 900 + SGST 900 + IGST 600 = 2400 Output GST
-      final gst = ledger.getGstSummary();
-      expect(gst.outwardCgst, Money.rupees(900));
-      expect(gst.outwardSgst, Money.rupees(900));
-      expect(gst.outwardIgst, Money.rupees(600));
-      expect(gst.totalOutputTax, Money.rupees(2400));
+      List<Money> outputGst() => [
+            for (final code in const [SystemAccountCodes.outputCgst, SystemAccountCodes.outputSgst, SystemAccountCodes.outputIgst])
+              ledger.getChartOfAccounts().firstWhere((a) => a.code == code).currentBalance.abs(),
+          ];
+      expect(outputGst(), [Money.rupees(900), Money.rupees(900), Money.rupees(600)]);
 
       // 3. Toggle GST OFF and verify non-GST billing works while preserving history
       ledger.setGstEnabled(false);
       expect(ledger.getBusinessProfile().gstEnabled, isFalse);
-      expect(ledger.getGstSummary().totalOutputTax, Money.rupees(2400));
+      expect(outputGst(), [Money.rupees(900), Money.rupees(900), Money.rupees(600)]);
 
       // 4. Contra transfer Cash -> Bank (₹4,000)
       ledger.addLedgerEntry(

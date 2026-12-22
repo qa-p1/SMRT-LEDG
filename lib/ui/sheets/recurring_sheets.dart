@@ -8,6 +8,7 @@ import '../../core/state/ledger_controller.dart';
 import '../../core/utils/date_helpers.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/form_fields.dart';
 import '../widgets/party_picker.dart';
 import '../widgets/sheet_parts.dart';
 
@@ -189,6 +190,7 @@ class _RecurringRuleSheetState extends State<RecurringRuleSheet> {
   late bool _byQuantity = _old?.quantity != null;
   late bool _onCredit = (_old?.paymentMode ?? PaymentMode.credit) == PaymentMode.credit;
   late String? _accountId = _old?.accountId;
+  late String _category = (_old?.category ?? '').isEmpty ? 'General' : _old!.category;
   bool _saving = false;
 
   bool get _needsParty => _type == VoucherType.youGave || _type == VoucherType.youGot;
@@ -246,6 +248,7 @@ class _RecurringRuleSheetState extends State<RecurringRuleSheet> {
                 : PaymentMode.bankTransfer,
         accountId: credit ? null : account?.id,
         narration: _note.text.trim(),
+        category: _needsParty ? '' : _category,
         isActive: _old?.isActive ?? true,
       ),
       success: 'Recurring entry saved.',
@@ -300,6 +303,14 @@ class _RecurringRuleSheetState extends State<RecurringRuleSheet> {
               style: const TextStyle(fontSize: 13),
             ),
           ),
+        ],
+        if (!_needsParty) ...[
+          CategoryField(
+            value: _category,
+            isIncome: _type == VoucherType.cashIn,
+            onChanged: (v) => setState(() => _category = v),
+          ),
+          const SizedBox(height: 12),
         ],
         if (!_needsParty || !_onCredit) ...[
           DropdownButtonFormField<String>(

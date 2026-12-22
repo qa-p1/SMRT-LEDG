@@ -8,9 +8,11 @@ import 'package:image/image.dart' as img;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:smrt_ledger/core/constants/accounting_constants.dart';
 import 'package:smrt_ledger/core/crypto/smrt_vault_codec.dart';
+import 'package:smrt_ledger/core/database/ledger_database.dart';
 import 'package:smrt_ledger/core/device/bill_reader.dart';
 import 'package:smrt_ledger/core/device/photos.dart';
 import 'package:smrt_ledger/core/models/bill_draft.dart';
+import 'package:smrt_ledger/core/models/books.dart';
 import 'package:smrt_ledger/core/models/ledger_entry.dart';
 import 'package:smrt_ledger/core/models/money.dart';
 import 'package:smrt_ledger/core/services/bill_text.dart';
@@ -418,6 +420,55 @@ void main() {
       Photos.pick = pick;
       BillReader.pieces = pieces;
     }
+  });
+
+  testWidgets('the cashbook shows every entry that moved money', (tester) async {
+    await openApp(tester);
+    await tester.runAsync(() async {
+      final cash = ctrl.accounts.first.id;
+      final bank = await ctrl.savePaymentAccount(name: 'HDFC Bank', accountType: AccountType.bank);
+      final code = {for (final a in ctrl.chartOfAccounts) a.code: a.id};
+      await ctrl.saveOwnLines(type: VoucherType.journal, date: DateTime.now(), narration: 'Two costs at once', lines: [
+        EntryLine(accountId: code[SystemAccountCodes.rentAndUtilities]!, debit: rs(700)),
+        EntryLine(accountId: code[SystemAccountCodes.bankCharges]!, debit: rs(50)),
+        EntryLine(accountId: cash, credit: rs(750)),
+      ]);
+      await ctrl.addLedgerEntry(voucherType: VoucherType.contra, amount: rs(4000), accountId: cash, toAccountId: bank);
+      await ctrl.addLedgerEntry(voucherType: VoucherType.youGave, partyId: asha, amount: rs(999), paymentMode: PaymentMode.credit);
+    });
+    await tester.pumpAndSettle();
+    await tapText(tester, 'Cashbook');
+    expect(find.text('Cashbook Entries (2)'), findsOneWidget);
+    expect(find.text('-₹750.00'), findsWidgets);
+    await tester.drag(find.text('All Accounts'), const Offset(-500, 0));
+    await tester.pumpAndSettle();
+    await tapText(tester, 'HDFC Bank');
+    expect(find.text('Cashbook Entries (1)'), findsOneWidget);
+    expect(find.text('+₹4,000.00'), findsOneWidget);
+  });
+
+  test('goods bought and sold for cash without a bill are in the gross profit', () async {
+    final c = await openTestApp(openingCash: rs(5000));
+    await c.addLedgerEntry(voucherType: VoucherType.cashIn, amount: rs(900), category: 'Sales & Services');
+    await c.addLedgerEntry(voucherType: VoucherType.cashOut, amount: rs(600), category: 'Goods & Inventory');
+    await c.addLedgerEntry(voucherType: VoucherType.cashOut, amount: rs(100), category: 'Rent & Utilities');
+    await c.addLedgerEntry(voucherType: VoucherType.cashIn, amount: rs(40), category: 'General');
+    final p = c.getProfitTable([(from: DateTime(2000), to: DateTime.now())])!;
+    Object? line(String name) => p.rows.firstWhere((r) => '${r.first}'.trim() == name).last;
+    expect(line('Gross profit'), rs(300));
+    expect((p.totals ?? p.rows.last).last, rs(240));
+  });
+
+  test('a repeating expense is no way around asking', () async {
+    final c = await openTestApp(openingCash: rs(5000));
+    await c.setAskAbove(rs(500));
+    await actAs(c, ProfileRole.staff);
+    Future<String> rule(num amount) => c.saveRecurringKhataRule(
+          title: 'Tea', voucherType: VoucherType.cashOut, amount: rs(amount), nextRunDate: DateTime.now(), paymentMode: PaymentMode.cash, //
+        );
+    await expectLater(rule(501), throwsA(isA<PermissionDeniedException>()));
+    await rule(500);
+    expect(c.recurringRules, hasLength(1));
   });
 
   testWidgets('people without the right to balances see no accounts', (tester) async {

@@ -11,6 +11,8 @@ import '../sheets/quick_entry_sheet.dart';
 import '../sheets/vault_security_sheets.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/page_frame.dart';
+import 'bank_screen.dart';
 
 enum _CashPeriod { today, week, month, all }
 
@@ -25,6 +27,7 @@ class CashbookScreen extends StatefulWidget {
 class _CashbookScreenState extends State<CashbookScreen> {
   String? _selectedAccountId; // null = All Accounts
   _CashPeriod _period = _CashPeriod.month;
+  int _shown = 100;
 
   DateTime? _periodStart() {
     final now = DateTime.now();
@@ -47,31 +50,17 @@ class _CashbookScreenState extends State<CashbookScreen> {
     final accounts = ctrl.accounts;
     final start = _periodStart();
 
-    final entries = ctrl
-        .queryEntries(startDate: start, accountId: _selectedAccountId)
-        .where(
-          (e) =>
-              e.voucherType == VoucherType.youGot ||
-              e.voucherType == VoucherType.youGave ||
-              e.voucherType == VoucherType.cashIn ||
-              e.voucherType == VoucherType.cashOut ||
-              e.voucherType == VoucherType.contra,
-        )
-        .toList();
-
+    // By what moved, not by the kind of entry: a loan instalment or a journal moves money too.
+    final moved = ctrl.moneyByEntry(from: start, accountId: _selectedAccountId);
+    final entries = [for (final e in ctrl.queryEntries(startDate: start)) if (moved.containsKey(e.id)) e];
     var periodIn = Money.zero;
     var periodOut = Money.zero;
     for (final e in entries) {
-      if (e.voucherType == VoucherType.contra) {
-        if (_selectedAccountId != null) {
-          if (e.toAccountId == _selectedAccountId) periodIn += e.amount;
-          if (e.accountId == _selectedAccountId) periodOut += e.amount;
-        }
-      } else if (e.voucherType == VoucherType.youGot ||
-          e.voucherType == VoucherType.cashIn) {
-        periodIn += e.amount;
+      final m = moved[e.id]!;
+      if (m.isNegative) {
+        periodOut += m.abs();
       } else {
-        periodOut += e.amount;
+        periodIn += m;
       }
     }
 
@@ -110,6 +99,14 @@ class _CashbookScreenState extends State<CashbookScreen> {
                       ],
                     ),
                   ),
+                  if (ctrl.canUseBooks) ...[
+                    IconButton(
+                      tooltip: 'Bank statements',
+                      onPressed: () => openPage<void>(context, const BankScreen(), maxWidth: 1000),
+                      icon: const Icon(LucideIcons.landmark, size: 18),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
                   if (ctrl.canEdit) OutlinedButton.icon(
                     onPressed: () => showSmrtSheet(
                       context: context,
@@ -147,7 +144,9 @@ class _CashbookScreenState extends State<CashbookScreen> {
                     return _accountCard(
                       context,
                       title: acct.name,
-                      subtitle: acct.accountType.label,
+                      subtitle: acct.overdraftLimit.isPositive
+                          ? '${bal(acct.currentBalance + acct.overdraftLimit)} left with overdraft'
+                          : acct.accountType.label,
                       balance: bal(acct.currentBalance),
                       icon: acct.accountType == AccountType.cash ||
                               acct.accountType == AccountType.pettyCash
@@ -314,10 +313,17 @@ class _CashbookScreenState extends State<CashbookScreen> {
                   child: ListView.separated(
                     shrinkWrap: true,
                     physics: const NeverScrollableScrollPhysics(),
-                    itemCount: entries.length,
+                    itemCount: entries.length < _shown ? entries.length : _shown,
                     separatorBuilder: (_, _) => const Divider(height: 1),
                     itemBuilder: (context, idx) =>
-                        _cashRow(context, entries[idx], c, fmt),
+                        _cashRow(context, entries[idx], moved[entries[idx].id]!, c, fmt),
+                  ),
+                ),
+              if (entries.length > _shown)
+                Center(
+                  child: TextButton(
+                    onPressed: () => setState(() => _shown += 100),
+                    child: Text('Show more (${entries.length - _shown} left)'),
                   ),
                 ),
             ],
@@ -430,12 +436,12 @@ class _CashbookScreenState extends State<CashbookScreen> {
   Widget _cashRow(
     BuildContext context,
     LedgerEntry e,
+    Money moved,
     SmrtColors c,
     String Function(Money) fmt,
   ) {
-    final isIn = e.voucherType == VoucherType.youGot ||
-        e.voucherType == VoucherType.cashIn;
-    final isContra = e.voucherType == VoucherType.contra;
+    final isIn = moved.isPositive;
+    final isContra = moved.isZero;
     final color = isContra ? c.brand : (isIn ? c.credit : c.debit);
 
     return ListTile(
@@ -473,7 +479,7 @@ class _CashbookScreenState extends State<CashbookScreen> {
         overflow: TextOverflow.ellipsis,
       ),
       trailing: Text(
-        '${isContra ? "" : (isIn ? "+" : "-")}${fmt(e.amount)}',
+        '${isContra ? "" : (isIn ? "+" : "-")}${fmt(isContra ? e.amount : moved.abs())}',
         style: SmrtTheme.numeric(size: 14.5, color: color),
       ),
     );

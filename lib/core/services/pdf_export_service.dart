@@ -8,7 +8,6 @@ import '../models/business_profile.dart';
 import '../models/ledger_entry.dart';
 import '../models/money.dart';
 import '../models/party.dart';
-import '../models/report_models.dart';
 import '../utils/date_helpers.dart';
 import 'bill_pdf.dart';
 
@@ -295,103 +294,6 @@ class PdfExportService {
       ),
     );
 
-    return pdf.save();
-  }
-
-  static Future<Uint8List> generateOutstandingPdf({
-    required BusinessProfile business,
-    required List<AgingRow> receivables,
-    required List<AgingRow> payables,
-  }) async {
-    final theme = await PdfExportService.theme();
-    final pdf = pw.Document(theme: theme);
-    String fmt(Money v) => v.format(
-          symbol: business.currencySymbol,
-          indianGrouping: business.indianNumbering,
-        );
-
-    pdf.addPage(
-      pw.MultiPage(
-        pageFormat: PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.all(28),
-        build: (context) => [
-          pw.Text(
-            '${business.businessName} — Party Outstanding & Aging Report',
-            style: pw.TextStyle(
-              fontSize: 15,
-              fontWeight: pw.FontWeight.bold,
-              color: _brandTeal,
-            ),
-          ),
-          pw.Text(
-            'Generated on ${DateHelpers.dateTime.format(DateTime.now())}',
-            style: pw.TextStyle(fontSize: 8.5, color: _muted),
-          ),
-          pw.SizedBox(height: 14),
-          pw.Text(
-            'RECEIVABLES (TO COLLECT)',
-            style: pw.TextStyle(
-              fontSize: 10,
-              fontWeight: pw.FontWeight.bold,
-              color: _emerald,
-            ),
-          ),
-          pw.SizedBox(height: 6),
-          pw.TableHelper.fromTextArray(
-            border: pw.TableBorder.all(color: _border, width: 0.5),
-            headerDecoration: pw.BoxDecoration(color: _tint),
-            headerStyle:
-                pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold),
-            cellStyle: const pw.TextStyle(fontSize: 8.5),
-            headers: ['Party', 'Current', '1–30d', '31–60d', '61–90d', '90+d', 'Total'],
-            data: receivables
-                .map(
-                  (r) => [
-                    r.partySummary.party.name,
-                    fmt(r.currentAmount),
-                    fmt(r.days1To30),
-                    fmt(r.days31To60),
-                    fmt(r.days61To90),
-                    fmt(r.days90Plus),
-                    fmt(r.partySummary.netBalance.abs()),
-                  ],
-                )
-                .toList(),
-          ),
-          pw.SizedBox(height: 16),
-          pw.Text(
-            'PAYABLES (TO GIVE)',
-            style: pw.TextStyle(
-              fontSize: 10,
-              fontWeight: pw.FontWeight.bold,
-              color: _crimson,
-            ),
-          ),
-          pw.SizedBox(height: 6),
-          pw.TableHelper.fromTextArray(
-            border: pw.TableBorder.all(color: _border, width: 0.5),
-            headerDecoration: pw.BoxDecoration(color: _tint),
-            headerStyle:
-                pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold),
-            cellStyle: const pw.TextStyle(fontSize: 8.5),
-            headers: ['Party', 'Current', '1–30d', '31–60d', '61–90d', '90+d', 'Total'],
-            data: payables
-                .map(
-                  (r) => [
-                    r.partySummary.party.name,
-                    fmt(r.currentAmount),
-                    fmt(r.days1To30),
-                    fmt(r.days31To60),
-                    fmt(r.days61To90),
-                    fmt(r.days90Plus),
-                    fmt(r.partySummary.netBalance.abs()),
-                  ],
-                )
-                .toList(),
-          ),
-        ],
-      ),
-    );
     return pdf.save();
   }
 

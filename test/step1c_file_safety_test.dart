@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:smrt_ledger/core/models/money.dart';
+import 'package:smrt_ledger/core/models/report_table.dart';
 import 'package:smrt_ledger/core/state/ledger_controller.dart';
 import 'package:smrt_ledger/core/storage/vault_file_store.dart';
 import 'package:smrt_ledger/core/storage/vault_file_store_io.dart' as io_store;
@@ -368,8 +369,9 @@ void main() {
     test('every export is in the audit log, a cancelled one is not', () async {
       final ctrl = await openTestApp();
       final ref = ctrl.activeVaultRef!;
-      await ctrl.exportPartiesCsv();
-      await ctrl.exportDaybookCsv();
+      ReportTable table(String title) => ReportTable(title: title, columns: const [], rows: const []);
+      await ctrl.exportReport(table('SMRT Parties'), ReportFormat.csv);
+      await ctrl.exportReport(table('Daybook'), ReportFormat.csv);
       await ctrl.exportEncryptedVaultCopy();
       expect(sent, ['SMRT_Parties.csv', ref.fileName]);
       expect(exports(ctrl).length, 2);

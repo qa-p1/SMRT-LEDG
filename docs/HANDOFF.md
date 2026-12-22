@@ -2,7 +2,7 @@
 
 **Branch:** `goat/gifted-franklin-c7bvh3` (from `main` at `c7fdb4c`). Spec: `docs/SPEC.md`. Status per item: `docs/AUDIT.md`.
 
-**State:** step 1 (16 bug fixes), Phase 2 (khata, parties, collections), Phase 3 (bills, payments, GST) and Phase 4 (items, stock, counter) are done. Phase 5 (accounting, banking, expenses, reports) is next.
+**State:** step 1 (16 bug fixes), Phase 2 (khata, parties, collections), Phase 3 (bills, payments, GST), Phase 4 (items, stock, counter) and Phase 5 (accounts, banking, expenses, reports) are done. Phase 6 (data safety, import and export) is next.
 
 ---
 
@@ -22,6 +22,10 @@
 | Items, price lists, godowns | `lib/core/database/items.dart`, called through `lib/core/state/stock_actions.dart` |
 | Stock and what it cost | `lib/core/database/stock.dart`, `lib/core/services/stock_costs.dart` |
 | Counter sales and the day | `lib/core/database/counter.dart`, `lib/ui/screens/counter_*.dart` |
+| Journals, assets, loans, month end, approvals, small suppliers | `lib/core/database/books.dart`, called through `lib/core/state/books_actions.dart`; the arithmetic without a database is in `lib/core/services/schedules.dart` |
+| Bank statements | `lib/core/services/bank_statement.dart` (reading a file), `lib/core/database/banking.dart` (matching) |
+| Reports, forecast, alerts | `lib/core/database/reports.dart`; a report is a `ReportSpec` (`report_spec.dart`), also the ready-made ones |
+| Reading a photographed bill | `lib/core/device/bill_reader.dart` (the device), `lib/core/services/bill_text.dart` (what the text means) |
 | Any report as a table, PDF, Excel or CSV | `ReportTable` in `report_table.dart`, `report_export.dart`, `lib/ui/widgets/report_view.dart` |
 | Tables and upgrades of older files | `lib/core/database/schema.dart` |
 | Reading and writing the file on each platform | `lib/core/storage/vault_file_store*.dart`, `AppDelegate.swift`, `MainActivity.kt` |
@@ -38,7 +42,7 @@ Write it in the database layer inside `runInTransaction` (it can be nested), rec
 - `test/layout_test.dart` opens every screen and sheet at four sizes and fails on any overflow. Add new sheets to it. To look at them: `SMRT_SHOTS=/some/folder flutter test test/layout_test.dart --update-goldens`.
 - `test/bill_pdf_test.dart` makes a bill on every paper. To look at them: `SMRT_PDFS=/some/folder flutter test test/bill_pdf_test.dart`.
 - Never leave an endless animation on a screen the tests open: `pumpAndSettle` waits for it.
-- `test/phase2_flows_test.dart`, `phase3_flows_test.dart` and `phase4_flows_test.dart` tap through the real app. A save finishes in real time, not in the test's pretend time, so after a tap that saves use its `tapAndWait`; otherwise the test hangs.
+- `test/phase2_flows_test.dart`, `phase3_flows_test.dart`, `phase4_flows_test.dart` and `phase5_flows_test.dart` tap through the real app. A save finishes in real time, not in the test's pretend time, so after a tap that saves use its `tapAndWait`; otherwise the test hangs.
 
 ---
 
@@ -100,6 +104,27 @@ Write it in the database layer inside `runInTransaction` (it can be nested), rec
 - A bill put aside is a draft: no number, no stock, no money. An unfinished bill is put aside by itself when the file locks or the person changes.
 - Closing the day compares the counted cash with the opening amount plus all cash since. The difference can be booked as an expense or income.
 
+**Accounts**
+- An entry with its own lines is changed only in the journal editor. Entries made for an asset, a loan or a cost spread over months are changed only there. Removing one of those takes all its entries out, and it can be brought back.
+- The Accounts pages need the right to see balances and profit, and a profile that is not limited to some parties or branches.
+- Approval is off until the owner sets an amount. People who may approve never have to ask. Journals and repeating expenses follow the same limit.
+- Depreciation is posted per asset and financial year from Month end. The suggested rates come from secondary sources and can be changed; the app says to check them with an accountant.
+- Each loan has its own account. For a flat loan that was running before the file, interest is the instalment minus the loan's equal share.
+- Small suppliers: only micro and small enterprises, not traders. 15 days without a written agreement, otherwise the agreed day, at most 45 days.
+- GST due dates are those in force in December 2026 and live in `gst_dates.dart`.
+- "Sales & Services" for cash in goes to Sales, and "Goods & Inventory" for cash out to Purchases, for entries made from now on. Older entries stay where they were posted.
+- Entries of older repeating rules have no category until one is chosen.
+- Several currencies are deferred. The spec calls them optional, and GST returns need rupees anyway. Gain or loss can be booked with a journal entry.
+
+**Bank and photos**
+- A bank match goes away when the entry is cancelled or deleted, or moves another amount on that account.
+- A statement line that is imported again is recognised by day, amount, text, reference and balance.
+- A photographed bill is read with Vision (Apple) or ML Kit (Android, with the model inside the app). Without a clear total nothing is suggested. A GSTIN counts only when its check digit fits.
+
+**Reports**
+- Returns and credit notes count as less in sales and purchases.
+- The old GST summary was removed, because it ignored credit notes. GST returns and the sales reports by HSN and rate replace it.
+
 **Profiles**
 - With more than one profile, every owner needs a PIN. At least one owner always remains.
 - Opening a file with several profiles, or an owner PIN, asks who is using it.
@@ -143,7 +168,6 @@ Write it in the database layer inside `runInTransaction` (it can be nested), rec
 ## 3. What is left
 
 ### Remaining Phases (in order per Build Spec §2)
-- **Phase 5 — Accounting, Banking, Expenses & Reports** (multi-line Accountant vouchers, cost centres, fixed asset register & WDV/SLM depreciation, loans & EMI, prepaid/accrued, optional multi-currency, bank CSV import & auto-match reconciliation, expense categories/recurring/approval flow, MSME 45-day tracker, sales/purchase registers, period-comparison P&L, Cash Flow statement, custom report builder + presets, dashboard cash-flow forecast).
 - **Phase 6 — Data Safety, Import/Export & Security Extras** (automatic rolling encrypted snapshots + restore as separate file §5 #9, open encrypted ZIP export of CSV+JSON, Import wizard for Tally XML/Vyapar/Khatabook/OkCredit/myBillBook/CSV with batch undo, Tally XML export, opt-in biometric/PIN unlock helper, Data Health Check & fix-up wizard).
 - **Phase 7 — Platform Polish, UX, Localization, Benchmark & v0.2.0 Release** (desktop keyboard shortcuts & Ctrl/Cmd+K command palette, global search including amounts, English + Hindi ARB/intl architecture, large-text/high-contrast/a11y, custom fields & module toggles, printer setup, optional Staff & Payroll module, **100k entries + 5k parties benchmark §5 #15** recorded in `docs/AUDIT.md`, bump `pubspec.yaml` to `0.2.0+2`, regenerate `README.md` from final audit).
 

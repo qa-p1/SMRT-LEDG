@@ -8,6 +8,8 @@ import 'package:smrt_ledger/core/constants/accounting_constants.dart';
 import 'package:smrt_ledger/core/database/ledger_database.dart';
 import 'package:smrt_ledger/core/database/phase2_khata_ops.dart';
 import 'package:smrt_ledger/core/models/money.dart';
+import 'package:smrt_ledger/core/models/report_spec.dart';
+import 'package:smrt_ledger/core/models/report_table.dart';
 import 'package:smrt_ledger/core/models/vault_entities.dart';
 import 'package:smrt_ledger/core/services/vcf_contact_parser.dart';
 import 'package:smrt_ledger/core/state/ledger_controller.dart';
@@ -430,10 +432,8 @@ void main() {
           'statement': () => ctrl.exportPartyStatementPdf(party),
           'statement bytes': () => ctrl.buildPartyStatementPdfBytes(party),
           'invoice pdf': () => ctrl.exportInvoicePdf(invoice),
-          'outstanding': () => ctrl.exportOutstandingPdf(),
-          'parties csv': () => ctrl.exportPartiesCsv(),
-          'daybook csv': () => ctrl.exportDaybookCsv(),
-          'gst csv': () => ctrl.exportGstSummaryCsv(),
+          for (final f in ReportFormat.values)
+            'report as ${f.name}': () => ctrl.exportReport(const ReportTable(title: 'T', columns: [], rows: []), f),
         };
 
     test('a read-only profile can change nothing and export nothing', () async {
@@ -639,8 +639,9 @@ void main() {
         permissions: const ProfilePermissions(canViewBalances: false),
       );
       await expectLater(ctrl.exportPartyStatementPdf(p), isDenied);
-      await expectLater(ctrl.exportOutstandingPdf(), isDenied);
-      await expectLater(ctrl.exportPartiesCsv(), isDenied);
+      expect(() => ctrl.getAgeingTable(receivables: true), isDenied);
+      expect(() => ctrl.runReport(ReportPresets.sales.first), isDenied);
+      expect(ctrl.assets, isEmpty);
       expect(() => ctrl.getAgingReport(receivables: true), isDenied);
       expect(ctrl.getCollectTodayList, isDenied);
       expect(ctrl.dashboardStats, isNull);

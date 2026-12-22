@@ -37,7 +37,6 @@ import '../models/report_table.dart';
 import '../models/stock.dart';
 import '../models/vault_entities.dart';
 import '../services/bill_pdf.dart';
-import '../services/csv_export_service.dart';
 import '../services/gst_returns.dart';
 import '../services/gstr2b.dart';
 import '../services/item_import.dart';
@@ -1656,8 +1655,11 @@ class LedgerController extends ChangeNotifier {
     PaymentMode paymentMode = PaymentMode.credit,
     String? accountId,
     String narration = '',
+    String category = '',
     bool isActive = true,
   }) async {
+    // Otherwise a repeating entry would be a way around asking.
+    if (isActive) _assertNeedNotAsk(voucherType, amount);
     late String rid;
     await _commitMutation(
       (_) => Access(
@@ -1682,6 +1684,7 @@ class LedgerController extends ChangeNotifier {
         paymentMode: paymentMode,
         accountId: accountId,
         narration: narration,
+        category: category,
         isActive: isActive,
       );
     });
@@ -2131,6 +2134,10 @@ class LedgerController extends ChangeNotifier {
     );
   }
 
+  /// What each entry did to cash and bank. Only for entries this profile may see.
+  Map<String, Money> moneyByEntry({DateTime? from, String? accountId}) =>
+      _reader(const Access())?.moneyByEntry(from: from, accountId: accountId) ?? const {};
+
   List<AgingRow> getAgingReport({required bool receivables}) => [
         ...?_reader(const Access(balances: true))
             ?.getAgingReport(receivables: receivables)
@@ -2167,28 +2174,6 @@ class LedgerController extends ChangeNotifier {
         netProfitOrLoss: Money.zero,
         totalAssets: Money.zero,
         totalLiabilitiesAndEquity: Money.zero,
-      );
-
-  GstSummaryReport getGstSummary({DateTime? startDate, DateTime? endDate}) =>
-      _reader(const Access(balances: true, wholeBusiness: true))?.getGstSummary(startDate: startDate, endDate: endDate) ??
-      const GstSummaryReport(
-        outwardTaxable: Money.zero,
-        outwardCgst: Money.zero,
-        outwardSgst: Money.zero,
-        outwardIgst: Money.zero,
-        outwardCess: Money.zero,
-        b2bTaxable: Money.zero,
-        b2cTaxable: Money.zero,
-        outwardInvoiceCount: 0,
-        inwardTaxable: Money.zero,
-        inwardCgst: Money.zero,
-        inwardSgst: Money.zero,
-        inwardIgst: Money.zero,
-        inwardCess: Money.zero,
-        inwardInvoiceCount: 0,
-        outwardRateBuckets: [],
-        inwardRateBuckets: [],
-        hsnRows: [],
       );
 
   List<AuditLogEntry> getAuditLogs() =>
@@ -2238,57 +2223,6 @@ class LedgerController extends ChangeNotifier {
       mimeType: 'application/pdf',
       subject: '${summary.party.name} — Party Ledger Statement',
       text: message,
-    );
-  }
-
-  Future<String?> exportOutstandingPdf() async {
-    _reader(const Access(export: true, balances: true));
-    final bytes = await PdfExportService.generateOutstandingPdf(
-      business: profile,
-      receivables: getAgingReport(receivables: true),
-      payables: getAgingReport(receivables: false),
-    );
-    return _export(
-      fileName: 'SMRT_Outstanding_Report.pdf',
-      bytes: bytes,
-      mimeType: 'application/pdf',
-      subject: '${profile.businessName} — Outstanding & Aging Report',
-    );
-  }
-
-  Future<String?> exportPartiesCsv() async {
-    _reader(const Access(export: true, balances: true));
-    final bytes = CsvExportService.exportPartiesCsv(_parties);
-    return _export(
-      fileName: 'SMRT_Parties.csv',
-      bytes: bytes,
-      mimeType: 'text/csv',
-      subject: '${profile.businessName} — Parties Export',
-    );
-  }
-
-  Future<String?> exportDaybookCsv({DateTime? start, DateTime? end}) async {
-    _reader(const Access(export: true));
-    final entries = queryEntries(startDate: start, endDate: end);
-    final bytes = CsvExportService.exportDaybookCsv(entries);
-    return _export(
-      fileName: 'SMRT_Daybook.csv',
-      bytes: bytes,
-      mimeType: 'text/csv',
-      subject: '${profile.businessName} — Daybook Export',
-    );
-  }
-
-  Future<String?> exportGstSummaryCsv({DateTime? start, DateTime? end}) async {
-    _reader(const Access(export: true));
-    final bytes = CsvExportService.exportGstSummaryCsv(
-      getGstSummary(startDate: start, endDate: end),
-    );
-    return _export(
-      fileName: 'SMRT_GST_Summary.csv',
-      bytes: bytes,
-      mimeType: 'text/csv',
-      subject: '${profile.businessName} — GST GSTR-1 / ITC Summary',
     );
   }
 

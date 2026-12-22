@@ -18,7 +18,7 @@ import 'ledger_database.dart';
 ///
 /// Any change to the tables needs a new number here, a step in [LedgerSchema.prepareForUse] and a
 /// test that opens a real file from the previous version (`test/older_files_test.dart`).
-const int kLedgerSchemaVersion = 6;
+const int kLedgerSchemaVersion = 7;
 
 /// Thrown when a file was last saved by a newer app. Opening it here could drop data, so it is refused.
 class NewerSchemaException implements Exception {
@@ -160,6 +160,7 @@ class LedgerSchema {
     if (version == 2 || version == 3) _migrateV3ToV4(db);
     if (version >= 2 && version <= 4) _upgrade(db, 5, _addV5);
     if (version >= 2 && version <= 5) _upgrade(db, 6, _addV6);
+    if (version >= 2 && version <= 6) _upgrade(db, 7, _addV7);
     createLatest(db);
     if (version == 2 || version == 3) LedgerDatabase(db).finishUpgradeToV4();
   }
@@ -270,6 +271,10 @@ class LedgerSchema {
       throw VaultMigrationException('The file could not be upgraded: $e. It has not been changed.');
     }
   }
+
+  /// A repeating expense says what it is for, so that rent is posted as rent.
+  static void _addV7(CommonDatabase db) =>
+      ensureColumn(db, 'recurring_khata', 'category', "TEXT NOT NULL DEFAULT ''");
 
   /// Phase 5: cost centres, categories, fixed assets, loans, costs spread over months, bank
   /// statements, entries waiting for approval, and saved reports.
@@ -1096,6 +1101,7 @@ class LedgerSchema {
     _addV4(db);
     _addV5(db);
     _addV6(db);
+    _addV7(db);
     _createInvoiceNumberGuard(db);
 
     // Performance indexes (tuned for 100k+ vouchers & 5k+ parties §5 #15)

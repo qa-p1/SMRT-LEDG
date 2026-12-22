@@ -298,6 +298,7 @@ extension Phase2KhataOps on LedgerDatabase {
     PaymentMode paymentMode = PaymentMode.credit,
     String? accountId,
     String narration = '',
+    String category = '',
     bool isActive = true,
   }) {
     if (title.trim().isEmpty) throw ArgumentError('Give the recurring entry a name.');
@@ -330,6 +331,7 @@ extension Phase2KhataOps on LedgerDatabase {
         'payment_mode': paymentMode.value,
         'account_id': accountId,
         'narration': narration.trim(),
+        'category': category.trim(),
         'is_active': isActive ? 1 : 0,
       };
       if (old == null) {
@@ -418,7 +420,7 @@ extension Phase2KhataOps on LedgerDatabase {
                 unit: r.unit,
                 unitRate: r.unitRate,
                 paymentMode: r.paymentMode,
-                category: 'Recurring Khata',
+                category: r.category.isEmpty ? 'Recurring Khata' : r.category,
                 narration: r.narration.isEmpty ? r.title : '${r.title} · ${r.narration}',
                 idempotencyKey: key,
               ));

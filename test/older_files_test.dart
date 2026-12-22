@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:smrt_ledger/core/constants/accounting_constants.dart';
 import 'package:smrt_ledger/core/crypto/smrt_vault_codec.dart';
 import 'package:smrt_ledger/core/database/ledger_database.dart';
+import 'package:smrt_ledger/core/database/phase2_khata_ops.dart';
 import 'package:smrt_ledger/core/database/schema.dart';
 import 'package:smrt_ledger/core/models/bill_draft.dart';
 import 'package:smrt_ledger/core/models/bill_settings.dart';
@@ -22,6 +23,8 @@ import 'package:smrt_ledger/core/storage/sqlite_engine.dart';
 ///   cancelled bill, a post-dated cheque, a recurring bill and bill settings
 /// - `v2_schema5.smrtledg`: written at commit b1a2a63 (schema 5), with items, batches, a transfer, a price
 ///   list, a counter day with a sale, and a supplier with an Udyam number
+/// - `v2_schema6.smrtledg`: written at commit 3b32bef (schema 6), with an asset, a cost centre and a
+///   repeating rent
 Future<LedgerDatabase> openFixture(String name) async {
   final decrypted = await SmrtVaultCodec.decrypt(
     fileBytes: File('test/fixtures/$name').readAsBytesSync(),
@@ -211,6 +214,32 @@ void main() {
     );
     sameAsBefore();
     expect(ledger.getBalanceSheet().isBalanced, isTrue);
+  });
+
+  test('a schema 6 file keeps everything, and a repeating cost can say what it is for', () async {
+    final expected = jsonDecode(
+      File('test/fixtures/v2_schema6.expected.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final ledger = await openFixture('v2_schema6.smrtledg');
+    expect(LedgerSchema.detectSchemaVersion(ledger.db), kLedgerSchemaVersion);
+    expect({for (final s in ledger.getPartySummaries()) s.party.name: s.netBalance.paise}, expected['parties']);
+    expect({for (final a in ledger.getPaymentAccounts()) a.name: a.currentBalance.paise}, expected['accounts']);
+    expect(ledger.getTrialBalance().totalDebit.paise, expected['trial']);
+    expect(ledger.getProfitAndLoss().netProfit.paise, expected['profit']);
+    expect(ledger.getAssets().single.name, 'Computer');
+    expect(ledger.getCostCentres().single.name, 'Site');
+
+    final rent = ledger.getRecurringKhataRules().firstWhere((r) => r.title == 'Shop rent');
+    expect(rent.category, isEmpty);
+    ledger.saveRecurringKhataRule(
+      id: rent.id, title: rent.title, voucherType: rent.voucherType, amount: rent.amount, frequency: rent.frequency,
+      nextRunDate: rent.nextRunDate, paymentMode: rent.paymentMode, accountId: rent.accountId, category: 'Rent & Utilities', //
+    );
+    ledger.postDueRecurringKhataRules(asOfDate: DateTime(2027, 2, 5));
+    expect(
+      ledger.getChartOfAccounts().firstWhere((a) => a.code == SystemAccountCodes.rentAndUtilities).currentBalance,
+      const Money.rupees(9700),
+    );
   });
 
   test('upgrading twice changes nothing', () async {
