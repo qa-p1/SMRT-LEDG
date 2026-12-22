@@ -166,7 +166,9 @@ class FieldRow extends StatelessWidget {
   const FieldRow({super.key, required this.children, this.minWidth = 150});
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
+  Widget build(BuildContext context) => children.isEmpty
+      ? const SizedBox.shrink()
+      : LayoutBuilder(
         builder: (context, box) {
           final perRow = (box.maxWidth / (minWidth + 10)).floor().clamp(1, children.length);
           final width = (box.maxWidth - 10 * (perRow - 1)) / perRow;

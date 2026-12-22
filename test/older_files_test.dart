@@ -10,6 +10,7 @@ import 'package:smrt_ledger/core/database/schema.dart';
 import 'package:smrt_ledger/core/models/bill_draft.dart';
 import 'package:smrt_ledger/core/models/bill_settings.dart';
 import 'package:smrt_ledger/core/models/books.dart';
+import 'package:smrt_ledger/core/models/import_data.dart';
 import 'package:smrt_ledger/core/models/money.dart';
 import 'package:smrt_ledger/core/storage/sqlite_engine.dart';
 
@@ -25,6 +26,7 @@ import 'package:smrt_ledger/core/storage/sqlite_engine.dart';
 ///   list, a counter day with a sale, and a supplier with an Udyam number
 /// - `v2_schema6.smrtledg`: written at commit 3b32bef (schema 6), with an asset, a cost centre and a
 ///   repeating rent
+/// - `v2_schema7.smrtledg`: written at commit cb35af8 (schema 7), with a party, two entries and an item in stock
 Future<LedgerDatabase> openFixture(String name) async {
   final decrypted = await SmrtVaultCodec.decrypt(
     fileBytes: File('test/fixtures/$name').readAsBytesSync(),
@@ -240,6 +242,23 @@ void main() {
       ledger.getChartOfAccounts().firstWhere((a) => a.code == SystemAccountCodes.rentAndUtilities).currentBalance,
       const Money.rupees(9700),
     );
+  });
+
+  test('a schema 7 file opens with its balances and can take an import', () async {
+    final expected = jsonDecode(File('test/fixtures/v2_schema7.expected.json').readAsStringSync()) as Map<String, dynamic>;
+    final ledger = await openFixture('v2_schema7.smrtledg');
+    expect(LedgerSchema.detectSchemaVersion(ledger.db), kLedgerSchemaVersion);
+    expect({for (final s in ledger.getPartySummaries()) s.party.name: s.netBalance.paise}, expected['parties']);
+    expect({for (final a in ledger.getPaymentAccounts()) a.name: a.currentBalance.paise}, expected['accounts']);
+    expect(ledger.getItems().single.onHand, const QtyMilli(10000));
+    expect(ledger.getImports(), isEmpty);
+
+    ledger.importData(
+      const ImportData(source: 'a list', parties: [ImportParty('New', opening: Money.rupees(5))]),
+      ImportChoices(openingDate: DateTime(2026, 4)),
+    );
+    ledger.undoImport(ledger.getImports().single.id);
+    expect({for (final s in ledger.getPartySummaries()) s.party.name: s.netBalance.paise}, expected['parties']);
   });
 
   test('upgrading twice changes nothing', () async {

@@ -13,6 +13,7 @@ import '../widgets/common_widgets.dart';
 import '../widgets/party_picker.dart';
 import 'collect_today_screen.dart';
 import 'party_detail_screen.dart';
+import 'transfer_screen.dart';
 
 enum _PartyFilter { all, customers, suppliers, receivable, payable, overdue, settled, archived }
 enum _PartySort { recent, highestReceivable, highestPayable, nameAsc }
@@ -345,6 +346,8 @@ class _PartiesScreenState extends State<PartiesScreen> {
                             builder: (_) => const PartyFormSheet(),
                           )
                       : null,
+                  otherLabel: ctrl.parties.isEmpty && ctrl.canImport ? 'Bring them from another app' : null,
+                  onOther: () => TransferScreen.startImport(context),
                 )
               : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(14, 10, 14, 90),

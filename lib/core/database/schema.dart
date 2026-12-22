@@ -15,10 +15,13 @@ import 'ledger_database.dart';
 ///   exports, TDS/TCS, extra GST rates, GSTR-2B lines, settings
 /// - 5: items and stock. Items with other units, sizes, recipes and price lists; godowns, batches,
 ///   serial numbers, stock movements and stock papers; counter sales and the cash count of a day
+/// - 6: cost centres, categories, assets, loans, costs over months, bank statements, approvals, reports
+/// - 7: what a repeating entry is for
+/// - 8: imports from other apps, which can be undone
 ///
 /// Any change to the tables needs a new number here, a step in [LedgerSchema.prepareForUse] and a
 /// test that opens a real file from the previous version (`test/older_files_test.dart`).
-const int kLedgerSchemaVersion = 7;
+const int kLedgerSchemaVersion = 8;
 
 /// Thrown when a file was last saved by a newer app. Opening it here could drop data, so it is refused.
 class NewerSchemaException implements Exception {
@@ -161,6 +164,7 @@ class LedgerSchema {
     if (version >= 2 && version <= 4) _upgrade(db, 5, _addV5);
     if (version >= 2 && version <= 5) _upgrade(db, 6, _addV6);
     if (version >= 2 && version <= 6) _upgrade(db, 7, _addV7);
+    if (version >= 2 && version <= 7) _upgrade(db, 8, _addV8);
     createLatest(db);
     if (version == 2 || version == 3) LedgerDatabase(db).finishUpgradeToV4();
   }
@@ -270,6 +274,29 @@ class LedgerSchema {
       } catch (_) {}
       throw VaultMigrationException('The file could not be upgraded: $e. It has not been changed.');
     }
+  }
+
+  /// Phase 6: which import brought a row, so that the whole of it can be undone.
+  static void _addV8(CommonDatabase db) {
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS import_batches (
+        id TEXT PRIMARY KEY,
+        made_at TEXT NOT NULL,
+        made_by TEXT NOT NULL DEFAULT '',
+        source TEXT NOT NULL,
+        file_name TEXT NOT NULL DEFAULT '',
+        file_hash TEXT NOT NULL DEFAULT '',
+        parties INTEGER NOT NULL DEFAULT 0,
+        accounts INTEGER NOT NULL DEFAULT 0,
+        items INTEGER NOT NULL DEFAULT 0,
+        entries INTEGER NOT NULL DEFAULT 0,
+        undone_at TEXT
+      );
+    ''');
+    for (final t in const ['vouchers', 'parties', 'accounts', 'items', 'stock_papers']) {
+      ensureColumn(db, t, 'import_batch', 'TEXT');
+    }
+    db.execute('CREATE INDEX IF NOT EXISTS idx_vouchers_import ON vouchers(import_batch) WHERE import_batch IS NOT NULL;');
   }
 
   /// A repeating expense says what it is for, so that rent is posted as rent.
@@ -1102,6 +1129,7 @@ class LedgerSchema {
     _addV5(db);
     _addV6(db);
     _addV7(db);
+    _addV8(db);
     _createInvoiceNumberGuard(db);
 
     // Performance indexes (tuned for 100k+ vouchers & 5k+ parties §5 #15)
@@ -1114,9 +1142,10 @@ class LedgerSchema {
     db.execute(
       'CREATE INDEX IF NOT EXISTS idx_vouchers_deleted ON vouchers(deleted_at, status);',
     );
-    db.execute(
-      'CREATE INDEX IF NOT EXISTS idx_vouchers_type ON vouchers(voucher_type);',
-    );
+    // The next free number is looked up for every entry.
+    db.execute('DROP INDEX IF EXISTS idx_vouchers_type;');
+    db.execute('CREATE INDEX IF NOT EXISTS idx_vouchers_type_no ON vouchers(voucher_type, voucher_no);');
+    db.execute('CREATE INDEX IF NOT EXISTS idx_invoices_type_no ON invoices(doc_type, invoice_no);');
     db.execute(
       'CREATE INDEX IF NOT EXISTS idx_vouchers_account ON vouchers(account_id);',
     );

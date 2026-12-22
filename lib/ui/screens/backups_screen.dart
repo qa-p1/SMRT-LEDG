@@ -27,6 +27,7 @@ class _BackupsScreenState extends State<BackupsScreen> {
     'daily': 'Before the first change of the day',
     'saves': 'While working',
     'import': 'Before an import',
+    'undo': 'Before undoing an import',
     'fix': 'Before a repair',
     'asked': 'Made by hand',
   };

@@ -16,6 +16,7 @@ import '../models/bill_settings.dart';
 import '../models/books.dart';
 import '../models/business_profile.dart';
 import '../models/counter.dart';
+import '../models/import_data.dart';
 import '../models/invoice.dart';
 import '../models/forecast.dart';
 import '../models/item.dart';
@@ -34,6 +35,8 @@ import '../services/gstr2b.dart';
 import '../services/gst_dates.dart';
 import '../services/schedules.dart';
 import '../services/stock_costs.dart';
+import '../services/table_import.dart';
+import '../services/tally_xml.dart';
 import '../utils/date_helpers.dart';
 import 'access_control.dart';
 import 'open_items.dart';
@@ -44,6 +47,8 @@ part 'banking.dart';
 part 'billing.dart';
 part 'books.dart';
 part 'counter.dart';
+part 'exports.dart';
+part 'imports.dart';
 part 'items.dart';
 part 'reports.dart';
 part 'payments.dart';
@@ -1904,16 +1909,11 @@ class LedgerDatabase {
   /// The cash or bank account a money-moving entry falls back to when none was chosen.
   String? _defaultPaymentAccountId(VoucherType type, PaymentMode mode) {
     if (mode == PaymentMode.credit || !_movesMoney(type)) return null;
-    final accts = getPaymentAccounts();
-    if (accts.isEmpty) return null;
-    return accts
-        .firstWhere(
-          (a) => mode == PaymentMode.cash
-              ? a.accountType == AccountType.cash
-              : a.accountType != AccountType.cash,
-          orElse: () => accts.first,
-        )
-        .id;
+    // Asked for every entry, so without working out any balance.
+    return db.select(
+      'SELECT id FROM accounts WHERE payment_account_type IS NOT NULL AND is_archived = 0 '
+      "ORDER BY (payment_account_type = 'cash') ${mode == PaymentMode.cash ? 'DESC' : 'ASC'}, code ASC LIMIT 1;",
+    ).firstOrNull?['id'] as String?;
   }
 
   static bool _movesMoney(VoucherType type) =>

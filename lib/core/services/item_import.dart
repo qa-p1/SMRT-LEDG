@@ -165,6 +165,12 @@ class ItemImport {
     return out;
   }
 
+  /// "Pieces" and "nos." as the app writes them.
+  static String unitName(String raw) {
+    final s = raw.trim().toUpperCase().replaceAll(RegExp(r'\.$'), '');
+    return s.isEmpty ? 'PCS' : _units[s] ?? s.split(RegExp(r'[-( ]')).first;
+  }
+
   static const _units = {
     'PIECE': 'PCS', 'PIECES': 'PCS', 'PC': 'PCS', 'NUMBERS': 'NOS', 'NUMBER': 'NOS', 'NO': 'NOS',
     'KILOGRAM': 'KG', 'KILOGRAMS': 'KG', 'KGS': 'KG', 'GRAM': 'GM', 'GRAMS': 'GM', 'GMS': 'GM',

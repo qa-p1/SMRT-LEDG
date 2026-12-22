@@ -26,6 +26,8 @@ import 'package:smrt_ledger/ui/screens/approvals_screen.dart';
 import 'package:smrt_ledger/ui/screens/assets_screen.dart';
 import 'package:smrt_ledger/ui/screens/backups_screen.dart';
 import 'package:smrt_ledger/ui/screens/bank_screen.dart';
+import 'package:smrt_ledger/ui/screens/import_screen.dart';
+import 'package:smrt_ledger/ui/screens/transfer_screen.dart';
 import 'package:smrt_ledger/ui/screens/journal_screen.dart';
 import 'package:smrt_ledger/ui/screens/loans_screen.dart';
 import 'package:smrt_ledger/ui/screens/month_end_screen.dart';
@@ -402,6 +404,15 @@ void main() {
         'Price list': PriceListEditor(existing: ctrl.priceLists.first),
         'Import': const ItemImportScreen(),
         'Backups': const BackupsScreen(),
+        'Import and export': const TransferScreen(),
+        'Import a list': ImportScreen(ImportInput.read(ChosenFile(
+          'Khatabook customers and a very long file name of the kind phones make (12).csv',
+          utf8.encode("Name,Phone,You'll Get,You'll Give,GSTIN\nRamesh Kirana and General Stores,9820011111,12500,,\nSita,,,300,WRONG\nOm,,40,,\n"),
+        ))),
+        'Import entries': ImportScreen(ImportInput.read(ChosenFile(
+          'entries.csv',
+          utf8.encode('Date,Type,Amount\n05/04/2026,Sale,500\n06/04/2026,Payment-In,200\n'),
+        ))),
         'Bank statements': const BankScreen(),
         'Approvals': const ApprovalsScreen(),
         'Chart of accounts': const ChartOfAccountsScreen(),

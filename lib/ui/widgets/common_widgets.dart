@@ -385,6 +385,10 @@ class EmptyStateView extends StatelessWidget {
   final String? actionLabel;
   final VoidCallback? onAction;
 
+  /// A second way to begin.
+  final String? otherLabel;
+  final VoidCallback? onOther;
+
   const EmptyStateView({
     super.key,
     required this.icon,
@@ -392,6 +396,8 @@ class EmptyStateView extends StatelessWidget {
     required this.description,
     this.actionLabel,
     this.onAction,
+    this.otherLabel,
+    this.onOther,
   });
 
   @override
@@ -434,6 +440,10 @@ class EmptyStateView extends StatelessWidget {
                 icon: const Icon(LucideIcons.plus, size: 16),
                 label: Text(actionLabel!),
               ),
+            ],
+            if (otherLabel != null && onOther != null) ...[
+              const SizedBox(height: 6),
+              TextButton(onPressed: onOther, child: Text(otherLabel!)),
             ],
           ],
         ),
