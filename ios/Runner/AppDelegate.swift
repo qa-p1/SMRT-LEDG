@@ -1,5 +1,6 @@
 import AVFoundation
 import ContactsUI
+import CoreBluetooth
 import CryptoKit
 import Flutter
 import LocalAuthentication
@@ -62,6 +63,14 @@ final class PhoneTools: NSObject, CNContactPickerDelegate, AVAudioPlayerDelegate
           return result(FlutterError(code: "ARG", message: "Missing argument", details: nil))
         }
         PhotoText.read(bytes.data, result)
+      case "findPrinters":
+        BluetoothPrinters.shared.find(result)
+      case "printBytes":
+        let args = call.arguments as? [String: Any]
+        guard let id = args?["id"] as? String, let bytes = args?["bytes"] as? FlutterStandardTypedData else {
+          return result(FlutterError(code: "ARG", message: "Missing argument", details: nil))
+        }
+        BluetoothPrinters.shared.print(id, bytes.data, result)
       case "deviceLock":
         result(DeviceKey.kind())
       case "saveKey", "readKey", "deleteKey":
@@ -444,5 +453,170 @@ enum SystemCipher {
       }
       DispatchQueue.main.async { result(reply) }
     }
+  }
+}
+
+/// Receipt printers with Bluetooth Low Energy, the only Bluetooth that an app on an iPhone may use
+/// freely. They get the bytes as they are.
+final class BluetoothPrinters: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
+  static let shared = BluetoothPrinters()
+
+  /// Where receipt printers take their bytes. Another writable place is used only when none is there.
+  private static let known = ["18F0", "FF00", "FFE0", "49535343-FE7D-4AE5-8FA9-9FAFD205E455", "E7810A71-73AE-499D-8C15-FAA9AEF0C3F2"]
+    .map { CBUUID(string: $0) }
+
+  private var central: CBCentralManager?
+  private var whenReady: (() -> Void)?
+  private var result: FlutterResult?
+  private var found: [UUID: String] = [:]
+  private var printer: CBPeripheral?
+  private var bytes = Data()
+  private var sent = 0
+  private var place: CBCharacteristic?
+  private var servicesLeft = 0
+  private var limit: DispatchWorkItem?
+
+  func find(_ result: @escaping FlutterResult) {
+    start(result, seconds: 5, atEnd: { [weak self] in
+      guard let self = self else { return }
+      self.finish(self.found.sorted { $0.value < $1.value }
+        .map { ["id": $0.key.uuidString, "name": $0.value, "link": "bluetooth"] })
+    }) { [weak self] in
+      self?.found = [:]
+      self?.central?.scanForPeripherals(withServices: nil)
+    }
+  }
+
+  func print(_ id: String, _ bytes: Data, _ result: @escaping FlutterResult) {
+    // A long bill takes a while; a printer that is off should not.
+    start(result, seconds: 15 + Double(bytes.count) / 2000, atEnd: { [weak self] in
+      self?.fail("The printer does not answer. Is it on and near?")
+    }) { [weak self] in
+      guard let self = self else { return }
+      guard let uuid = UUID(uuidString: id),
+            let printer = self.central?.retrievePeripherals(withIdentifiers: [uuid]).first else {
+        return self.fail("The printer was not found. Choose it again.")
+      }
+      self.bytes = bytes
+      self.sent = 0
+      self.place = nil
+      self.printer = printer
+      printer.delegate = self
+      self.central?.connect(printer)
+    }
+  }
+
+  private func start(_ result: @escaping FlutterResult, seconds: Double, atEnd: @escaping () -> Void, _ body: @escaping () -> Void) {
+    guard self.result == nil else {
+      return result(FlutterError(code: "PRINTER", message: "The printer is busy.", details: nil))
+    }
+    self.result = result
+    let limit = DispatchWorkItem(block: atEnd)
+    self.limit = limit
+    whenReady = { [weak self] in
+      self?.whenReady = nil
+      DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: limit)
+      body()
+    }
+    if let central = central {
+      centralManagerDidUpdateState(central)
+    } else {
+      // This is what asks the person for permission, so not before a printer is wanted.
+      central = CBCentralManager(delegate: self, queue: .main)
+    }
+  }
+
+  private func finish(_ value: Any?) {
+    limit?.cancel()
+    whenReady = nil
+    central?.stopScan()
+    if let printer = printer { central?.cancelPeripheralConnection(printer) }
+    printer = nil
+    bytes = Data()
+    let reply = result
+    result = nil
+    reply?(value)
+  }
+
+  private func fail(_ message: String) {
+    finish(FlutterError(code: "PRINTER", message: message, details: nil))
+  }
+
+  func centralManagerDidUpdateState(_ central: CBCentralManager) {
+    guard result != nil else { return }
+    switch central.state {
+    case .poweredOn: whenReady?()
+    case .poweredOff: fail("Bluetooth is off. Turn it on and try again.")
+    case .unauthorized: fail("The app may not use Bluetooth. Allow it in the settings of the phone.")
+    case .unsupported: fail("This device has no Bluetooth.")
+    default: break
+    }
+  }
+
+  func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String: Any], rssi: NSNumber) {
+    let name = peripheral.name ?? advertisementData[CBAdvertisementDataLocalNameKey] as? String
+    if let name = name, !name.isEmpty { found[peripheral.identifier] = name }
+  }
+
+  func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+    peripheral.discoverServices(nil)
+  }
+
+  func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+    fail("The printer does not answer. Is it on and near?")
+  }
+
+  func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+    if peripheral == printer { fail("The printer stopped before the slip was done.") }
+  }
+
+  func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+    let services = peripheral.services ?? []
+    servicesLeft = services.count
+    if services.isEmpty { return fail("This device is not a receipt printer.") }
+    services.forEach { peripheral.discoverCharacteristics(nil, for: $0) }
+  }
+
+  func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+    guard peripheral == printer else { return }
+    servicesLeft -= 1
+    guard servicesLeft == 0 else { return }
+    let services = peripheral.services ?? []
+    let sorted = services.filter { Self.known.contains($0.uuid) } + services.filter { !Self.known.contains($0.uuid) }
+    place = sorted.flatMap { $0.characteristics ?? [] }
+      .first { $0.properties.contains(.writeWithoutResponse) || $0.properties.contains(.write) }
+    place == nil ? fail("This device is not a receipt printer.") : sendMore()
+  }
+
+  private func sendMore() {
+    guard let printer = printer, let place = place else { return }
+    if sent >= bytes.count {
+      // Leaving at once would cut off what the printer has not taken yet.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.finish(nil) }
+      self.place = nil
+      return
+    }
+    let type: CBCharacteristicWriteType = place.properties.contains(.write) ? .withResponse : .withoutResponse
+    // At most 180 bytes: some printers say that they take more, and then drop it.
+    let size = max(20, min(180, printer.maximumWriteValueLength(for: type)))
+    func sendPart() {
+      let end = min(sent + size, bytes.count)
+      printer.writeValue(bytes.subdata(in: sent..<end), for: place, type: type)
+      sent = end
+    }
+    if type == .withResponse {
+      sendPart()
+    } else {
+      while sent < bytes.count, printer.canSendWriteWithoutResponse { sendPart() }
+      if sent >= bytes.count { sendMore() }
+    }
+  }
+
+  func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+    error == nil ? sendMore() : fail("The printer stopped before the slip was done.")
+  }
+
+  func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
+    sendMore()
   }
 }

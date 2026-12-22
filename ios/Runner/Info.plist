@@ -39,6 +39,8 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>To print slips on a Bluetooth receipt printer that you choose.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>To photograph bills, items, parties and your logo, and to read barcodes. Photos are kept only inside your encrypted file.</string>
 	<key>NSFaceIDUsageDescription</key>

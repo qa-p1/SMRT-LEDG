@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
 
+import 'receipt_printer.dart';
+
 /// The print window of the phone or computer, and pictures of the pages for a preview.
 ///
 /// Receipt printers work the same way: their driver (Windows, Mac, Linux) or print service (Android)
@@ -13,14 +15,22 @@ class Printer {
   static Future<bool> Function(Uint8List pdf, {required String name, required PdfPageFormat format})
       show = _show;
 
-  static Future<bool> _show(Uint8List pdf, {required String name, required PdfPageFormat format}) =>
-      Printing.layoutPdf(
-        name: name,
-        format: format,
-        // The page is made for one paper size, so the print window must not ask for another one.
-        dynamicLayout: false,
-        onLayout: (_) => pdf,
-      );
+  static Future<bool> _show(Uint8List pdf, {required String name, required PdfPageFormat format}) async {
+    // A slip has no end, so it is for a receipt printer.
+    if (format.height.isInfinite) {
+      if (await ReceiptPrinter.chosen() case final printer?) {
+        await printer.printPdf(pdf, format);
+        return true;
+      }
+    }
+    return Printing.layoutPdf(
+      name: name,
+      format: format,
+      // The page is made for one paper size, so the print window must not ask for another one.
+      dynamicLayout: false,
+      onLayout: (_) => pdf,
+    );
+  }
 
   /// In a browser this would load code from the internet, which this app never does.
   static bool get canPreview => !kIsWeb;

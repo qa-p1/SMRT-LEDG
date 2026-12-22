@@ -40,6 +40,7 @@ class MainActivity : FlutterActivity() {
     private var phoneTools: MethodChannel? = null
     private var pendingContact: MethodChannel.Result? = null
     private var player: MediaPlayer? = null
+    private val printers by lazy { ReceiptPrinters(this) }
 
     // A cloud provider may have to download the file first, so this may not run on the main thread.
     private val worker = Executors.newSingleThreadExecutor()
@@ -116,6 +117,10 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                 }
+                "findPrinters" -> printers.find(result)
+                "printBytes" -> printers.print(
+                    call.argument<String>("id")!!, call.argument<String>("link")!!, call.argument<ByteArray>("bytes")!!, result,
+                )
                 "deviceLock" -> result.success(DeviceKey.kind(this))
                 "saveKey" -> DeviceKey.save(this, call.argument<String>("id")!!, call.argument<ByteArray>("key")!!, result)
                 "readKey" -> DeviceKey.read(this, call.argument<String>("id")!!, call.argument<String>("reason")!!, result)
@@ -241,6 +246,11 @@ class MainActivity : FlutterActivity() {
             pendingPick = null
             result.error("NO_PICKER", "This device has no file picker.", null)
         }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == ReceiptPrinters.REQUEST_CODE) printers.onPermissionAnswer()
     }
 
     @Deprecated("Deprecated in Java")

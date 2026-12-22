@@ -14,7 +14,9 @@ import 'package:smrt_ledger/core/models/custom_field.dart';
 import 'package:smrt_ledger/core/models/payroll.dart';
 import 'package:smrt_ledger/ui/screens/attendance_screen.dart';
 import 'package:smrt_ledger/ui/screens/staff_screen.dart';
+import 'package:smrt_ledger/core/device/receipt_printer.dart';
 import 'package:smrt_ledger/ui/sheets/app_parts_sheet.dart';
+import 'package:smrt_ledger/ui/sheets/receipt_printer_sheet.dart';
 import 'package:smrt_ledger/ui/sheets/custom_fields_sheet.dart';
 import 'package:smrt_ledger/core/models/bank.dart';
 import 'package:smrt_ledger/core/models/bill_draft.dart';
@@ -355,6 +357,7 @@ void main() {
         'Search': SizedBox(height: 560, child: FindScreen(onOpen: (_) {}, onOpenParty: (_) {})),
         'Shortcuts': ShortcutsSheet(ctrl),
         'Parts': const AppPartsSheet(),
+        'Receipt printer': const ReceiptPrinterSheet(ReceiptPrinter(id: 'a', name: 'POS-5890K Bluetooth Printer', link: 'bluetooth')),
         'Own fields': const CustomFieldsSheet(),
         'Quick entry': const QuickEntrySheet(),
         'Item': BillLineSheet(

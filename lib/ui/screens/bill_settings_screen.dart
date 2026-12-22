@@ -11,6 +11,7 @@ import '../../core/models/business_profile.dart';
 import '../../core/models/money.dart';
 import '../../core/state/ledger_controller.dart';
 import '../theme/app_theme.dart';
+import '../sheets/receipt_printer_sheet.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/page_frame.dart';
 import '../widgets/sheet_parts.dart';
@@ -276,6 +277,7 @@ class _BillSettingsScreenState extends State<BillSettingsScreen> {
             items: [for (final p in BillPaper.values) DropdownMenuItem(value: p, child: Text(p.label))],
             onChanged: (v) => _edit(ctrl, () => _s = _s.copyWith(paper: v)),
           ),
+          if (_s.paper.isThermal) ...[gap(), const ReceiptPrinterTile()],
           if (_s.paper == BillPaper.letterhead) ...[
             gap(),
             FieldRow(
