@@ -75,8 +75,8 @@ class Tr {
     for (final mark in const ['\n', ' · ']) {
       if ((t == null || !t.has(mark)) && s.contains(mark)) return s.split(mark).map(text).join(mark);
     }
+    if (_inside(s, t?.letters ?? 0) case final t?) return t;
     if (t != null) return t.fill(s);
-    if (_inside(s) case final t?) return t;
     // Two or more sentences put together.
     if (s.contains('. ')) {
       final parts = s.split(RegExp(r'(?<=\.) '));
@@ -86,15 +86,15 @@ class Tr {
     return dated == s ? null : dated;
   }
 
-  /// "Name *" and "12 late": a known text with something around it.
-  static String? _inside(String s) {
+  /// "Name *" and "12 late": a known text of more than [letters] letters, with something around it.
+  static String? _inside(String s, int letters) {
     final m = RegExp(r'^([^A-Za-z{}]*)(.*?)([\s*:.,…]*)$', dotAll: true).firstMatch(s)!;
-    if (m[1]!.isEmpty && m[3]!.isEmpty) return null;
+    if (m[1]!.isEmpty && m[3]!.isEmpty || m[2]!.replaceAll(RegExp('[^A-Za-z]'), '').length <= letters) return null;
     final t = _whole[m[2]] ?? _small[m[2]!.toLowerCase()];
     return t == null ? null : '${m[1]}$t${m[3]}';
   }
 
-  static ({bool Function(String) has, String Function(String) fill})? _template(String s) {
+  static ({int letters, bool Function(String) has, String Function(String) fill})? _template(String s) {
     _Template? best;
     for (final w in {for (final m in _word.allMatches(s)) m[0]!.toLowerCase()}) {
       for (final t in _templates[w] ?? const <_Template>[]) {
@@ -102,7 +102,7 @@ class Tr {
       }
     }
     final t = best;
-    return t == null ? null : (has: t.english.contains, fill: t.fill);
+    return t == null ? null : (letters: t.letters, has: t.english.contains, fill: t.fill);
   }
 
   static final _date = RegExp(

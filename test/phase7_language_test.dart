@@ -71,6 +71,9 @@ void main() {
     expect(tr('05/04/2026'), '05/04/2026');
     expect(tr('Overdue by 12 days'), '12 दिन देर');
     expect(tr('Customer · Overdue by 12 days'), 'ग्राहक · 12 दिन देर');
+    expect(tr('1 month-end entry to make'), '1 महीने के अंत की एंट्री बनानी है');
+    expect(tr('05 Apr 2026 to 30 Apr 2026'), '05 अप्रैल 2026 से 30 अप्रैल 2026');
+    expect(tr('From 5 parties'), '5 पार्टियों से');
     // What people typed stays as it is.
     for (final own in ['Ganesh Traders', 'Bread to Go', 'Marigold', 'May Fashion', 'INV/26-27/0001', '₹1,200.00', 'राम स्टोर्स']) {
       expect(tr(own), own);
