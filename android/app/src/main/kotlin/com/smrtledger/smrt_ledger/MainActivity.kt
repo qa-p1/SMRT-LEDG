@@ -2,6 +2,7 @@ package com.smrtledger.smrt_ledger
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.media.MediaDataSource
 import android.media.MediaPlayer
 import android.net.Uri
@@ -10,6 +11,10 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.provider.OpenableColumns
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -86,6 +91,10 @@ class MainActivity : FlutterActivity() {
         tools.setMethodCallHandler { call, result ->
             when (call.method) {
                 "pickContacts" -> pickContact(result)
+                "readText" -> {
+                    val bytes = call.argument<ByteArray>("bytes")!!
+                    reply(result) { readText(bytes) }
+                }
                 "playAudio" -> play(call.argument<ByteArray>("bytes")!!, result)
                 "stopAudio" -> {
                     stopAudio()
@@ -124,6 +133,28 @@ class MainActivity : FlutterActivity() {
             }
         }
         return emptyList()
+    }
+
+    /** Reads the text on a photo. The reader is part of the app and needs no connection. */
+    private fun readText(bytes: ByteArray): List<Map<String, Any>> {
+        val photo = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            ?: throw IOException("The picture cannot be read.")
+        val reader = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        try {
+            val found = Tasks.await(reader.process(InputImage.fromBitmap(photo, 0)))
+            return found.textBlocks.flatMap { it.lines }.mapNotNull { line ->
+                val box = line.boundingBox ?: return@mapNotNull null
+                mapOf(
+                    "text" to line.text,
+                    "left" to box.left.toDouble() / photo.width,
+                    "right" to box.right.toDouble() / photo.width,
+                    "top" to box.top.toDouble() / photo.height,
+                    "bottom" to box.bottom.toDouble() / photo.height,
+                )
+            }
+        } finally {
+            reader.close()
+        }
     }
 
     /** Plays a voice note from memory, so that no copy is written to the phone. */

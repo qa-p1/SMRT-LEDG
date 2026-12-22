@@ -3,6 +3,7 @@ import ContactsUI
 import Flutter
 import UIKit
 import UniformTypeIdentifiers
+import Vision
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -51,6 +52,11 @@ final class PhoneTools: NSObject, CNContactPickerDelegate, AVAudioPlayerDelegate
         } catch {
           result(FlutterError(code: "AUDIO", message: error.localizedDescription, details: nil))
         }
+      case "readText":
+        guard let bytes = (call.arguments as? [String: Any])?["bytes"] as? FlutterStandardTypedData else {
+          return result(FlutterError(code: "ARG", message: "Missing argument", details: nil))
+        }
+        PhotoText.read(bytes.data, result)
       case "stopAudio":
         self.player?.stop()
         self.player = nil
@@ -118,6 +124,34 @@ final class PhoneTools: NSObject, CNContactPickerDelegate, AVAudioPlayerDelegate
   func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
     self.player = nil
     channel?.invokeMethod("audioFinished", arguments: nil)
+  }
+}
+
+/// Reads the text on a photo with Vision, which works on the device without a connection.
+enum PhotoText {
+  static func read(_ data: Data, _ result: @escaping FlutterResult) {
+    DispatchQueue.global(qos: .userInitiated).async {
+      let request = VNRecognizeTextRequest()
+      request.recognitionLevel = .accurate
+      // Names and numbers on a bill are not words of a language.
+      request.usesLanguageCorrection = false
+      let reply: Any?
+      do {
+        try VNImageRequestHandler(data: data, options: [:]).perform([request])
+        reply = (request.results ?? []).compactMap { piece -> [String: Any]? in
+          guard let text = piece.topCandidates(1).first?.string else { return nil }
+          // Vision counts from the bottom of the picture.
+          let box = piece.boundingBox
+          return [
+            "text": text, "left": Double(box.minX), "right": Double(box.maxX),
+            "top": Double(1 - box.maxY), "bottom": Double(1 - box.minY),
+          ]
+        }
+      } catch {
+        reply = FlutterError(code: "TEXT", message: error.localizedDescription, details: nil)
+      }
+      DispatchQueue.main.async { result(reply) }
+    }
   }
 }
 

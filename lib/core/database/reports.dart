@@ -653,7 +653,7 @@ extension Reports on LedgerDatabase {
         add('Paid to suppliers', -(r['went'] as num));
         add('Received from suppliers', r['came']);
       } else {
-        add(r['name'] as String, r['n']);
+        add(code == SystemAccountCodes.openingBalanceEquity ? 'Balances the file started with' : r['name'] as String, r['n']);
       }
     }
     Money cashOn(DateTime day) => [

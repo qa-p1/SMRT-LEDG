@@ -3,12 +3,15 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/constants/accounting_constants.dart';
+import '../../core/device/bill_reader.dart';
 import '../../core/models/ledger_entry.dart';
 import '../../core/models/money.dart';
 import '../../core/models/party.dart';
 import '../../core/models/payment_account.dart';
 import '../../core/models/vault_entities.dart';
+import '../../core/services/bill_text.dart';
 import '../../core/state/ledger_controller.dart';
+import '../../core/utils/date_helpers.dart';
 import '../theme/app_theme.dart';
 import '../widgets/attachments.dart';
 import '../widgets/common_widgets.dart';
@@ -80,6 +83,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
   int _gstRateBps = 1800;
   bool _taxInclusive = false;
   final List<NewAttachment> _files = [];
+  BillText? _found;
   bool _started = false;
   bool _saving = false;
 
@@ -490,6 +494,7 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
           if (_canHaveGst(ctrl)) ...[_gap, _gstBox(c, total)],
           _gap,
           if (!_isEdit) ...[
+            if (_found case final b?) _foundBox(ctrl, b),
             for (final f in _files)
               AttachmentTile(
                 key: ObjectKey(f),
@@ -500,7 +505,9 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
               ),
             AddAttachmentButtons(
               onAdded: (f) async {
-                if (mounted) setState(() => _files.add(f));
+                if (!mounted) return;
+                setState(() => _files.add(f));
+                if (f.type == 'photo') await _readBill(ctrl, f);
               },
             ),
           ],
@@ -871,6 +878,59 @@ class _QuickEntrySheetState extends State<QuickEntrySheet> {
           ],
         ),
       ],
+    );
+  }
+
+  Future<void> _readBill(LedgerController ctrl, NewAttachment photo) async {
+    final b = await BillReader.read(photo.bytes, ownGstin: ctrl.profile.gstin);
+    if (b != null && !b.isEmpty && mounted) setState(() => _found = b);
+  }
+
+  /// What was read from the photo. It is only filled in with a tap, because a camera can misread.
+  Widget _foundBox(LedgerController ctrl, BillText b) {
+    final party = b.gstin.isEmpty ? null : ctrl.parties.where((p) => p.party.gstin == b.gstin).firstOrNull?.party;
+    final facts = [
+      if (b.total case final t?) ctrl.formatMoney(t),
+      if (b.date case final d?) DateHelpers.shortDate.format(d),
+      if (b.billNo.isNotEmpty) 'No. ${b.billNo}',
+      if (party != null) party.name else if (b.seller.isNotEmpty) b.seller,
+      if (b.gstin.isNotEmpty && party == null && ctrl.gstEnabled) b.gstin,
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: SmrtSurface(
+        color: context.colors.brassSoft,
+        padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('On the photo', style: Theme.of(context).textTheme.bodySmall),
+                  const SizedBox(height: 2),
+                  Text(facts.join(' · '), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            FilledButton(
+              onPressed: () => setState(() {
+                if (b.total case final t?) _amount.text = t.toInputString();
+                if (b.date case final d?) _date = d;
+                if (b.billNo.isNotEmpty) _ref.text = b.billNo;
+                if (_needsParty) {
+                  _partyId ??= party?.id;
+                } else if (_note.text.trim().isEmpty) {
+                  _note.text = party?.name ?? b.seller;
+                }
+                _found = null;
+              }),
+              child: const Text('Use'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

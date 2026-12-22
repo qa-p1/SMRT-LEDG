@@ -45,6 +45,12 @@ extension ReportActions on LedgerController {
   /// What needs a look today. Somebody who may not see the whole business gets none.
   List<BookAlert> get alerts => _alertsCache ??= [
         for (final a in canViewBusinessTotals ? _reader(_totals)?.getAlerts() ?? const <BookAlert>[] : const <BookAlert>[])
-          if (a.kind != 'approval' || canApprove) a,
+          if (switch (a.kind) {
+            'approval' => canApprove,
+            // These open a page of the accounts.
+            'loan' || 'msme' || 'month_end' => canUseBooks,
+            _ => true,
+          })
+            a,
       ];
 }

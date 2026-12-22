@@ -2012,6 +2012,8 @@ class LedgerDatabase {
   String _expenseAccountForCategory(String category) {
     if (_ownAccountOf(category, isIncome: false) case final own?) return own;
     final lower = category.toLowerCase();
+    // Goods bought without a bill are part of what the goods cost, not a running cost.
+    if (lower == 'goods & inventory') return _systemAccountId(SystemAccountCodes.purchases);
     if (lower.contains('rent') || lower.contains('utilit')) {
       return _systemAccountId(SystemAccountCodes.rentAndUtilities);
     }

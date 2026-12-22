@@ -1,6 +1,7 @@
 import AVFoundation
 import Cocoa
 import FlutterMacOS
+import Vision
 
 class MainFlutterWindow: NSWindow {
   override func awakeFromNib() {
@@ -28,8 +29,10 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
     self.channel = channel
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self = self else { return }
-      self.player?.stop()
-      self.player = nil
+      if call.method != "readText" {
+        self.player?.stop()
+        self.player = nil
+      }
       switch call.method {
       case "playAudio":
         guard let bytes = (call.arguments as? [String: Any])?["bytes"] as? FlutterStandardTypedData else {
@@ -44,6 +47,11 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
         } catch {
           result(FlutterError(code: "AUDIO", message: error.localizedDescription, details: nil))
         }
+      case "readText":
+        guard let bytes = (call.arguments as? [String: Any])?["bytes"] as? FlutterStandardTypedData else {
+          return result(FlutterError(code: "ARG", message: "Missing argument", details: nil))
+        }
+        PhotoText.read(bytes.data, result)
       case "stopAudio":
         result(nil)
       default:
@@ -55,5 +63,33 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
   func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
     self.player = nil
     channel?.invokeMethod("audioFinished", arguments: nil)
+  }
+}
+
+/// Reads the text on a photo with Vision, which works on the device without a connection.
+enum PhotoText {
+  static func read(_ data: Data, _ result: @escaping FlutterResult) {
+    DispatchQueue.global(qos: .userInitiated).async {
+      let request = VNRecognizeTextRequest()
+      request.recognitionLevel = .accurate
+      // Names and numbers on a bill are not words of a language.
+      request.usesLanguageCorrection = false
+      let reply: Any?
+      do {
+        try VNImageRequestHandler(data: data, options: [:]).perform([request])
+        reply = (request.results ?? []).compactMap { piece -> [String: Any]? in
+          guard let text = piece.topCandidates(1).first?.string else { return nil }
+          // Vision counts from the bottom of the picture.
+          let box = piece.boundingBox
+          return [
+            "text": text, "left": Double(box.minX), "right": Double(box.maxX),
+            "top": Double(1 - box.maxY), "bottom": Double(1 - box.minY),
+          ]
+        }
+      } catch {
+        reply = FlutterError(code: "TEXT", message: error.localizedDescription, details: nil)
+      }
+      DispatchQueue.main.async { result(reply) }
+    }
   }
 }

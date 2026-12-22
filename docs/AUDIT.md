@@ -173,48 +173,48 @@ Tests named here: `phase4_stock_test` (stock and money), `phase4_app_test` (pric
 
 ## §4 Phase 5 — Accounting, Banking, Expenses & Reports
 
+Tests: `phase5_books_test.dart` (engine), `phase5_reports_test.dart` (reports), `phase5_flows_test.dart` (tapping through the real app), `bill_text_test.dart` (reading bills), `older_files_test.dart` (a schema 5 file opens and upgrades), `layout_test.dart` (every screen at four sizes).
+
 ### Accounting
 | Spec Item | Status | File(s) |
 | --- | --- | --- |
-| Journal, contra, payment, receipt vouchers in Accountant mode | `PARTIAL` | `lib/ui/sheets/quick_entry_sheet.dart` (single-line UI only; no multi-line journal / Accountant mode) |
-| Cost centres / projects | `MISSING` | — |
-| Fixed asset register & depreciation (WDV and SLM) | `MISSING` | — |
-| Capital, drawings, partner accounts, provisions, suspense account | `MISSING` | — |
-| Loans given/taken with EMI schedule & interest split | `MISSING` | — |
-| Prepaid / accrued entries | `MISSING` | — |
-| Optional multi-currency (exchange rate per voucher, forex gain/loss) | `MISSING` | — |
+| Journal, contra, payment, receipt vouchers in Accountant mode | `DONE` | `journal_screen.dart`, `books.dart`. Several lines, parties and cost centres per line; saved only when both sides agree |
+| Cost centres / projects | `DONE` | `accounts_setup_screen.dart`, `marks_sheet.dart`. On entries, bills and journal lines; report by cost centre |
+| Fixed asset register & depreciation (WDV and SLM) | `DONE` | `assets_screen.dart`, `schedules.dart`. Buying, sale with profit or loss, half-year rule, year-by-year table |
+| Capital, drawings, partner accounts, provisions, suspense account | `DONE` | `accounts_setup_screen.dart` (Partner), `schema.dart` |
+| Loans given/taken with EMI schedule & interest split | `DONE` | `loans_screen.dart`, `schedules.dart`. Reducing, flat and interest-only; part payments shorten the loan |
+| Prepaid / accrued entries | `DONE` | `month_end_screen.dart` |
+| Optional multi-currency (exchange rate per voucher, forex gain/loss) | `DEFERRED` | Optional in the spec. Accounts for exchange gain and loss exist, so a rupee journal entry works today |
 
 ### Banking
 | Spec Item | Status | File(s) |
 | --- | --- | --- |
-| Multiple bank accounts, cash-in-hand, wallets, petty cash | `PARTIAL` | `lib/ui/screens/cashbook_screen.dart` (Cash, Bank, UPI done; add Wallet/Petty Cash) |
-| Import bank statements (CSV/Excel) | `MISSING` | — |
-| Bank reconciliation screen (matched/unmatched/suggested + auto-match rules) | `MISSING` | — |
-| Bank charges/interest entries & overdraft/CC limit tracking | `MISSING` | — |
+| Multiple bank accounts, cash-in-hand, wallets, petty cash | `DONE` | `cashbook_screen.dart`, `vault_security_sheets.dart` |
+| Import bank statements (CSV/Excel) | `DONE` | `bank_statement.dart`, `bank_screen.dart`. Columns are found by themselves and can be corrected |
+| Bank reconciliation screen (matched/unmatched/suggested + auto-match rules) | `DONE` | `bank_screen.dart`, `banking.dart` |
+| Bank charges/interest entries & overdraft/CC limit tracking | `DONE` | `bank_screen.dart` (from a statement line), `cashbook_screen.dart`, alert on the first page |
 
 ### Expenses & Purchases
 | Spec Item | Status | File(s) |
 | --- | --- | --- |
-| Expense categories/sub-categories & recurring expenses | `PARTIAL` | `lib/core/constants/accounting_constants.dart` (flat list only) |
-| Bill photo attachment + on-device OCR prefill (with manual fallback) | `MISSING` | — |
-| Payables due dates + MSME 45-day payment tracker (Udyam flag + deadline alerts) | `MISSING` | — |
-| Expense approval flow (Staff submits, Owner approves) (PIN) | `MISSING` | — |
+| Expense categories/sub-categories & recurring expenses | `DONE` | `accounts_setup_screen.dart`; recurring entries since Phase 2 |
+| Bill photo attachment + on-device OCR prefill (with manual fallback) | `DONE` | `bill_reader.dart`, `bill_text.dart`; Vision on iOS and macOS, ML Kit on Android. **Not tried on a real phone yet** |
+| Payables due dates + MSME 45-day payment tracker (Udyam flag + deadline alerts) | `DONE` | `books_screen.dart` (Small suppliers), `party_form_sheet.dart`, alerts |
+| Expense approval flow (Staff submits, Owner approves) (PIN) | `DONE` | `approvals_screen.dart`, `books_actions.dart` |
 
 ### Reports & Dashboard
 | Spec Item | Status | File(s) |
 | --- | --- | --- |
-| Party ledger / statement of account (filterable + PDF/Excel/CSV) | `PARTIAL` | `lib/ui/screens/party_detail_screen.dart`, `lib/core/services/pdf_export_service.dart` |
-| Receivables & payables ageing (0–30 / 31–60 / 61–90 / 90+) | `DONE` | `open_items.dart`, `reports_screen.dart`. Buckets by days past due: not due, 1–30, 31–60, 61–90, 90+ (`step1d…`) |
-| Day book, cash book, bank book | `PARTIAL` | `lib/ui/screens/cashbook_screen.dart`, `lib/ui/screens/reports_screen.dart` |
-| Trial balance, P&L (period comparison), Balance Sheet, Cash Flow | `PARTIAL` | `lib/ui/screens/reports_screen.dart` (TB & P&L exist; missing comparison, Balance Sheet, Cash Flow) |
-| Sales/purchase registers; sales by item/party/staff/area/period | `MISSING` | — |
-| Expense breakdown, discounts given, cancelled/deleted entries report | `PARTIAL` | `lib/ui/screens/reports_screen.dart` (expense breakdown only) |
-| GST reports (GSTR-1/3B/2B/CMP-08) | `PARTIAL` | `lib/ui/screens/reports_screen.dart` |
-| Custom report builder + saved presets | `MISSING` | — |
-| Dashboard (today's sales/collections/expenses/cash, net to collect/pay, top debtors, trend charts, cash-flow forecast, alerts) | `PARTIAL` | `lib/ui/screens/overview_screen.dart` |
-| Universal report filters (date/party/account/tag/branch) + PDF/Excel/CSV export | `PARTIAL` | `lib/ui/screens/reports_screen.dart` (missing Excel `.xlsx` & tag/branch filters) |
-
----
+| Party ledger / statement of account (filterable + PDF/Excel/CSV) | `DONE` | `statement_page.dart`, `party_detail_screen.dart` |
+| Receivables & payables ageing (0–30 / 31–60 / 61–90 / 90+) | `DONE` | `open_items.dart`, `reports.dart`. By days past due: not due, 1–30, 31–60, 61–90, 90+ |
+| Day book, cash book, bank book | `DONE` | `statement_page.dart` |
+| Trial balance, P&L (period comparison), Balance Sheet, Cash Flow | `DONE` | `statement_page.dart`, `reports.dart` |
+| Sales/purchase registers; sales by item/party/staff/area/period | `DONE` | `report_spec.dart` (ready-made reports), `report_page.dart` |
+| Expense breakdown, discounts given, cancelled/deleted entries report | `DONE` | `report_spec.dart`, `statement_page.dart` |
+| GST reports (GSTR-1/3B/2B/CMP-08) | `DONE` | Phase 3; also sales by HSN and by GST rate |
+| Custom report builder + saved presets | `DONE` | `report_builder_screen.dart` |
+| Dashboard (today's sales/collections/expenses/cash, net to collect/pay, top debtors, trend charts, cash-flow forecast, alerts) | `DONE` | `overview_screen.dart` |
+| Universal report filters (date/party/account/tag/branch) + PDF/Excel/CSV export | `DONE` | `report_page.dart`, `report_view.dart` |
 
 ## §4 Phase 6 — Data Safety, Import/Export & Security Extras
 

@@ -3,15 +3,21 @@ part of 'ledger_controller.dart';
 /// Accounting beyond the khata, banks and approvals. These cover the whole business, so a profile
 /// that is limited to some parties cannot use them.
 extension BooksActions on LedgerController {
-  static const _see = Access(balances: true, wholeBusiness: true);
-  static const _add = Access(create: true, balances: true, wholeBusiness: true);
-  static const _change = Access(edit: true, balances: true, wholeBusiness: true);
-  static const _remove = Access(delete: true, balances: true, wholeBusiness: true);
+  static const _see = Access(balances: true, profit: true, wholeBusiness: true);
+  static const _add = Access(create: true, balances: true, profit: true, wholeBusiness: true);
+  static const _change = Access(edit: true, balances: true, profit: true, wholeBusiness: true);
+  static const _remove = Access(delete: true, balances: true, profit: true, wholeBusiness: true);
 
   /// Whether the profile in use may see assets, loans and bank statements at all.
-  bool get canUseBooks => activeProfile != null && activePermissions.canViewBalances && !activePermissions.isLimited;
+  /// Together they show what the whole business earns and owns, so the right to see profit is needed too.
+  bool get canUseBooks =>
+      activeProfile != null &&
+      activePermissions.canViewBalances &&
+      activePermissions.canViewProfit &&
+      !activePermissions.isLimited;
 
-  LedgerDatabase? get _books => _reader(_see);
+  /// Null for a profile that may not see this, so a page left open shows nothing after a change of profile.
+  LedgerDatabase? get _books => canUseBooks ? _reader(_see) : null;
 
   // Entries with several lines ------------------------------------------------
 
@@ -27,7 +33,7 @@ extension BooksActions on LedgerController {
     String? idempotencyKey,
   }) =>
       _commitMutation(
-        (_) => Access(create: id == null, edit: id != null, balances: true, wholeBusiness: true, voucherType: type, voucherId: id),
+        (_) => Access(create: id == null, edit: id != null, balances: true, profit: true, wholeBusiness: true, voucherType: type, voucherId: id),
         (db) {
           _assertNeedNotAsk(type, lines.fold(Money.zero, (t, l) => t + l.debit));
           return db.saveOwnLines(

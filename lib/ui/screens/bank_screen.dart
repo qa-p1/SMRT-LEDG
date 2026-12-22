@@ -83,7 +83,8 @@ class _BankScreenState extends State<BankScreen> {
     final ctrl = LedgerScope.of(context);
     final c = context.colors;
     final banks = [for (final a in ctrl.accounts) if (a.accountType != AccountType.cash) a];
-    _account ??= (banks.firstOrNull ?? ctrl.accounts.firstOrNull)?.id;
+    // The one that has statements already, most of the time the only one.
+    _account ??= (banks.where((a) => ctrl.bankLines(a.id).isNotEmpty).firstOrNull ?? banks.firstOrNull ?? ctrl.accounts.firstOrNull)?.id;
     final id = _account;
     if (id == null) {
       return const PageFrame(title: 'Bank statements', children: [

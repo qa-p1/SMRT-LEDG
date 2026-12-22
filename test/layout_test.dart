@@ -9,7 +9,10 @@ import 'package:smrt_ledger/core/constants/accounting_constants.dart';
 import 'package:smrt_ledger/core/crypto/recovery_key.dart';
 import 'package:smrt_ledger/core/crypto/smrt_vault_codec.dart';
 import 'package:smrt_ledger/core/device/printer.dart';
+import 'package:smrt_ledger/core/models/bank.dart';
 import 'package:smrt_ledger/core/models/bill_draft.dart';
+import 'package:smrt_ledger/core/models/books.dart';
+import 'package:smrt_ledger/core/models/report_spec.dart';
 import 'package:smrt_ledger/core/models/item.dart';
 import 'package:smrt_ledger/core/models/money.dart';
 import 'package:smrt_ledger/core/models/stock.dart';
@@ -17,7 +20,17 @@ import 'package:smrt_ledger/core/models/vault_entities.dart';
 import 'package:smrt_ledger/core/services/vcf_contact_parser.dart';
 import 'package:smrt_ledger/core/state/ledger_controller.dart';
 import 'package:smrt_ledger/main.dart';
+import 'package:smrt_ledger/ui/screens/accounts_setup_screen.dart';
 import 'package:smrt_ledger/ui/screens/app_shell.dart';
+import 'package:smrt_ledger/ui/screens/approvals_screen.dart';
+import 'package:smrt_ledger/ui/screens/assets_screen.dart';
+import 'package:smrt_ledger/ui/screens/bank_screen.dart';
+import 'package:smrt_ledger/ui/screens/journal_screen.dart';
+import 'package:smrt_ledger/ui/screens/loans_screen.dart';
+import 'package:smrt_ledger/ui/screens/month_end_screen.dart';
+import 'package:smrt_ledger/ui/screens/report_builder_screen.dart';
+import 'package:smrt_ledger/ui/screens/report_page.dart';
+import 'package:smrt_ledger/ui/screens/statement_page.dart';
 import 'package:smrt_ledger/ui/screens/bill_detail_screen.dart';
 import 'package:smrt_ledger/ui/screens/bill_editor_screen.dart';
 import 'package:smrt_ledger/ui/screens/bill_settings_screen.dart';
@@ -88,7 +101,7 @@ void main() {
       addTearDown(() => FlutterError.onError = before);
       final ctrl = LedgerController();
       addTearDown(() => ctrl.lockVault(silent: true));
-      late String shop, bill, godown, medicine, phone, kit;
+      late String shop, bill, journal, godown, medicine, phone, kit;
       final pictures = Printer.pictures;
       addTearDown(() => Printer.pictures = pictures);
       Printer.pictures = (_) async => [img.encodePng(img.Image(width: 60, height: 85))];
@@ -224,6 +237,24 @@ void main() {
           type: VoucherType.saleInvoice, partyId: ctrl.walkInPartyId!, date: DateTime.now(), isCounterSale: true,
           lines: [ctrl.lineFor(ctrl.getItem(kit)!, forSale: true, withGst: true, taxInclusive: false)], //
         ));
+        final accounts = ctrl.chartOfAccounts;
+        journal = await ctrl.saveOwnLines(
+          type: VoucherType.journal, date: DateTime.now(), narration: 'Rent and electricity of the shop, shared with the godown',
+          lines: [
+            EntryLine(accountId: accounts.firstWhere((a) => a.code == SystemAccountCodes.rentAndUtilities).id, debit: const Money.rupees(1234567)),
+            EntryLine(accountId: '', partyId: shop, credit: const Money.rupees(1234567), note: 'Set off against the bill of last month'),
+          ], //
+        );
+        final bank = ctrl.accounts.firstWhere((a) => a.accountType == AccountType.bank).id;
+        await ctrl.importBankLines(bank, [
+          BankLine(id: '', day: DateTime.now(), description: 'NEFT-HDFC0001234-PATIL PROVISION STORES AND GENERAL MERCHANTS', amount: const Money.rupees(100000)),
+          BankLine(id: '', day: DateTime.now(), description: 'SMS CHARGES', amount: const Money.rupees(-18)),
+        ]);
+        await ctrl.setAskAbove(const Money.rupees(500));
+        await ctrl.askForExpense(
+          amount: const Money.rupees(8250), day: DateTime.now(), category: 'Repairs & Maintenance', mode: PaymentMode.cash,
+          accountId: ctrl.accounts.first.id, narration: 'New belt and bearings for the machine', //
+        );
         await ctrl.saveBranch(name: 'Main shop', isDefault: true);
         await ctrl.changeOwnPin(newPin: '4321');
         await ctrl.saveLocalProfile(name: 'Ravi', role: ProfileRole.staff, pin: '1111');
@@ -248,7 +279,7 @@ void main() {
       for (final tab in ['Parties', 'Bills', 'Cashbook']) {
         await open(tab);
       }
-      for (final tab in ['Counter', 'Items', 'Reports', 'GST returns', 'Settings']) {
+      for (final tab in ['Counter', 'Items', 'Accounts', 'Reports', 'GST returns', 'Settings']) {
         if (size.width < 720) await open('More');
         await open(size.width < 720 && tab == 'Items' ? 'Items and stock' : tab);
       }
@@ -267,23 +298,6 @@ void main() {
         await tester.tap(find.widgetWithText(ChoiceChip, form));
         await tester.pumpAndSettle();
         await shot(tester, '$name-$form');
-      }
-
-      screen = 'Stock reports';
-      if (size.width < 720) await open('More');
-      await open('Reports');
-      await tester.ensureVisible(find.widgetWithText(Tab, 'Stock'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(Tab, 'Stock'));
-      await tester.pumpAndSettle();
-      for (final r in StockReport.values) {
-        await tester.ensureVisible(find.widgetWithText(ChoiceChip, r.label));
-        await tester.pumpAndSettle();
-        await tester.tap(find.widgetWithText(ChoiceChip, r.label));
-        await tester.pumpAndSettle();
-        // Nothing in the demo lies there for 90 days.
-        if (r != StockReport.idle) expect(find.text('Nothing to show'), findsNothing, reason: r.label);
-        await shot(tester, '$name-Stock-${r.name}');
       }
 
       final party = ctrl.parties.firstWhere((p) => p.isReceivable && p.hasOverdue);
@@ -385,6 +399,26 @@ void main() {
         'Price lists': const PriceListsScreen(),
         'Price list': PriceListEditor(existing: ctrl.priceLists.first),
         'Import': const ItemImportScreen(),
+        'Bank statements': const BankScreen(),
+        'Approvals': const ApprovalsScreen(),
+        'Chart of accounts': const ChartOfAccountsScreen(),
+        'Categories': const CategoriesScreen(),
+        'Cost centres': const CostCentresScreen(),
+        'Journal': const JournalScreen(),
+        'Journal entry': JournalEditorScreen(existing: ctrl.getEntryById(journal)),
+        'Assets': const AssetsScreen(),
+        'Asset': AssetScreen(ctrl.assets.first.id),
+        'New asset': const AssetFormScreen(),
+        'Loans': const LoansScreen(),
+        'Loan': LoanScreen(ctrl.loans.first.id),
+        'New loan': const LoanFormScreen(),
+        'Month end': const MonthEndScreen(),
+        'Report builder': const ReportBuilderScreen(),
+        for (final spec in [...ReportPresets.sales, ...ReportPresets.purchases, ...ReportPresets.expenses, ReportPresets.dayBook])
+          'Report ${spec.title}': ReportPage(spec),
+        for (final kind in BookStatement.values)
+          'Statement ${kind.name}': StatementPage(kind, partyId: kind == BookStatement.party ? shop : null),
+        for (final r in StockReport.values) 'Stock ${r.name}': StockReportPage(r),
       }.entries) {
         screen = label;
         final context = tester.element(find.byType(AppShell));

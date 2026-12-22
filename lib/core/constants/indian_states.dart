@@ -83,6 +83,19 @@ class GstinValidator {
     return findIndianStateByCode(stateCode) != null;
   }
 
+  /// Whether the last character fits the 14 before it, which a mistyped number does not.
+  static bool checkDigitFits(String input) {
+    const signs = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    final clean = input.trim().toUpperCase();
+    if (clean.length != 15 || !_gstinRegex.hasMatch(clean)) return false;
+    var sum = 0;
+    for (var i = 0; i < 14; i++) {
+      final n = signs.indexOf(clean[i]) * (i.isEven ? 1 : 2);
+      sum += n ~/ 36 + n % 36;
+    }
+    return signs[(36 - sum % 36) % 36] == clean[14];
+  }
+
   static String? extractStateCode(String input) {
     final clean = input.trim().toUpperCase();
     if (clean.length >= 2) {

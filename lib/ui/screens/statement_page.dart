@@ -175,7 +175,7 @@ class _StatementPageState extends State<StatementPage> {
       title: table != null && !waits ? table.title : kind.title,
       actions: [if (table != null) ReportExportButton(table)],
       children: [
-        FieldRow(minWidth: 200, children: [
+        if (!kind.isNow) FieldRow(minWidth: 200, children: [
           if (kind == BookStatement.party)
             PartyPickerField(partyId: _party, onChanged: (id) => setState(() => _party = id)),
           if (kind == BookStatement.moneyBook)
@@ -203,7 +203,7 @@ class _StatementPageState extends State<StatementPage> {
             ),
           if (kind.onOneDay)
             DateButton(label: 'As on', date: _day, onPicked: (d) => setState(() => _day = d))
-          else if (!kind.isNow)
+          else
             PeriodField(
               period: _period,
               range: range,

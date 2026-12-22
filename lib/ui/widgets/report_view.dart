@@ -75,11 +75,13 @@ class _ReportTableViewState extends State<ReportTableView> {
           _ => 88,
         };
     final natural = t.columns.fold(0.0, (w, col) => w + widthOf(col)) + 28;
+    // A short table fits a phone when the words may wrap a little earlier.
+    final least = t.columns.fold(0.0, (w, col) => w + widthOf(col) * (col.kind == ColumnKind.text ? 0.65 : 1)) + 28;
 
     return LayoutBuilder(
       builder: (context, box) {
-        final width = natural > box.maxWidth ? natural : box.maxWidth;
-        // Extra room goes to the columns with words.
+        final width = least > box.maxWidth ? natural : box.maxWidth;
+        // The columns with words take more room, or give some up.
         final words = t.columns.where((col) => col.kind == ColumnKind.text).fold(0.0, (f, col) => f + col.flex);
         final extra = words == 0 ? 0.0 : (width - natural) / words;
         double w(ReportColumn col) => widthOf(col) + (col.kind == ColumnKind.text ? extra * col.flex : 0);

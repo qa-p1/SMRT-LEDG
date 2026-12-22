@@ -210,7 +210,7 @@ class AssetScreen extends StatelessWidget {
               AmountRow('Cost', ctrl.formatMoney(a.cost)),
               AmountRow('Written off', ctrl.formatMoney(a.writtenOff)),
               if (a.scrap.isPositive) AmountRow('Never below', ctrl.formatMoney(a.scrap)),
-              AmountRow('Each year', '${a.rate.format()} ${a.method.label.toLowerCase()}'),
+              AmountRow('Each year', '${a.rate.format()} ${a.method == DepreciationMethod.wdv ? 'on what is left (WDV)' : 'of the cost (SLM)'}'),
               AmountRow('Bought', DateHelpers.shortDate.format(a.boughtOn)),
               if (a.usedFrom != a.boughtOn) AmountRow('Used from', DateHelpers.shortDate.format(a.usedFrom)),
               if (a.isSold) AmountRow('Sold ${DateHelpers.shortDate.format(a.soldOn!)}', ctrl.formatMoney(a.soldFor)),

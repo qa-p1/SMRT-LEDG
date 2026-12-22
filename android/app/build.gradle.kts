@@ -49,6 +49,8 @@ kotlin {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    // Reads the text on a photo of a bill. The model is inside the app, so it works without internet.
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 }
 
 flutter {
