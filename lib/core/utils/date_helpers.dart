@@ -1,24 +1,26 @@
 import 'package:intl/intl.dart';
 
 class DateHelpers {
-  static final DateFormat shortDate = DateFormat('dd MMM yyyy');
+  /// How dates can be written, with an example.
+  static const formats = {'dd MMM yyyy': '05 Apr 2026', 'dd/MM/yyyy': '05/04/2026', 'dd-MM-yyyy': '05-04-2026', 'yyyy-MM-dd': '2026-04-05'};
+
+  static DateFormat _date = DateFormat(formats.keys.first);
+  static DateFormat _dateTime = DateFormat('${formats.keys.first}, hh:mm a');
+
+  /// The format of the open file. Everything that shows or prints a date follows it.
+  static void use(String format) {
+    final known = formats.containsKey(format) ? format : formats.keys.first;
+    if (_date.pattern == known) return;
+    _date = DateFormat(known);
+    _dateTime = DateFormat('$known, hh:mm a');
+  }
+
+  static DateFormat get shortDate => _date;
+  static DateFormat get dateTime => _dateTime;
   static final DateFormat compactDate = DateFormat('dd MMM');
-  static final DateFormat dateTime = DateFormat('dd MMM yyyy, hh:mm a');
   static final DateFormat monthYear = DateFormat('MMM yyyy');
   static final DateFormat weekday = DateFormat('EEEE');
   static final DateFormat isoDate = DateFormat('yyyy-MM-dd');
-  static final DateFormat ddmmyyyy = DateFormat('dd/MM/yyyy');
-
-  static String formatWithPreference(DateTime date, String pattern) {
-    switch (pattern) {
-      case 'dd/MM/yyyy':
-        return ddmmyyyy.format(date);
-      case 'yyyy-MM-dd':
-        return isoDate.format(date);
-      default:
-        return shortDate.format(date);
-    }
-  }
 
   /// Computes the Financial Year label (e.g. "2026-27") dynamically from [date]
   /// and configurable [startMonth] (1..12, default April = 4 for Indian FY).

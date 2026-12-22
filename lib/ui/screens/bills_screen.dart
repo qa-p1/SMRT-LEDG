@@ -285,7 +285,7 @@ class _BillsScreenState extends State<BillsScreen> {
         onSelected: onPicked,
         itemBuilder: (_) => [for (final v in values) PopupMenuItem(value: v, child: Text(label(v)))],
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 15),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [

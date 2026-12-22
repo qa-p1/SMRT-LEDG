@@ -222,9 +222,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
-                        trailing: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.end,
+                        trailing: EndLines(
                           children: [
                             Text(ctrl.formatMoney(s.item.salePrice), style: SmrtTheme.numeric(size: 14)),
                             const SizedBox(height: 3),

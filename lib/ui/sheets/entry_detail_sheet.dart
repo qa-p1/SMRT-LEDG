@@ -108,7 +108,7 @@ class _EntryDetailSheetState extends State<EntryDetailSheet> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Column(
+                Flexible(child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
@@ -122,12 +122,15 @@ class _EntryDetailSheetState extends State<EntryDetailSheet> {
                       ),
                     ),
                     const SizedBox(height: 4),
-                    Text(
-                      fmt(entry.amount),
-                      style: SmrtTheme.numeric(size: 26, color: accent),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        fmt(entry.amount),
+                        style: SmrtTheme.numeric(size: 26, color: accent),
+                      ),
                     ),
                   ],
-                ),
+                )),
                 StatusTag(
                   label: entry.paymentMode.label,
                   fg: c.inkPrimary,
@@ -412,6 +415,7 @@ class _EntryDetailSheetState extends State<EntryDetailSheet> {
                         showSmrtSnack(
                           context,
                           '${entry.voucherNo} moved to Recycle Bin.',
+                          undo: () => ctrl.restoreLedgerEntry(entry.id),
                         );
                       }
                     } catch (e) {

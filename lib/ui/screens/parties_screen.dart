@@ -401,7 +401,6 @@ class _PartiesScreenState extends State<PartiesScreen> {
       child: ChoiceChip(
         label: Text(label),
         selected: sel,
-        visualDensity: VisualDensity.compact,
         selectedColor: c.brandSoft,
         labelStyle: TextStyle(
           fontSize: 12,

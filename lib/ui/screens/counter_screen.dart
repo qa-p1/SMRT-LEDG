@@ -561,14 +561,12 @@ class _CounterScreenState extends State<CounterScreen> {
               ),
               IconButton(
                 tooltip: 'One less ${l.name}',
-                visualDensity: VisualDensity.compact,
                 onPressed: () => _cart.step(i, -1),
                 icon: Icon(l.quantity.milli <= 1000 ? LucideIcons.trash2 : LucideIcons.minus, size: 16),
               ),
               Text(l.quantity.format(), style: SmrtTheme.numeric(size: 14)),
               IconButton(
                 tooltip: 'One more ${l.name}',
-                visualDensity: VisualDensity.compact,
                 // Each piece with a serial number is a different one.
                 onPressed: l.serials.isNotEmpty ? null : () => _cart.step(i, 1),
                 icon: const Icon(LucideIcons.plus, size: 16),

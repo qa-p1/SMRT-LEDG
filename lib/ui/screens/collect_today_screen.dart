@@ -112,7 +112,6 @@ class _CollectTodayScreenState extends State<CollectTodayScreen> {
                                 child: ChoiceChip(
                                   label: Text(a ?? 'All areas'),
                                   selected: area == a,
-                                  visualDensity: VisualDensity.compact,
                                   onSelected: (_) => setState(() => _area = a),
                                 ),
                               ),

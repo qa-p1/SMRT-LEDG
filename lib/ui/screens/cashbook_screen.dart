@@ -121,7 +121,7 @@ class _CashbookScreenState extends State<CashbookScreen> {
 
               // Payment Account Cards Row
               SizedBox(
-                height: 112,
+                height: 48 + MediaQuery.textScalerOf(context).scale(64),
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   itemCount: accounts.length + 1,
@@ -421,7 +421,6 @@ class _CashbookScreenState extends State<CashbookScreen> {
       child: ChoiceChip(
         label: Text(label),
         selected: sel,
-        visualDensity: VisualDensity.compact,
         selectedColor: c.brandSoft,
         labelStyle: TextStyle(
           fontSize: 12,

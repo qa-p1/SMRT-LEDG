@@ -109,7 +109,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                           InkWell(
                             onTap: () => r.open(context),
                             child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
                               child: Row(
                                 children: [
                                   Expanded(child: Text(r.title)),

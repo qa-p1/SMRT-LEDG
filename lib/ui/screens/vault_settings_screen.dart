@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../core/models/app_look.dart';
 import '../../core/constants/accounting_constants.dart';
 import '../../core/constants/indian_states.dart';
 import '../../core/device/due_reminders.dart';
@@ -1017,16 +1018,53 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                                       ),
                             ),
                             const SizedBox(width: 6),
-                            const Text(
-                              'Indian Numbering (₹1,23,456)',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
+                            const Flexible(
+                              child: Text(
+                                'Indian Numbering (₹1,23,456)',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
                           ],
                         ),
                       ],
+                    ),
+                    const SizedBox(height: 12),
+                    FieldRow(
+                      minWidth: 200,
+                      children: [
+                        DropdownButtonFormField<double>(
+                          initialValue: ctrl.look.textScale,
+                          isExpanded: true,
+                          decoration: const InputDecoration(labelText: 'Text size'),
+                          items: [
+                            for (final (scale, name) in AppLook.textScales)
+                              DropdownMenuItem(value: scale, child: Text(name)),
+                          ],
+                          onChanged: (v) => ctrl.setLook(ctrl.look.copyWith(textScale: v)),
+                        ),
+                        DropdownButtonFormField<String>(
+                          initialValue: DateHelpers.shortDate.pattern,
+                          isExpanded: true,
+                          decoration: const InputDecoration(labelText: 'Dates'),
+                          items: [
+                            for (final MapEntry(key: format, value: example) in DateHelpers.formats.entries)
+                              DropdownMenuItem(value: format, child: Text(example)),
+                          ],
+                          onChanged: ctrl.canManageSettings
+                              ? (v) => runWithFeedback(context, () => ctrl.updateBusinessProfile(ctrl.profile.copyWith(dateFormat: v)))
+                              : null,
+                        ),
+                      ],
+                    ),
+                    SwitchListTile.adaptive(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('High contrast'),
+                      subtitle: const Text('Darker text and clearer lines'),
+                      value: ctrl.look.highContrast,
+                      onChanged: (v) => ctrl.setLook(ctrl.look.copyWith(highContrast: v)),
                     ),
                   ],
                 ),

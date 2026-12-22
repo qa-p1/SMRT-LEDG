@@ -9,6 +9,7 @@ import 'package:smrt_ledger/core/constants/accounting_constants.dart';
 import 'package:smrt_ledger/core/crypto/recovery_key.dart';
 import 'package:smrt_ledger/core/crypto/smrt_vault_codec.dart';
 import 'package:smrt_ledger/core/device/printer.dart';
+import 'package:smrt_ledger/core/models/app_look.dart';
 import 'package:smrt_ledger/core/models/app_part.dart';
 import 'package:smrt_ledger/core/models/custom_field.dart';
 import 'package:smrt_ledger/core/models/payroll.dart';
@@ -100,6 +101,7 @@ void main() {
     'iPhone': Size(390, 844),
     'tablet': Size(820, 1180),
     'desktop': Size(1280, 800),
+    'phone with the largest text': Size(391, 844),
   };
 
   for (final MapEntry(key: name, value: size) in sizes.entries) {
@@ -116,6 +118,7 @@ void main() {
       };
       addTearDown(() => FlutterError.onError = before);
       final ctrl = LedgerController();
+      if (name.contains('largest text')) await ctrl.setLook(const AppLook(textScale: 1.5));
       addTearDown(() => ctrl.lockVault(silent: true));
       late String shop, bill, journal, godown, medicine, phone, kit, worker;
       final pictures = Printer.pictures;

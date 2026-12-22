@@ -263,8 +263,9 @@ class _AppShellState extends State<AppShell> {
             Expanded(
               child: InkWell(
                 onTap: () => QuickVaultSwitcherSheet.show(context),
-                child: Column(
+                child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 48), child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Row(
                     children: [
@@ -297,7 +298,7 @@ class _AppShellState extends State<AppShell> {
                     ),
                   ),
                 ],
-              )),
+              ))),
             ),
           ],
         ),
@@ -379,7 +380,7 @@ class _AppShellState extends State<AppShell> {
           color: c.surface,
           border: Border(top: BorderSide(color: c.border)),
         ),
-        child: NavigationBar(
+        child: MediaQuery.withClampedTextScaling(maxScaleFactor: 1.15, child: NavigationBar(
           height: 64,
           backgroundColor: c.surface,
           indicatorColor: c.brandSoft,
@@ -394,7 +395,7 @@ class _AppShellState extends State<AppShell> {
                 label: n.label,
               ),
           ],
-        ),
+        )),
       ),
     );
   }

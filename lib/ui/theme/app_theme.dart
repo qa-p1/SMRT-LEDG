@@ -59,17 +59,17 @@ class SmrtColors extends ThemeExtension<SmrtColors> {
     brand: Color(0xFF0F3D3E),
     brandOn: Color(0xFFFFFFFF),
     brandSoft: Color(0xFFE3EFEF),
-    brass: Color(0xFFB57A2D),
+    brass: Color(0xFF8F5E1E),
     brassSoft: Color(0xFFFBF3E4),
     credit: Color(0xFF0D7A5F),
     creditSoft: Color(0xFFE5F5F0),
-    debit: Color(0xFFC83E3B),
+    debit: Color(0xFFBF3532),
     debitSoft: Color(0xFFFDECEC),
     warning: Color(0xFFB45309),
     warningSoft: Color(0xFFFEF3C7),
     inkPrimary: Color(0xFF141B1A),
     inkSecondary: Color(0xFF525E5B),
-    inkMuted: Color(0xFF838E8B),
+    inkMuted: Color(0xFF66716E),
   );
 
   static const SmrtColors dark = SmrtColors(
@@ -92,8 +92,28 @@ class SmrtColors extends ThemeExtension<SmrtColors> {
     warningSoft: Color(0xFF2B2210),
     inkPrimary: Color(0xFFF1F4F3),
     inkSecondary: Color(0xFF9EABA8),
-    inkMuted: Color(0xFF6B7976),
+    inkMuted: Color(0xFF8B9996),
   );
+
+  /// For people who need more contrast: black or white text, and lines that can be seen.
+  SmrtColors get withHighContrast {
+    final isDark = canvas.computeLuminance() < 0.5;
+    return copyWith(
+      canvas: isDark ? Colors.black : Colors.white,
+      surface: isDark ? Colors.black : Colors.white,
+      surfaceElevated: isDark ? Colors.black : Colors.white,
+      border: isDark ? const Color(0xFF9EABA8) : const Color(0xFF525E5B),
+      borderStrong: isDark ? Colors.white : Colors.black,
+      brand: isDark ? const Color(0xFF6FE8CC) : const Color(0xFF062627),
+      brass: isDark ? const Color(0xFFFFD08A) : const Color(0xFF5C3A08),
+      credit: isDark ? const Color(0xFF6FF0C0) : const Color(0xFF05503D),
+      debit: isDark ? const Color(0xFFFFA8A8) : const Color(0xFF8E1512),
+      warning: isDark ? const Color(0xFFFFD95A) : const Color(0xFF7A3403),
+      inkPrimary: isDark ? Colors.white : Colors.black,
+      inkSecondary: isDark ? const Color(0xFFE3EAE8) : const Color(0xFF242C2A),
+      inkMuted: isDark ? const Color(0xFFD0DAD7) : const Color(0xFF3A4441),
+    );
+  }
 
   @override
   SmrtColors copyWith({
@@ -215,8 +235,9 @@ class SmrtTheme {
     );
   }
 
-  static ThemeData build(Brightness brightness) {
-    final c = brightness == Brightness.dark ? SmrtColors.dark : SmrtColors.light;
+  static ThemeData build(Brightness brightness, {bool highContrast = false}) {
+    final plain = brightness == Brightness.dark ? SmrtColors.dark : SmrtColors.light;
+    final c = highContrast ? plain.withHighContrast : plain;
 
     final colorScheme = ColorScheme(
       brightness: brightness,

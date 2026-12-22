@@ -37,7 +37,6 @@ class KhataView extends StatelessWidget {
               ),
               IconButton(
                 tooltip: table ? 'Show as timeline' : 'Show as table',
-                visualDensity: VisualDensity.compact,
                 onPressed: () => ctrl.setKhataAsTable(!table),
                 icon: Icon(
                   table ? LucideIcons.messagesSquare : LucideIcons.table,

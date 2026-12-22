@@ -135,9 +135,7 @@ class OwedText extends StatelessWidget {
   Widget build(BuildContext context) {
     final ctrl = LedgerScope.of(context);
     final c = context.colors;
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      crossAxisAlignment: CrossAxisAlignment.end,
+    return EndLines(
       children: [
         Text(
           ctrl.formatBalance(owed.abs()),

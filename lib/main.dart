@@ -227,19 +227,30 @@ class _SmrtLedgerAppState extends State<SmrtLedgerApp>
       child: AnimatedBuilder(
         animation: widget.controller,
         builder: (context, _) {
+          final look = widget.controller.look;
           return MaterialApp(
             title: 'SMRT Ledger',
             navigatorKey: _navigator,
             debugShowCheckedModeBanner: false,
-            theme: SmrtTheme.build(Brightness.light),
-            darkTheme: SmrtTheme.build(Brightness.dark),
+            theme: SmrtTheme.build(Brightness.light, highContrast: look.highContrast),
+            darkTheme: SmrtTheme.build(Brightness.dark, highContrast: look.highContrast),
+            // When the system asks for contrast, everything does.
+            highContrastTheme: SmrtTheme.build(Brightness.light, highContrast: true),
+            highContrastDarkTheme: SmrtTheme.build(Brightness.dark, highContrast: true),
             themeMode: widget.controller.themeMode,
             builder: (context, child) => Listener(
               behavior: HitTestBehavior.translucent,
               onPointerDown: (_) => _used(),
               onPointerSignal: (_) => _used(),
               onPointerHover: (_) => _used(),
-              child: child,
+              child: look.textScale == 1
+                  ? child
+                  : MediaQuery(
+                      data: MediaQuery.of(context).copyWith(
+                        textScaler: TextScaler.linear(MediaQuery.textScalerOf(context).scale(10) / 10 * look.textScale),
+                      ),
+                      child: child!,
+                    ),
             ),
             home: AnimatedSwitcher(
               duration: const Duration(milliseconds: 240),

@@ -68,9 +68,7 @@ class BillTile extends StatelessWidget {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
-      trailing: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.end,
+      trailing: EndLines(
         children: [
           Text(
             ctrl.formatMoney(bill.grandTotal),

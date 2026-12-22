@@ -295,9 +295,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      trailing: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.end,
+                      trailing: EndLines(
                         children: [
                           Text(
                             '${m.quantity.milli > 0 ? '+' : ''}${m.quantity.format()}',

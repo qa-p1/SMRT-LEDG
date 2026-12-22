@@ -359,9 +359,11 @@ class _VaultGateScreenState extends State<VaultGateScreen> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              'Open or start a business',
-              style: Theme.of(context).textTheme.headlineMedium,
+            Expanded(
+              child: Text(
+                'Open or start a business',
+                style: Theme.of(context).textTheme.headlineMedium,
+              ),
             ),
             if (MediaQuery.sizeOf(context).width >= 940)
               IconButton(

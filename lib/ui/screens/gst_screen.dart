@@ -481,9 +481,7 @@ class _GstScreenState extends State<GstScreen> {
                   if (m.reported?.itcAvailable == false) 'credit not available',
                 ].join('\n'),
               ),
-              trailing: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.end,
+              trailing: EndLines(
                 children: [
                   Text(fmt(m.reported?.tax ?? m.booked!.totalTax), style: SmrtTheme.numeric(size: 13.5)),
                   const SizedBox(height: 3),

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models/money.dart';
@@ -685,11 +686,46 @@ Future<T?> showSmrtSheet<T>({
   );
 }
 
-void showSmrtSnack(BuildContext context, String message, {bool isError = false}) {
-  ScaffoldMessenger.of(context)
+/// Two short lines at the end of a row. A row gives them a fixed height, so with large text they
+/// become a little smaller instead of being cut off.
+class EndLines extends StatelessWidget {
+  final List<Widget> children;
+  const EndLines({super.key, required this.children});
+
+  @override
+  Widget build(BuildContext context) => FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerRight,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: children,
+        ),
+      );
+}
+
+/// Says what happened, with a light tap of the phone. [undo] takes it back.
+void showSmrtSnack(BuildContext context, String message, {bool isError = false, Future<void> Function()? undo}) {
+  isError ? HapticFeedback.mediumImpact() : HapticFeedback.lightImpact();
+  final scaffold = ScaffoldMessenger.of(context);
+  scaffold
     ..hideCurrentSnackBar()
     ..showSnackBar(
       SnackBar(
+        persist: false,
+        duration: Duration(seconds: undo == null ? 4 : 8),
+        action: undo == null
+            ? null
+            : SnackBarAction(
+                label: 'Undo',
+                onPressed: () async {
+                  try {
+                    await undo();
+                  } catch (e) {
+                    if (scaffold.mounted) showSmrtSnack(scaffold.context, '$e', isError: true);
+                  }
+                },
+              ),
         content: Row(
           children: [
             Icon(

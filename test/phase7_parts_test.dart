@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smrt_ledger/core/constants/accounting_constants.dart';
@@ -10,6 +12,9 @@ import 'package:smrt_ledger/core/models/payroll.dart';
 import 'package:smrt_ledger/core/state/ledger_controller.dart';
 import 'package:smrt_ledger/main.dart';
 import 'package:smrt_ledger/ui/commands.dart';
+import 'package:smrt_ledger/ui/screens/app_shell.dart';
+import 'package:smrt_ledger/ui/sheets/entry_detail_sheet.dart';
+import 'package:smrt_ledger/ui/widgets/common_widgets.dart';
 
 import 'support/app_harness.dart';
 
@@ -145,5 +150,24 @@ void main() {
     expect(find.text('Days paid'), findsOneWidget);
     expect(ctrl.staff.single.owed, ctrl.payslips().single.net - const Money.rupees(3000));
     expect(ctrl.accounts.where((a) => a.accountType == AccountType.cash).single.currentBalance, const Money.rupees(47000));
+  });
+
+  testWidgets('what went to the Recycle Bin comes back with Undo', (tester) async {
+    final ctrl = (await tester.runAsync(book))!;
+    final id = (await tester.runAsync(() => ctrl.addLedgerEntry(voucherType: VoucherType.cashOut, amount: const Money.rupees(120), narration: 'tea')))!;
+    await tester.pumpWidget(SmrtLedgerApp(controller: ctrl));
+    await tester.pumpAndSettle();
+    final context = tester.element(find.byType(AppShell));
+    final entry = ctrl.recentEntries.firstWhere((e) => e.id == id);
+    unawaited(showSmrtSheet<void>(context: context, builder: (_) => EntryDetailSheet(entry: entry)));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Recycle Bin').last);
+    await tester.tap(find.text('Recycle Bin').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Move to Bin'));
+    await pumpUntil(tester, () => ctrl.recycleBin.length == 1 && find.text('Undo').evaluate().isNotEmpty);
+    await tester.tap(find.text('Undo'));
+    await pumpUntil(tester, () => ctrl.recycleBin.isEmpty);
+    expect(ctrl.recentEntries.map((e) => e.id), contains(id));
   });
 }

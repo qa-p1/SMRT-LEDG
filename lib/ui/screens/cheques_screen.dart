@@ -103,9 +103,7 @@ class _ChequesScreenState extends State<ChequesScreen> {
                           if (q.bankName.isNotEmpty) q.bankName,
                         ].join(' · '),
                       ),
-                      trailing: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.end,
+                      trailing: EndLines(
                         children: [
                           Text(ctrl.formatMoney(q.amount), style: SmrtTheme.numeric(size: 14)),
                           const SizedBox(height: 3),

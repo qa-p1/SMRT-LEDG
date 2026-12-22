@@ -18,6 +18,7 @@ import '../database/sample_vault_seeder.dart';
 import '../database/schema.dart';
 import '../device/device_key.dart';
 import '../device/printer.dart';
+import '../models/app_look.dart';
 import '../models/app_part.dart';
 import '../models/custom_field.dart';
 import '../models/account.dart';
@@ -118,6 +119,7 @@ class _OpenedFile {
 /// - Double-entry integer-paise accounting state, profiles, branches, templates, recurring khata, collections & reports
 class LedgerController extends ChangeNotifier {
   ThemeMode _themeMode = ThemeMode.light;
+  AppLook _look = const AppLook();
   int _autoLockMinutes = 15;
   bool _privacyMode = false;
   bool _khataAsTable = false;
@@ -183,6 +185,7 @@ class LedgerController extends ChangeNotifier {
 
   // Getters
   ThemeMode get themeMode => _themeMode;
+  AppLook get look => _look;
   int get autoLockMinutes => _autoLockMinutes;
   bool get privacyMode => _privacyMode;
   List<VaultFileRef> get availableVaults => _availableVaults;
@@ -290,6 +293,11 @@ class LedgerController extends ChangeNotifier {
         themeIndex < ThemeMode.values.length) {
       _themeMode = ThemeMode.values[themeIndex];
     }
+    _look = AppLook(
+      textScale: prefs.getDouble('smrt_text_scale') ?? 1,
+      highContrast: prefs.getBool('smrt_high_contrast') ?? false,
+      language: prefs.getString('smrt_language') ?? '',
+    );
     _autoLockMinutes = prefs.getInt(_kAutoLockPrefKey) ?? 15;
     _khataAsTable = prefs.getBool('smrt_khata_table') ?? false;
     _readBackupRules(prefs);
@@ -301,6 +309,15 @@ class LedgerController extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_kThemePrefKey, mode.index);
+  }
+
+  Future<void> setLook(AppLook look) async {
+    _look = look;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble('smrt_text_scale', look.textScale);
+    await prefs.setBool('smrt_high_contrast', look.highContrast);
+    await prefs.setString('smrt_language', look.language);
   }
 
   /// Whether a party's khata is shown as a table instead of a timeline.
@@ -1162,6 +1179,7 @@ class LedgerController extends ChangeNotifier {
     final db = _ledgerDb;
     if (db == null) return;
     _profile = db.getBusinessProfile();
+    DateHelpers.use(_profile!.dateFormat);
     _profiles = db.getProfiles();
     _activeProfile = db.getActiveProfileRecord();
     if (_activeProfile == null) {
